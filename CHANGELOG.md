@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+**Each usage gauge shows how you stand against an even pace.** An even pace is the one that would use exactly 100% of a window by the time it resets: halfway through the week, 50%.
+
+- **A pace mark on each gauge.** A short line across the gauge shows where an even pace would have it by now. A gauge that stops short of the mark has that much in reserve. What has been used past the mark is drawn a step warmer than the rest (yellow, or red on a gauge that is already yellow).
+- **The figure, on the usage tile.** Rest the pointer on the usage tile and each reset time gives way to it: **+3%** is 3% over an even pace, **−6%** is 6% under it. Move off the tile and the reset times are back.
+- **In words, in the tooltip.** A row's tooltip reads, say, *3% over an even pace: at this rate it runs out in 4d 6h*, or *6% under an even pace: at this rate it lasts until the reset*.
+- A window that has not begun (the 5-hour gauge at 0% with no reset time) has no mark.
+
+**An empty gauge no longer shows a dot at its far end.** A gauge at 0% sometimes had a small dot beside its legend row, depending on the widget's size and the display's scaling: on one gauge at one size, on another at the next. An empty gauge is now drawn with nothing on it at every size.
+
 ## 1.4.3 (2026-11-25)
 
 **A lone session's name is smaller.** With one session in the card, its name was set at 14 px, the largest text on the tray after the status pill's time. It is now 12.5 px, half a pixel above a row's among others, and the line under it is 11 px.

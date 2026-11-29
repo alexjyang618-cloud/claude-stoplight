@@ -33,6 +33,14 @@ test('three gauges, outer first, each ending level with its legend row', () => {
     assert.equal(n[n.length - 1], g.rowY); // the gauge's last point is at its row's height
     assert.ok(!/NaN/.test(g.d));
   }
+  // each knows its own length (the pace mark is placed by it): the foot, 8,
+  // and then an arc that turns through more than an eighth of a circle and
+  // less than a quarter
+  for (const [i, g] of G.gauges.entries()) {
+    const quarter = (radii[i] * Math.PI) / 2;
+    assert.ok(g.length > 8 + quarter / 2 && g.length < 8 + quarter, `${g.length}`);
+  }
+  assert.ok(G.gauges[0].length > G.gauges[1].length && G.gauges[1].length > G.gauges[2].length);
   // the outer gauge ends highest, so the legend reads 5-hour, week, model downwards
   assert.ok(G.gauges[0].rowY < G.gauges[1].rowY && G.gauges[1].rowY < G.gauges[2].rowY);
   // rows sit clear of each other and inside the legend block

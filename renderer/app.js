@@ -1,4 +1,5 @@
 const G = window.ClawdGeometry; // the opened widget's shape, shared with main.js
+const Pace = window.ClawdPace; // how a usage figure stands against an even pace
 
 const URGENT_MS = 5 * 60 * 1000; // red this long -> escalate the pulse
 const SLEEPY_MS = 3 * 60 * 1000; // green this long -> Clawd dozes off
@@ -21,6 +22,15 @@ const OPEN_DELAY_MS = 90;
 const CLOSE_DELAY_MS = 180;
 const MAX_ROWS = 3; // sessions the card has room for
 const ARC_MIN = 2; // a gauge that is not empty still shows a dot where it starts
+// A gauge's line is 100 units long and drawn as one dash of 100, pushed back
+// along the line by what is left of the limit. An empty gauge is pushed a unit
+// further than its whole length: at exactly 100 a dash would end (or the next
+// begin) on the very end of the line, and where the arithmetic happened to
+// land a hair inside it, its round cap was drawn there as a dot.
+const ARC_EMPTY = 101;
+const GAUGE_W = 6; // a gauge's width (style.css), so 3 is the reach of its round end
+const MARK_W = 2; // the pace mark, and what is cleared of the gauge either side of it
+const MARK_CLEAR = 1.5;
 
 const root = document.getElementById('root');
 const space = document.getElementById('space');
@@ -232,19 +242,45 @@ function buildTray() {
   document.getElementById('tile-usage').setAttribute('d', G.usagePath);
   document.getElementById('tile-card').setAttribute('d', G.cardPath);
   gaugeParts = G.gauges.map((g) => {
+    const track = svgPath('gtrack', g.d);
+    // what has been used, in two parts when it is over an even pace: up to the
+    // pace mark, and (in a warmer colour, beneath) from the mark on
+    const over = svgPath('gover', g.d);
     const fill = svgPath('gfill', g.d);
     fill.setAttribute('pathLength', '100');
-    const track = svgPath('gtrack', g.d);
-    gaugesEl.append(track, fill);
+    over.setAttribute('pathLength', '100');
+    // the pace mark: a line across the gauge where an even pace would be by
+    // now, in a gap cut for it so it reads on a filled gauge and an empty one.
+    // These two are measured in px along the line, so they keep their width.
+    const gap = svgPath('ggap', g.d);
+    const mark = svgPath('gmark', g.d);
+    gap.style.strokeDasharray = `${MARK_W + 2 * MARK_CLEAR} ${2 * g.length}`;
+    mark.style.strokeDasharray = `${MARK_W} ${2 * g.length}`;
+    gaugesEl.append(track, over, fill, gap, mark);
     const row = document.createElement('div');
     row.className = 'lrow';
     row.setAttribute('role', 'meter');
     row.setAttribute('aria-valuemin', '0');
     row.setAttribute('aria-valuemax', '100');
     const main = span('lmain');
-    const parts = { track, fill, row, label: span('llabel'), val: span('lval'), rest: span('lrest'), rowY: g.rowY };
+    const parts = {
+      track,
+      over,
+      fill,
+      gap,
+      mark,
+      row,
+      label: span('llabel'),
+      val: span('lval'),
+      rest: span('lrest'),
+      pace: span('lpace'),
+      rowY: g.rowY,
+      length: g.length,
+    };
     main.append(parts.label, parts.val);
-    row.append(main, parts.rest);
+    // the row's far end: the time to the reset, and in its place while the
+    // pointer is on the usage tile, how the figure stands against the pace
+    row.append(main, parts.rest, parts.pace);
     legendEl.append(row);
     return parts;
   });
@@ -295,6 +331,20 @@ function layout() {
 
 // --------------------------------------------------------------------- usage
 
+// Against an even pace: a signed figure for the legend (+3% is 3% over it),
+// and a sentence for the tooltip.
+function paceWords(pace, now) {
+  const n = Math.abs(pace.points);
+  if (pace.state === 'even') return { short: '\u00b10%', long: 'On an even pace: it lasts until the reset' };
+  if (pace.state === 'under') {
+    return { short: `\u2212${n}%`, long: `${n}% under an even pace: at this rate it lasts until the reset` };
+  }
+  return {
+    short: `+${n}%`,
+    long: `${n}% over an even pace${pace.runsOutAt ? `: at this rate it runs out in ${fmtUntil(pace.runsOutAt, now)}` : ''}`,
+  };
+}
+
 function renderUsage(now) {
   const byKey = new Map((usage.bars || []).map((b) => [b.key, b]));
   let any = false;
@@ -302,27 +352,53 @@ function renderUsage(now) {
     const b = byKey.get(key);
     const p = gaugeParts[i];
     p.row.hidden = !b;
+    // a window that has reset since it was read starts again from nothing
+    const rolled = Boolean(b && b.resetsAt && now >= b.resetsAt);
+    const pace = b && !rolled ? Pace.of(b, now) : null;
+    const over = Boolean(pace && pace.state === 'over');
     p.track.style.display = b ? '' : 'none';
     p.fill.style.display = b ? '' : 'none';
+    p.over.style.display = over ? '' : 'none';
+    p.gap.style.display = pace ? '' : 'none';
+    p.mark.style.display = pace ? '' : 'none';
     if (!b) return;
     any = true;
-    // a window that has reset since it was read starts again from nothing
-    const rolled = Boolean(b.resetsAt && now >= b.resetsAt);
     const percent = rolled ? 0 : b.percent;
     const stale = !rolled && now - (b.asOf || 0) >= USAGE_STALE_MS;
     const level = percent >= 90 ? ' high' : percent >= 75 ? ' warn' : '';
+    const shown = Math.min(100, Math.max(percent > 0 ? ARC_MIN : 0, percent));
+    // Over the pace, the gauge's own colour stops at the mark (short of it by
+    // the reach of its round end, so the end lies within the mark's gap) and
+    // the rest of what is used is drawn from the mark on.
+    const upTo = over ? pace.expected - ((GAUGE_W / 2) * 100) / p.length : shown;
     setClass(p.fill, `gfill${level}${stale ? ' stale' : ''}`);
-    p.fill.style.strokeDashoffset = String(100 - Math.min(100, Math.max(percent > 0 ? ARC_MIN : 0, percent)));
-    setClass(p.row, `lrow${stale ? ' stale' : ''}`);
+    p.fill.style.strokeDashoffset = String(upTo > 0 ? 100 - upTo : ARC_EMPTY);
+    if (over) {
+      setClass(p.over, `gover${level}${stale ? ' stale' : ''}`);
+      p.over.style.strokeDasharray = `${shown - pace.expected} 300`;
+      p.over.style.strokeDashoffset = String(-pace.expected);
+    }
+    if (pace) {
+      const at = (pace.expected / 100) * p.length;
+      setClass(p.mark, `gmark${stale ? ' stale' : ''}`);
+      p.gap.style.strokeDashoffset = String(MARK_W / 2 + MARK_CLEAR - at);
+      p.mark.style.strokeDashoffset = String(MARK_W / 2 - at);
+    }
+    const words = pace ? paceWords(pace, now) : null;
+    setClass(p.row, `lrow${stale ? ' stale' : ''}${pace ? ' paced' : ''}`);
     setText(p.label, b.label);
     setText(p.val, `${percent}%`);
     setText(p.rest, stale ? `${fmtAge(now - b.asOf)} ago` : !rolled && b.resetsAt ? fmtUntil(b.resetsAt, now) : '');
+    setClass(p.pace, `lpace${pace ? ` ${pace.state}` : ''}`);
+    setText(p.pace, words ? words.short : '');
     p.row.setAttribute('aria-label', `${b.label} usage`);
     p.row.setAttribute('aria-valuenow', String(percent));
+    p.row.setAttribute('aria-valuetext', words ? `${percent}%. ${words.long}` : `${percent}%`);
     setTitle(
       p.row,
       [
         `${b.label} usage: ${percent}%`,
+        words ? words.long : '',
         !rolled && b.resetsAt ? `Resets ${new Date(b.resetsAt).toLocaleString()}` : '',
         stale ? `As of ${new Date(b.asOf).toLocaleString()}` : '',
       ]

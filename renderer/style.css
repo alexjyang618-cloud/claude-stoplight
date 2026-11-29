@@ -152,19 +152,26 @@ body {
 
 /* --- usage: three gauges up the rim, each ending level with its legend row --- */
 
-.gtrack,
-.gfill {
+#gauges path {
   fill: none;
+}
+.gtrack,
+.gfill,
+.gover {
   stroke-width: 6;
   stroke-linecap: round;
 }
 .gtrack {
   stroke: rgba(255, 255, 255, 0.18);
 }
-/* the paths are 100 units long, so the offset is what is left of the limit */
+/* The paths are 100 units long, so the offset is what is left of the limit.
+   The gap after the dash is longer than the path, and an empty gauge is
+   pushed a unit past its whole length (ARC_EMPTY in app.js), so that no dash
+   ever ends or begins exactly on an end of the path: one that did was drawn,
+   at some sizes, as a dot there. */
 .gfill {
   stroke: var(--on-ink);
-  stroke-dasharray: 100;
+  stroke-dasharray: 100 300;
   transition: stroke-dashoffset 0.6s var(--settle) 0.1s, stroke 0.3s ease, stroke-opacity 0.3s ease;
 }
 .gfill.warn {
@@ -173,15 +180,49 @@ body {
 .gfill.high {
   stroke: var(--red);
 }
+/* What has been used beyond an even pace (renderer/pace.js): the part of the
+   gauge past its pace mark, a step warmer than the rest. app.js gives it its
+   place and length. */
+.gover {
+  stroke: var(--amber);
+  transition: stroke-dasharray 0.4s var(--settle) 0.35s, opacity 0s linear 0.35s, stroke 0.3s ease,
+    stroke-opacity 0.3s ease;
+}
+.gover.warn,
+.gover.high {
+  stroke: var(--red);
+}
+/* The pace mark: where an even pace would have the gauge by now. A line a
+   little longer than the gauge is wide, in a gap cut out of the gauge. */
+.ggap,
+.gmark {
+  stroke-linecap: butt;
+}
+.ggap {
+  stroke: var(--ink);
+  stroke-width: 8;
+}
+.gmark {
+  stroke: var(--on-ink);
+  stroke-width: 11;
+  transition: stroke-opacity 0.3s ease;
+}
 /* a figure that could not be refreshed: still shown, but plainly old */
-.gfill.stale {
+.gfill.stale,
+.gover.stale,
+.gmark.stale {
   stroke-opacity: 0.4;
 }
 /* shut, the gauges empty (once the tray has folded), so they sweep up to
-   their readings each time it opens */
+   their readings each time it opens: first to the pace mark, then past it */
 #space:not(.open) .gfill {
-  stroke-dashoffset: 100 !important;
+  stroke-dashoffset: 101 !important;
   transition: stroke-dashoffset 0s linear 0.2s;
+}
+#space:not(.open) .gover {
+  stroke-dasharray: 0 300 !important;
+  opacity: 0;
+  transition: stroke-dasharray 0s linear 0.2s, opacity 0s linear 0.2s;
 }
 
 #legend,
@@ -230,6 +271,22 @@ body {
 .lrow.stale,
 .lrow.stale .llabel {
   color: var(--on-ink-3);
+}
+/* how the figure stands against an even pace, in the reset time's place
+   while the pointer is on the usage tile */
+.lpace {
+  display: none;
+  flex: none;
+  color: var(--on-ink-2);
+}
+.lpace.over {
+  color: var(--amber);
+}
+.open[data-hot='usage'] .lrow.paced .lrest {
+  display: none;
+}
+.open[data-hot='usage'] .lrow.paced .lpace {
+  display: block;
 }
 
 /* no figures at all yet */
@@ -648,7 +705,9 @@ body {
     transform: none;
   }
   .gfill,
-  #space:not(.open) .gfill {
+  .gover,
+  #space:not(.open) .gfill,
+  #space:not(.open) .gover {
     transition: none;
   }
   .bezel,

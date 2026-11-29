@@ -99,6 +99,8 @@
     const r = n(radii[i]);
     return {
       d: `M${X(-r)} ${Y(-ARC_FOOT)} L${X(-r)} ${D} A${r} ${r} 0 0 1 ${X(-ARC_END)} ${Y(rowHeights[i])}`,
+      // how long that line is: the foot, then the arc up to its row
+      length: n(ARC_FOOT + r * Math.atan2(rowHeights[i], ARC_END)),
       rowY: Y(rowHeights[i]), // the centre of its legend row
     };
   });
