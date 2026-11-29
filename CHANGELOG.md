@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+**The lamp moves the widget when the tray is open too.** The tray opens the moment the pointer reaches the lamp, so pressing the lamp nearly always meant pressing the opened one, which only made Clawd wiggle: to move the widget you had to go and press a tile instead. Now the lamp is what the widget is dragged by, open or shut. Petting him (press and hold the lamp) is gone with it: a part of the window that drags it cannot also take a press.
+
+**A session can be removed from the widget.** Right-click a session and choose **Remove “its name”**; right-click the *+2 more* line for the sessions it stands for. A session in the Claude app reads *ready* for as long as the app keeps it open, however long ago you finished with it, and this takes it off the card and out of the lamp's count. It stays off until it is put to use again (a new prompt, a tool call, or Claude waiting on you). **Reset sessions** brings back any that are still running.
+
 **The status pill opens into a tile of recent activity.** Rest the pointer on the pill that reads, say, *Ready 5m*, and it opens upwards over the sessions card into three rows: the tokens Claude Code has used over the last 24 hours, 7 days and 30 days, and how many sessions used them.
 
 - **It springs open and shut.** The tile runs a little past its full height and settles; shutting, the pill lands a little small and settles. With Windows' animation effects switched off it is simply there, and then not.

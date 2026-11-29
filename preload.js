@@ -14,6 +14,8 @@ contextBridge.exposeInMainWorld('stoplight', {
   // which part of the window is the widget right now: { open, reach, stats }
   live: (region) => ipcRenderer.send('widget:live', region),
   focusSession: (id) => ipcRenderer.send('widget:focus-session', id),
+  // a right-click on a session, or on the line that counts the ones not shown
+  sessionMenu: (ids) => ipcRenderer.send('widget:session-menu', ids),
   // settings page
   getSettings: () => ipcRenderer.invoke('settings:get'),
   saveSettings: (s) => ipcRenderer.send('settings:save', s),

@@ -5,8 +5,6 @@ const URGENT_MS = 5 * 60 * 1000; // red this long -> escalate the pulse
 const SLEEPY_MS = 3 * 60 * 1000; // green this long -> Clawd dozes off
 const TUCK_MS = 1500; // settling down until the z's start
 const SCENE_HOLD_MS = 1400; // a tool pose stays at least this long, so rapid tool calls don't flicker
-const PET_HOLD_MS = 160; // press this long -> petting
-const TAP_WIGGLE_MS = 900; // a quick tap earns this much wiggle
 // Background tasks reported at the end of a turn wake the session when they
 // finish, which ends with a fresh report. One that has said nothing for this
 // long (a dev server, a task stopped by hand) no longer keeps Clawd up.
@@ -596,6 +594,12 @@ function watchStats() {
 
 const rowParts = new Map(); // session id -> its row and the pieces inside it
 
+// the line that counts the sessions not shown offers to remove any of them
+moreEl.addEventListener('contextmenu', (e) => {
+  e.preventDefault();
+  window.stoplight.sessionMenu(data.sessions.slice(MAX_ROWS).map((s) => s.id));
+});
+
 function makeRow(id) {
   const row = document.createElement('div');
   row.setAttribute('role', 'button');
@@ -613,6 +617,11 @@ function makeRow(id) {
   parts.text.append(parts.l1, parts.l2);
   row.append(parts.text, parts.bead);
   row.addEventListener('click', () => window.stoplight.focusSession(id));
+  // a right-click offers to take it off the widget
+  row.addEventListener('contextmenu', (e) => {
+    e.preventDefault();
+    window.stoplight.sessionMenu([id]);
+  });
   row.addEventListener('keydown', (e) => {
     if (e.key !== 'Enter' && e.key !== ' ') return;
     e.preventDefault();
@@ -931,82 +940,6 @@ window.stoplight.onReact(({ type }) => {
   if (cls) oneShot(cls);
 });
 
-// ------------------------------------------------------------------ petting
-
-// Press and hold the opened lamp and he wiggles happily; a quick tap earns a
-// short one. The wiggle is a pair of alternating tilt classes rather than a
-// keyframe loop, so letting go puts him straight back from whichever side he
-// is on.
-let wiggleTimer = null;
-let wiggleSide = 1;
-let happyTimer = null;
-let press = null; // the pointer holding the lamp down
-let petTimer = null;
-let petting = false;
-
-function startWiggle() {
-  stopWiggle();
-  const tick = () => {
-    wiggleSide = -wiggleSide;
-    clawdEl.classList.toggle('tilt-l', wiggleSide < 0);
-    clawdEl.classList.toggle('tilt-r', wiggleSide > 0);
-  };
-  tick();
-  wiggleTimer = setInterval(tick, 450);
-  clearTimeout(happyTimer);
-  clawdEl.classList.add('happy');
-}
-
-function stopWiggle(lingerMs = 400) {
-  clearInterval(wiggleTimer);
-  wiggleTimer = null;
-  clawdEl.classList.remove('tilt-l', 'tilt-r');
-  clearTimeout(happyTimer);
-  happyTimer = setTimeout(() => clawdEl.classList.remove('happy'), lingerMs);
-}
-
-lampEl.addEventListener('pointerdown', (e) => {
-  if (e.button !== 0 || !expanded) return;
-  press = e.pointerId;
-  try {
-    lampEl.setPointerCapture(e.pointerId);
-  } catch {}
-  clearTimeout(petTimer);
-  petTimer = setTimeout(() => {
-    petTimer = null;
-    if (press !== null) {
-      petting = true;
-      startWiggle();
-    }
-  }, PET_HOLD_MS);
-});
-
-function endPress(e) {
-  if (press === null || e.pointerId !== press) return;
-  press = null;
-  const quickTap = petTimer !== null;
-  clearTimeout(petTimer);
-  petTimer = null;
-  if (petting) {
-    petting = false;
-    stopWiggle();
-  } else if (quickTap) {
-    startWiggle();
-    setTimeout(() => {
-      if (!petting) stopWiggle();
-    }, TAP_WIGGLE_MS);
-  }
-  if (!hovering) scheduleClose();
-}
-lampEl.addEventListener('pointerup', endPress);
-lampEl.addEventListener('pointercancel', endPress);
-// a press that loses the pointer (another window took over) is over too,
-// or the tray would stay open and he would wiggle until the next click
-lampEl.addEventListener('lostpointercapture', endPress);
-window.addEventListener('blur', () => {
-  if (press !== null) endPress({ pointerId: press });
-});
-
 // --------------------------------------------------------------------- hover
 
 // Hover comes from the main process, which polls the cursor against the
@@ -1020,7 +953,7 @@ function scheduleClose() {
   if (!expanded || closeTimer) return;
   closeTimer = setTimeout(() => {
     closeTimer = null;
-    if (!hovering && press === null) setExpanded(false);
+    if (!hovering) setExpanded(false);
   }, CLOSE_DELAY_MS);
 }
 
@@ -1038,7 +971,7 @@ window.stoplight.onHover((over) => {
   } else {
     clearTimeout(openTimer);
     openTimer = null;
-    if (press === null) scheduleClose();
+    scheduleClose();
   }
 });
 

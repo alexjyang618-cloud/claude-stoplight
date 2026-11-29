@@ -8,6 +8,7 @@ const os = require('os');
 const G = require('./renderer/geometry.js'); // the opened widget's shape, shared with the page
 const usageLib = require('./lib/usage');
 const activityLib = require('./lib/activity');
+const dismissLib = require('./lib/dismiss');
 const statusline = require('./lib/statusline');
 const renewal = require('./lib/renew');
 
@@ -157,6 +158,8 @@ let config = Object.assign({}, DEFAULTS);
 const sessions = new Map();
 // session_id -> when syncSessions dropped it (guards against a wrong pid flapping)
 const reaped = new Map();
+// session_id -> when the user took it off the widget (lib/dismiss.js)
+let dismissed = new Map();
 
 // ---------------------------------------------------------------- config/state
 
@@ -207,10 +210,11 @@ function winSize() {
 
 function loadSessions() {
   const saved = readJson(STATE_PATH);
+  dismissed = dismissLib.restore(saved && saved.dismissed, Date.now());
   if (saved && Array.isArray(saved.sessions)) {
     const now = Date.now();
     for (const [id, s] of saved.sessions) {
-      if (!s || typeof s.state !== 'string') continue;
+      if (!s || typeof s.state !== 'string' || dismissed.has(id)) continue;
       const lastEvent = s.lastEvent || s.t || 0;
       if (typeof s.pid !== 'number' && now - lastEvent > RESTORE_UNVERIFIED_MS) continue;
       // migrate pre-1.1 records that only had a single timestamp `t`
@@ -242,7 +246,7 @@ function persistSessions() {
     // commands it ran out of the file
     const kept = [...sessions.entries()].map(([id, s]) => [id, Object.assign({}, s, { detail: undefined, bg: undefined })]);
     try {
-      writeJson(STATE_PATH, { sessions: kept });
+      writeJson(STATE_PATH, { sessions: kept, dismissed: [...dismissed] });
     } catch {}
   }, 400);
 }
@@ -450,7 +454,7 @@ function backgroundTasks(payload) {
 function pruneSessions() {
   const cutoff = Date.now() - config.pruneHours * 60 * 60 * 1000;
   const verified = pidsVerifiable();
-  let changed = false;
+  let changed = dismissLib.prune(dismissed, Date.now());
   for (const [id, s] of sessions) {
     if (s.pid && verified) continue;
     if (!s.lastEvent || s.lastEvent < cutoff) {
@@ -487,6 +491,14 @@ function handleEvent(event, payload) {
   if (!id) return;
   // our own run of Claude Code (it loads no hooks; a version that did would land here)
   if (renewal.isRunDir(payload.cwd, RENEW_DIR, process.platform)) return;
+  // a session the user took off the widget stays off until it is put to use
+  if (dismissed.has(id)) {
+    if (!dismissLib.wakes(event, payload, BLOCKED_NOTIFICATIONS)) {
+      if (event !== 'SessionEnd') return;
+    }
+    dismissed.delete(id);
+    persistSessions();
+  }
   const current = sessions.get(id);
   const now = Date.now();
   if (ASYNC_EVENTS.has(event) && isStraggler(current, now)) return;
@@ -944,6 +956,12 @@ function reconcileSessions(names, bootTime) {
   for (const rec of reg.byId.values()) {
     if (sessions.has(rec.id) || !alive(rec.pid, null, rec.pstart)) continue;
     if (reaped.has(rec.id) && now - reaped.get(rec.id) < REAP_GUARD_MS) continue;
+    // one the user took off the widget is not found again for being alive,
+    // only for having been put back to work
+    if (dismissed.has(rec.id)) {
+      if (!dismissLib.activeSince(rec, dismissed.get(rec.id))) continue;
+      dismissed.delete(rec.id);
+    }
     // Claude Code being run to renew its sign-in is in the registry for the
     // second it takes, like any other; it is not a session
     if (renewal.isRunDir(rec.cwd, RENEW_DIR, process.platform)) continue;
@@ -1403,6 +1421,8 @@ function createWindow() {
   // The page's own right-click, and the system menu Windows would otherwise
   // show for a right-click on the parts the widget is dragged by.
   win.webContents.on('context-menu', () => {
+    // (a right-click on a session asks for its own menu, below)
+    if (Date.now() - sessionMenuAt < 500) return;
     buildMenu().popup({ window: win });
   });
   win.on('system-context-menu', (event) => {
@@ -2130,16 +2150,48 @@ function setAutostart(enabled) {
   app.setLoginItemSettings(Object.assign({ openAtLogin: enabled }, loginItemOptions()));
 }
 
-function buildMenu() {
+// Take sessions off the widget at the user's word. They stay off until they
+// are put to use again (lib/dismiss.js).
+function removeSessions(ids) {
+  const now = Date.now();
+  let changed = false;
+  for (const id of ids) {
+    if (!sessions.delete(id)) continue;
+    dismissed.set(id, now);
+    livenessLog(`removed ${String(id).slice(0, 8)} by hand`);
+    changed = true;
+  }
+  if (!changed) return;
+  persistSessions();
+  pushState();
+}
+
+let sessionMenuAt = 0; // when a session's own menu was last asked for
+
+// The menu for a right-click anywhere on the widget and on the tray icon;
+// forSessions adds, first, a line to remove each of those sessions (the one
+// that was right-clicked, or the ones behind "+2 more").
+function buildMenu(forSessions) {
   const installed = hooksInstalled();
+  const labels = sessionLabels();
+  const removals = (forSessions || [])
+    .filter((id) => sessions.has(id))
+    .map((id) => ({
+      label: `Remove “${String(labels.get(id) || `session ${id.slice(0, 8)}`).replace(/&/g, '&&')}”`,
+      click: () => removeSessions([id]),
+    }));
   return Menu.buildFromTemplate([
     { label: `Clawd v${app.getVersion()}`, enabled: false },
     { type: 'separator' },
+    ...removals,
+    ...(removals.length ? [{ type: 'separator' }] : []),
     { label: 'Settings…', click: openSettings },
     {
+      // and bring back any that were removed by hand, if they are still running
       label: 'Reset sessions (clear the lamp)',
       click: () => {
         sessions.clear();
+        dismissed.clear();
         persistSessions();
         pushState();
       },
@@ -2206,6 +2258,12 @@ ipcMain.on('widget:live', (_e, region) => {
     stats,
   };
 });
+ipcMain.on('widget:session-menu', (_e, ids) => {
+  if (!win || win.isDestroyed()) return;
+  sessionMenuAt = Date.now();
+  const list = (Array.isArray(ids) ? ids : []).map(String).slice(0, 20);
+  buildMenu(list).popup({ window: win });
+});
 ipcMain.on('widget:focus-session', (_e, id) => {
   const s = sessions.get(String(id || ''));
   if (s && s.unreadAt) {
@@ -2269,6 +2327,9 @@ function runSmoke() {
       usage: usageLib.snapshot(usageState, Date.now()),
       activity: activityLib.summary(activityState, Date.now()),
     }),
+    // a right-click on these sessions: what the menu would offer, and taking one off
+    menuLabels: (ids) => buildMenu(ids).items.map((item) => item.label),
+    removeSessions,
     // where Claude Code keeps its transcripts (the run writes one)
     projects: CLAUDE_PROJECTS,
     // as the widget would look at them when the tile opens

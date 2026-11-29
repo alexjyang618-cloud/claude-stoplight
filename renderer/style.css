@@ -641,20 +641,15 @@ body {
 /* ------------------------------------------------------------------ the lamp */
 
 /* At rest it is the whole widget: a dot of the state's colour in a dark
-   bezel, and the handle the widget is dragged by. Opened, the colour becomes
-   a ring and Clawd shows inside it; then he is what a press reaches. */
+   bezel. Opened, the colour becomes a ring and Clawd shows inside it. Either
+   way it is the handle the widget is dragged by: the tray opens the moment
+   the pointer reaches the lamp, so a press on the lamp is nearly always a
+   press on the opened one, and it has to move the widget too. */
 #lamp {
   width: 44px;
   height: 44px;
   -webkit-app-region: drag;
   transition: opacity 0.3s ease;
-}
-.open #lamp {
-  -webkit-app-region: no-drag;
-  cursor: grab;
-}
-.open #lamp:active {
-  cursor: grabbing;
 }
 #lamp > * {
   position: absolute;
@@ -1205,15 +1200,3 @@ body {
   80% { transform: none; }
 }
 
-/* --- petting: a side-to-side shimmy in held steps, happy squint --- */
-
-.clawd.tilt-l {
-  transform: translateX(round(-2px, var(--cp)));
-}
-.clawd.tilt-r {
-  transform: translateX(round(2px, var(--cp)));
-}
-.clawd.happy .eyes {
-  animation: none !important;
-  transform: scaleY(max(0.36, var(--eye-shut))) !important;
-}
