@@ -130,6 +130,60 @@ test('a tile swells about the middle of its own box', () => {
   assert.ok(0.02 * (G.SIZE / 2) < G.GAP);
 });
 
+test('the status pill opens upwards into the activity tile', () => {
+  // shut, its outline is the pill's own: a 44 px stadium over the pill's box
+  const shut = numbers(G.statsPath(0));
+  const xs = (d) => numbers(d.replace(/A[\d.]+ [\d.]+ 0 0 1/g, 'A'));
+  assert.equal(Math.min(...xs(G.statsPath(0)).filter((_, i) => i % 2 === 0)), G.pill.left);
+  assert.equal(Math.max(...xs(G.statsPath(0)).filter((_, i) => i % 2 === 0)), G.pill.left + G.pill.width);
+  assert.equal(Math.min(...xs(G.statsPath(0)).filter((_, i) => i % 2 === 1)), G.pill.top);
+  assert.equal(Math.max(...xs(G.statsPath(0)).filter((_, i) => i % 2 === 1)), G.pill.top + G.pill.height);
+  assert.ok(shut.includes(22)); // round ends
+  // open, its top is at stats.top, it is no wider than the pill, and it lies
+  // inside the tray; a little past open (the spring overshoots) it still does
+  for (const p of [0.5, 1, 1.08]) {
+    const d = G.statsPath(p);
+    assert.ok(d.startsWith('M') && d.endsWith('Z') && !/NaN|Infinity|undefined/.test(d), d);
+    const pts = xs(d);
+    for (let i = 0; i < pts.length; i += 2) {
+      assert.ok(pts[i] >= G.pill.left && pts[i] <= G.pill.left + G.pill.width, `${pts[i]} at ${p}`);
+      assert.ok(pts[i + 1] > G.card.top && pts[i + 1] <= G.pill.top + G.pill.height, `${pts[i + 1]} at ${p}`);
+    }
+  }
+  const open = xs(G.statsPath(1)).filter((_, i) => i % 2 === 1);
+  assert.equal(Math.min(...open), G.stats.top);
+  // it leaves the pointer card to move off onto: above it, and above the lamp
+  assert.ok(G.stats.top - G.card.top >= 40);
+  assert.equal(G.tileAt(0, 60, true), 'card');
+  assert.equal(G.tileAt(100, 120, true), 'card');
+  // three rows in one column, inside the tile, the lowest over the pill
+  assert.equal(G.stats.rows.length, 3);
+  assert.ok(G.stats.rows[0] > G.stats.top && G.stats.rows[2] + G.stats.rowH < G.pill.top + G.pill.height);
+  assert.ok(G.stats.rows[1] - G.stats.rows[0] >= G.stats.rowH);
+  assert.ok(G.stats.right - G.stats.left >= 110);
+  // the column's far edge is inside the arc at the height of the top row
+  const far = G.D - G.stats.left;
+  const high = G.D - G.stats.rows[0];
+  assert.ok(Math.hypot(far, high) <= G.D - G.pill.left - 11);
+});
+
+test('which tile the pointer is on, with the activity tile open', () => {
+  // all that it covers is the tile: the pill's own place, and the card's lower part
+  assert.equal(G.tileAt(100, 0, true), 'stats');
+  assert.equal(G.tileAt(100, 50, true), 'stats');
+  assert.equal(G.tileAt(100, 50, false), 'card');
+  assert.equal(G.tileAt(100, 0, false), 'pill');
+  // and half a gap round it, so the pointer at its edge does not flicker
+  assert.equal(G.tileAt(100, G.D - G.stats.top + 2, true), 'stats');
+  assert.equal(G.tileAt(100, G.D - G.stats.top + 8, true), 'card');
+  // the lamp is the lamp, the gauges are the gauges
+  assert.equal(G.tileAt(5, 5, true), 'lamp');
+  assert.equal(G.tileAt(200, 5, true), 'usage');
+  // beyond the arc at its upper corner is not the tile
+  assert.equal(G.insideStats(184, 80), false);
+  assert.equal(G.insideStats(150, 80), true);
+});
+
 test('hit-testing at rest: the lamp, and the wait pill when there is one', () => {
   assert.ok(G.insideRest(0, 0, 0, 3));
   assert.ok(G.insideRest(G.DOT_R, -G.DOT_R, 0, 3));

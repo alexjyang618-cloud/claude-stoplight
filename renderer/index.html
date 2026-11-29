@@ -39,10 +39,20 @@
         <div id="more" hidden></div>
         <div id="empty" hidden>Waiting for Claude Code</div>
         </div>
+        <!-- the status pill opens upwards, over the card, into the activity
+             tile: its outline (in a gap of the tray's colour) is drawn here
+             while it is anything but shut, and its rows lie over the pill -->
+        <svg id="stats-tile" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+          <g id="stats-g">
+            <path id="stats-gap"></path>
+            <path id="stats-ink"></path>
+          </g>
+        </svg>
         <div id="pill">
           <span id="pill-label"></span>
           <span id="pill-time"></span>
         </div>
+        <div id="stats-face" role="group" aria-label="Recent activity"></div>
       </div>
 
       <!-- at rest: how long the oldest waiting session has waited -->

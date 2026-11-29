@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+**The status pill opens into a tile of recent activity.** Rest the pointer on the pill that reads, say, *Ready 5m*, and it opens upwards over the sessions card into three rows: the tokens Claude Code has used over the last 24 hours, 7 days and 30 days, and how many sessions used them.
+
+- **It springs open and shut.** The tile runs a little past its full height and settles; shutting, the pill lands a little small and settles. With Windows' animation effects switched off it is simply there, and then not.
+- **Easy to leave.** It opens only once the pointer has rested on the pill for a fifth of a second, so a pointer crossing the pill on its way to the gauges does not set it off. Open, it covers the lower part of the card only: there is card above it and above the lamp to move off onto, and it shuts as soon as the pointer does, with the tray still open.
+- **Where the figures come from.** Claude Code's own transcripts on this computer, which record the usage of every reply. No sign-in, no request to Anthropic, and none of a transcript's text is kept. Every token billed is counted, cache reads included, which is most of the total; each row's tooltip gives the exact count and its parts. Sessions that ran on another computer or in the cloud are not on this computer and are not counted.
+
 **Each usage gauge shows how you stand against an even pace.** An even pace is the one that would use exactly 100% of a window by the time it resets: halfway through the week, 50%.
 
 - **A pace mark on each gauge.** A short line across the gauge shows where an even pace would have it by now. A gauge that stops short of the mark has that much in reserve. What has been used past the mark is drawn a step warmer than the rest (yellow, or red on a gauge that is already yellow).

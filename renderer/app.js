@@ -20,6 +20,17 @@ const USAGE_STALE_MS = 15 * 60 * 1000;
 // pointer leaves, so a grazing exit doesn't flicker.
 const OPEN_DELAY_MS = 90;
 const CLOSE_DELAY_MS = 180;
+// The status pill opens into the activity tile once the pointer has rested
+// on it this long (it lies on the way from the lamp to the gauges, and a
+// pointer only passing over should not set it off), and shuts this long after
+// the pointer has left the tile.
+const STATS_DWELL_MS = 220;
+const STATS_LEAVE_MS = 140;
+// The opening is a spring: stiffness and damping chosen so that it runs about
+// 5% past its full height and settles. It shuts on a stiffer one, faster than
+// it came.
+const STATS_OPEN = { k: 320, c: 25 };
+const STATS_SHUT = { k: 460, c: 34 };
 const MAX_ROWS = 3; // sessions the card has room for
 const ARC_MIN = 2; // a gauge that is not empty still shows a dot where it starts
 // A gauge's line is 100 units long and drawn as one dash of 100, pushed back
@@ -50,6 +61,11 @@ const emptyEl = document.getElementById('empty');
 const pillEl = document.getElementById('pill');
 const pillLabel = document.getElementById('pill-label');
 const pillTime = document.getElementById('pill-time');
+const statsTile = document.getElementById('stats-tile');
+const statsG = document.getElementById('stats-g');
+const statsGap = document.getElementById('stats-gap');
+const statsInk = document.getElementById('stats-ink');
+const statsFace = document.getElementById('stats-face');
 const waitEl = document.getElementById('wait');
 const pulseEl = document.getElementById('pulse');
 const lampEl = document.getElementById('lamp');
@@ -114,6 +130,8 @@ const SCENE_GROUP = {
 let data = { state: 'off', sessions: [] };
 // plan usage, from main: { bars: [{ key, label, percent, resetsAt, asOf }] }
 let usage = { bars: [] };
+// recent activity, from main: { ready, windows: [{ key, tokens, sessions, ... }] }
+let activity = { ready: false, windows: [] };
 let cfg = { scale: 1, dimIdle: false, clickThroughIdle: false, corner: 'br' };
 // Sessions restored from disk can be hours old, which would put Clawd to sleep
 // the instant the widget launches. He wakes up on launch and dozes SLEEPY_MS later.
@@ -229,6 +247,9 @@ const OPPOSITE = { br: 'tl', bl: 'tr', tr: 'bl', tl: 'br' };
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const SLOTS = ['session', 'weekly', 'model']; // outer gauge first
 let gaugeParts = [];
+const STAT_KEYS = ['24h', '7d', '30d']; // the activity tile's rows, top first
+const STAT_NAMES = { '24h': 'Last 24 hours', '7d': 'Last 7 days', '30d': 'Last 30 days' };
+let statParts = [];
 
 function svgPath(cls, d) {
   const p = document.createElementNS(SVG_NS, 'path');
@@ -284,6 +305,19 @@ function buildTray() {
     legendEl.append(row);
     return parts;
   });
+  statParts = STAT_KEYS.map((key) => {
+    const row = document.createElement('div');
+    row.className = 'srow';
+    const l1 = span('s1');
+    const tok = span('stok');
+    const parts = { row, win: span('swin'), num: document.createElement('b'), unit: document.createTextNode(''), sub: span('s2'), slot: 0 };
+    parts.win.textContent = key;
+    tok.append(parts.num, parts.unit);
+    l1.append(parts.win, tok);
+    row.append(l1, parts.sub);
+    statsFace.append(row);
+    return parts;
+  });
 }
 
 function layout() {
@@ -302,10 +336,9 @@ function layout() {
   r[corner] = G.LAMP_R + G.GAP;
   r[OPPOSITE[corner]] = G.trayRadius;
   plate.style.borderRadius = `${r.tl}px ${r.tr}px ${r.br}px ${r.bl}px`;
-  tilesG.setAttribute(
-    'transform',
-    `translate(${fx ? G.SIZE : 0} ${fy ? G.SIZE : 0}) scale(${fx ? -1 : 1} ${fy ? -1 : 1})`
-  );
+  const turned = `translate(${fx ? G.SIZE : 0} ${fy ? G.SIZE : 0}) scale(${fx ? -1 : 1} ${fy ? -1 : 1})`;
+  tilesG.setAttribute('transform', turned);
+  statsG.setAttribute('transform', turned);
   // the tray opens out of the lamp's circle
   tray.style.setProperty('--ox', `${mx(G.D, 0)}px`);
   tray.style.setProperty('--oy', `${my(G.D, 0)}px`);
@@ -322,6 +355,12 @@ function layout() {
   }
   box(uhintEl, G.legend.left, gaugeParts[0].rowY - G.legend.rowH / 2, G.legend.right - G.legend.left, 46);
   box(pillEl, G.pill.left, G.pill.top, G.pill.width, G.pill.height);
+  // the activity tile's rows read downwards, shortest window first, in every
+  // corner: for a lamp at the top that is from the lamp outwards
+  statParts.forEach((p, i) => {
+    p.slot = fy ? statParts.length - 1 - i : i;
+    box(p.row, G.stats.left, G.stats.rows[p.slot], G.stats.right - G.stats.left, G.stats.rowH);
+  });
   box(lampEl, G.D - G.LAMP_R, G.D - G.LAMP_R, 2 * G.LAMP_R, 2 * G.LAMP_R);
   box(pulseEl, G.D - 24, G.D - 24, 48, 48);
   hang(waitEl, G.D - G.DOT_R - 4, G.D - G.DOT_R, 2 * G.DOT_R);
@@ -407,6 +446,150 @@ function renderUsage(now) {
     );
   });
   uhintEl.hidden = any;
+}
+
+// ------------------------------------------------------------ recent activity
+
+// 62M, 453M, 2B: three figures at most, and a decimal only below ten
+function fmtTokens(n) {
+  if (!(n >= 999.5)) return String(Math.max(0, Math.round(n || 0)));
+  const [unit, size] = n >= 999.5e6 ? ['B', 1e9] : n >= 999.5e3 ? ['M', 1e6] : ['K', 1e3];
+  const v = n / size;
+  return `${v >= 9.95 ? Math.round(v) : Math.round(v * 10) / 10}${unit}`;
+}
+
+function renderStats() {
+  const byKey = new Map((activity.windows || []).map((w) => [w.key, w]));
+  STAT_KEYS.forEach((key, i) => {
+    const w = byKey.get(key);
+    const p = statParts[i];
+    // until the transcripts have been read once there is nothing to say
+    const known = Boolean(activity.ready && w);
+    setText(p.num, known ? fmtTokens(w.tokens) : '\u2013');
+    if (p.unit.nodeValue !== ' tokens') p.unit.nodeValue = ' tokens';
+    setText(p.sub, known ? `${w.sessions} recent session${w.sessions === 1 ? '' : 's'}` : 'counting\u2026');
+    setTitle(
+      p.row,
+      known
+        ? [
+            STAT_NAMES[key],
+            `${w.tokens.toLocaleString()} tokens in ${w.sessions} session${w.sessions === 1 ? '' : 's'}`,
+            `${fmtTokens(w.input)} sent, ${fmtTokens(w.output)} received`,
+            `${fmtTokens(w.cacheWrite)} written to the cache, ${fmtTokens(w.cacheRead)} read from it`,
+            "From Claude Code's transcripts on this computer",
+          ].join('\n')
+        : `${STAT_NAMES[key]}\nReading Claude Code's transcripts on this computer`
+    );
+  });
+}
+
+// How far open the tile is: 0 the pill, 1 the tile, moved by a spring.
+let statsOpen = false;
+let statsAt = 0;
+let statsSpeed = 0;
+let statsFrame = 0;
+let statsTick = 0;
+let statsOpenTimer = null;
+let statsShutTimer = null;
+const stillness = window.matchMedia('(prefers-reduced-motion: reduce)');
+
+const clamp01 = (v) => Math.min(1, Math.max(0, v));
+
+function drawStats() {
+  const shown = statsOpen || statsAt > 0;
+  statsTile.style.display = shown ? 'block' : 'none';
+  if (shown) {
+    const d = G.statsPath(statsAt);
+    statsGap.setAttribute('d', d);
+    statsInk.setAttribute('d', d);
+  }
+  // The pill's words leave as it starts to open. Each row arrives as the
+  // tile's upper edge clears it (the lowest lies where the pill's words were,
+  // and waits for them to go), so nothing is ever written outside the tile.
+  pillEl.style.opacity = shown ? String(clamp01(1 - statsAt / 0.3)) : '';
+  statsFace.style.opacity = shown ? '1' : '0';
+  const edge = G.pill.top - Math.max(0, statsAt) * (G.pill.top - G.stats.top);
+  for (const p of statParts) {
+    p.row.style.opacity = String(Math.min(clamp01((G.stats.rows[p.slot] - edge) / 8), clamp01((statsAt - 0.2) / 0.3)));
+  }
+}
+
+function stepStats(t) {
+  statsFrame = 0;
+  const target = statsOpen ? 1 : 0;
+  const { k, c } = statsOpen ? STATS_OPEN : STATS_SHUT;
+  // in steps of 4 ms at most, so a slow frame cannot throw it
+  let left = Math.min(0.05, Math.max(0, (t - statsTick) / 1000));
+  statsTick = t;
+  while (left > 0) {
+    const dt = Math.min(0.004, left);
+    statsSpeed += (k * (target - statsAt) - c * statsSpeed) * dt;
+    statsAt += statsSpeed * dt;
+    left -= dt;
+  }
+  const landing = !statsOpen && statsAt <= 0;
+  if (landing || (Math.abs(target - statsAt) < 0.002 && Math.abs(statsSpeed) < 0.02)) {
+    statsAt = target;
+    statsSpeed = 0;
+    // it comes down on the pill with some speed left: the pill takes it
+    if (landing) land();
+  } else {
+    statsFrame = requestAnimationFrame(stepStats);
+  }
+  drawStats();
+}
+
+function land() {
+  pillEl.classList.remove('landed');
+  void pillEl.offsetWidth;
+  pillEl.classList.add('landed');
+}
+pillEl.addEventListener('animationend', () => pillEl.classList.remove('landed'));
+
+function setStats(next) {
+  if (next === statsOpen) return;
+  statsOpen = next;
+  render(); // the card gives way, and main learns the tile's new shape
+  if (stillness.matches) {
+    statsAt = next ? 1 : 0;
+    statsSpeed = 0;
+    drawStats();
+  } else if (!statsFrame) {
+    statsTick = performance.now();
+    statsFrame = requestAnimationFrame(stepStats);
+  }
+}
+
+// Called whenever the tile under the pointer changes, or the tray opens or
+// folds. Open, the tile is 'stats' to main; the pill's own name still counts,
+// for the moment before main has heard that it opened.
+function watchStats() {
+  const on = expanded && (hot === 'pill' || hot === 'stats');
+  if (on) {
+    clearTimeout(statsShutTimer);
+    statsShutTimer = null;
+    if (!statsOpen && !statsOpenTimer) {
+      statsOpenTimer = setTimeout(() => {
+        statsOpenTimer = null;
+        if (expanded && (hot === 'pill' || hot === 'stats')) setStats(true);
+      }, STATS_DWELL_MS);
+    }
+    return;
+  }
+  clearTimeout(statsOpenTimer);
+  statsOpenTimer = null;
+  if (!statsOpen) return;
+  if (!expanded) {
+    // the tray is folding: the tile goes with it
+    clearTimeout(statsShutTimer);
+    statsShutTimer = null;
+    setStats(false);
+  } else if (!statsShutTimer) {
+    statsShutTimer = setTimeout(() => {
+      statsShutTimer = null;
+      if (!(expanded && (hot === 'pill' || hot === 'stats'))) setStats(false);
+    }, STATS_LEAVE_MS);
+  }
 }
 
 // ------------------------------------------------------------------ sessions
@@ -638,10 +821,10 @@ let lastLive = '';
 // the wait pill reaches beside it.
 function reportLive() {
   const reach = expanded || waitEl.hidden ? 0 : Math.ceil(G.DOT_R + 4 + waitEl.offsetWidth);
-  const key = `${expanded}:${reach}`;
+  const key = `${expanded}:${reach}:${statsOpen}`;
   if (key === lastLive) return;
   lastLive = key;
-  window.stoplight.live({ open: expanded, reach });
+  window.stoplight.live({ open: expanded, reach, stats: statsOpen });
 }
 
 function render() {
@@ -665,6 +848,7 @@ function render() {
       sleepy && now - sleepySince >= TUCK_MS && 'asleep',
       idleNow() && cfg.dimIdle && 'dim',
       expanded && 'open',
+      statsOpen && 'stats',
       fx && 'fx',
       fy && 'fy',
     ]
@@ -695,6 +879,7 @@ function render() {
   if (pillLabel.scrollWidth > pillLabel.clientWidth) pillTime.classList.add('long');
   renderUsage(now);
   renderRows(now);
+  renderStats();
   reportLive();
 }
 
@@ -716,6 +901,7 @@ let hot = null;
 function showHot() {
   const next = expanded && hot ? hot : '';
   if ((space.dataset.hot || '') !== next) space.dataset.hot = next;
+  watchStats();
 }
 
 window.stoplight.onHot((tile) => {
@@ -865,6 +1051,10 @@ window.stoplight.onState((d) => {
 });
 window.stoplight.onUsage((u) => {
   usage = u || { bars: [] };
+  render();
+});
+window.stoplight.onActivity((a) => {
+  activity = a || { ready: false, windows: [] };
   render();
 });
 window.stoplight.onConfig((c) => {

@@ -7,6 +7,7 @@ const path = require('path');
 const os = require('os');
 const G = require('./renderer/geometry.js'); // the opened widget's shape, shared with the page
 const usageLib = require('./lib/usage');
+const activityLib = require('./lib/activity');
 const statusline = require('./lib/statusline');
 const renewal = require('./lib/renew');
 
@@ -116,6 +117,12 @@ const DOCK_MIGRATE_TOL = 64; // once, for positions saved before docking existed
 const USAGE_URL = 'https://api.anthropic.com/api/oauth/usage';
 const CLAUDE_CREDENTIALS = path.join(CLAUDE_DIR, '.credentials.json');
 const USAGE_PATH = path.join(DATA_DIR, 'usage.json');
+// Recent activity (tokens and sessions over a day, a week, 30 days), read
+// from Claude Code's transcripts: lib/activity.js.
+const CLAUDE_PROJECTS = path.join(CLAUDE_DIR, 'projects');
+const ACTIVITY_PATH = path.join(DATA_DIR, 'activity.json');
+const ACTIVITY_SPACING_MS = 20 * 1000; // between two looks at the transcripts
+const ACTIVITY_START_MS = 4 * 1000; // the first, once the widget is up
 const USAGE_TIMER_MS = 10 * 60 * 1000;
 const USAGE_TIMEOUT_MS = 10 * 1000;
 // Where Claude Code is run to renew its sign-in (lib/renew.js). A session
@@ -1385,6 +1392,7 @@ function createWindow() {
     sendConfigToWidget();
     pushState();
     pushUsage();
+    pushActivity();
   });
   let moveTimer = null;
   win.on('moved', () => {
@@ -1561,6 +1569,52 @@ function showToast(id, s) {
   // kept until the wait ends, so the click handler outlives the popup
   toasts.set(id, { since: s.since, toast });
   toast.show();
+}
+
+// ---------------------------------------------------------- recent activity
+
+// Tokens and sessions over the last day, week and 30 days, for the tile the
+// status pill opens into. lib/activity.js reads Claude Code's transcripts and
+// keeps the books; they are looked at when the widget starts and each time
+// the tile opens, and only what has been added since the last look is read.
+let activityState = activityLib.createState();
+let activityBusy = false;
+let activityAt = 0;
+
+function loadActivity() {
+  activityState = activityLib.restore(readJson(ACTIVITY_PATH), Date.now());
+}
+
+function pushActivity() {
+  if (win && !win.isDestroyed()) win.webContents.send('activity', activityLib.summary(activityState, Date.now()));
+}
+
+async function refreshActivity(reason) {
+  if (activityBusy) return;
+  // the windows move on even when nothing new was written
+  if (reason !== 'startup' && Date.now() - activityAt < ACTIVITY_SPACING_MS) {
+    pushActivity();
+    return;
+  }
+  activityBusy = true;
+  const started = Date.now();
+  try {
+    const r = await activityLib.refresh(activityState, { root: CLAUDE_PROJECTS, now: started });
+    if (reason === 'startup') {
+      livenessLog(`activity: ${r.files} transcript(s) on the books, ${Math.round(r.read / 1024)} KB read in ${Date.now() - started} ms`);
+    }
+    // (a line per reply: written as it is, not laid out for reading)
+    if (r.changed) {
+      await fs.promises.mkdir(DATA_DIR, { recursive: true });
+      await fs.promises.writeFile(ACTIVITY_PATH, JSON.stringify(activityLib.serialize(activityState)));
+    }
+  } catch (err) {
+    livenessLog(`activity: could not be read (${err && err.message})`);
+  } finally {
+    activityAt = Date.now();
+    activityBusy = false;
+    pushActivity();
+  }
 }
 
 // ---------------------------------------------------------------- plan usage
@@ -1923,7 +1977,7 @@ let hovered = false;
 let hoverSince = 0;
 // which part of the window is the widget right now, from the page: the opened
 // tray, or the lamp and however far the wait pill reaches beside it
-let live = { open: false, reach: 0 };
+let live = { open: false, reach: 0, stats: false };
 let hoverPaused = false; // a scripted run drives the page's hover itself
 // The tile of the opened tray the cursor is on, as the page was last told.
 // Most of the tray is a drag region, which never sees the mouse, so the page
@@ -1967,7 +2021,7 @@ function pollHover() {
     // the tray is about to show the usage figures: worth a look at their age
     if (hovered) refreshUsage('hover');
   }
-  setHot(hovered && live.open ? G.tileAt(u, v) : null);
+  setHot(hovered && live.open ? G.tileAt(u, v, live.stats) : null);
 }
 
 function setHot(tile) {
@@ -2143,9 +2197,13 @@ function createTray() {
 // ---------------------------------------------------------------- ipc
 
 ipcMain.on('widget:live', (_e, region) => {
+  const stats = Boolean(region && region.open && region.stats);
+  // the activity tile is opening: its figures are worth bringing up to date
+  if (stats && !live.stats) refreshActivity('open');
   live = {
     open: Boolean(region && region.open),
     reach: clampInt(region && region.reach, 0, G.SIZE, 0),
+    stats,
   };
 });
 ipcMain.on('widget:focus-session', (_e, id) => {
@@ -2209,7 +2267,16 @@ function runSmoke() {
       bounds: win.getBounds(),
       winSize: winSize(),
       usage: usageLib.snapshot(usageState, Date.now()),
+      activity: activityLib.summary(activityState, Date.now()),
     }),
+    // where Claude Code keeps its transcripts (the run writes one)
+    projects: CLAUDE_PROJECTS,
+    // as the widget would look at them when the tile opens
+    readActivity: async () => {
+      while (activityBusy) await new Promise((resolve) => setTimeout(resolve, 50));
+      activityAt = 0;
+      await refreshActivity('open');
+    },
     settled: () => statusLineSettled,
     extra: () => ({
       platform: process.platform,
@@ -2237,6 +2304,7 @@ if (!app.requestSingleInstanceLock()) {
     loadConfig();
     loadSessions();
     loadUsage();
+    loadActivity();
     startServer();
     createWindow();
     createTray();
@@ -2246,6 +2314,7 @@ if (!app.requestSingleInstanceLock()) {
     watchSessionsDir();
     setInterval(() => refreshUsage('timer'), USAGE_TIMER_MS);
     refreshUsage('startup');
+    setTimeout(() => refreshActivity('startup'), ACTIVITY_START_MS);
     setTimeout(watchHover, HOVER_IDLE_MS);
     // a docked widget follows its screen edge when the work area changes
     // (taskbar hidden/shown/resized, display added/removed, DPI change)

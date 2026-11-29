@@ -7,9 +7,11 @@ contextBridge.exposeInMainWorld('stoplight', {
   onHover: (cb) => ipcRenderer.on('hover', (_event, data) => cb(data)),
   onReact: (cb) => ipcRenderer.on('react', (_event, data) => cb(data)),
   onUsage: (cb) => ipcRenderer.on('usage', (_event, data) => cb(data)),
-  // the tile of the opened tray the pointer is on: usage | card | pill | lamp | null
+  // tokens and sessions over the last day, week and 30 days (lib/activity.js)
+  onActivity: (cb) => ipcRenderer.on('activity', (_event, data) => cb(data)),
+  // the tile of the opened tray the pointer is on: usage | card | pill | stats | lamp | null
   onHot: (cb) => ipcRenderer.on('hot', (_event, data) => cb(data)),
-  // which part of the window is the widget right now: { open, reach }
+  // which part of the window is the widget right now: { open, reach, stats }
   live: (region) => ipcRenderer.send('widget:live', region),
   focusSession: (id) => ipcRenderer.send('widget:focus-session', id),
   // settings page

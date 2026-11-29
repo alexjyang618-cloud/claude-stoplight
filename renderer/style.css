@@ -471,6 +471,97 @@ body {
   font-size: 19px;
   font-weight: 400;
 }
+/* --- recent activity: the status pill, opened upwards over the card --- */
+
+/* app.js draws the outline as it opens (a spring, so it overshoots a little
+   and settles), fades the pill's own words out and these rows in. The tile is
+   ink in a gap of the tray's colour, like every other, so the card under it
+   reads as cut back to make room. */
+#stats-tile {
+  display: none;
+  left: 0;
+  top: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+}
+#stats-gap {
+  fill: var(--tray);
+  stroke: var(--tray);
+  stroke-width: 12; /* a gap's width either side of the outline */
+  stroke-linejoin: round;
+}
+#stats-ink {
+  fill: var(--ink);
+}
+#stats-face {
+  inset: 0;
+  opacity: 0;
+  pointer-events: none;
+}
+.srow {
+  position: absolute;
+  color: var(--on-ink);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.stats .srow {
+  pointer-events: auto;
+  -webkit-app-region: no-drag; /* so its tooltip can show */
+}
+.s1 {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px;
+  height: 13px;
+  font-size: 12px;
+  line-height: 13px;
+}
+.swin {
+  font-weight: 600;
+}
+.stok {
+  color: var(--on-ink-2);
+  font-size: 11px;
+}
+.stok b {
+  color: var(--on-ink);
+  font-size: 12px;
+  font-weight: 600;
+}
+.s2 {
+  display: block;
+  height: 12px;
+  color: var(--on-ink-3);
+  font-size: 10px;
+  line-height: 12px;
+}
+/* the sessions give way while the tile lies over them */
+#card-face {
+  transition: opacity 0.2s ease 0.16s;
+}
+.stats #card-face {
+  opacity: 0;
+  transition: opacity 0.1s ease;
+}
+.stats #card-face .row {
+  pointer-events: none;
+}
+/* shut again, the pill lands a little small and settles */
+#pill.landed {
+  animation: pill-land 0.34s var(--spring);
+}
+@keyframes pill-land {
+  from {
+    transform: scale(0.955);
+  }
+  to {
+    transform: scale(1);
+  }
+}
+
 /* a wait that has turned urgent tints the pill itself */
 .urgent #pill {
   background: var(--red);
@@ -699,6 +790,9 @@ body {
   #pill,
   .row {
     transform: none !important;
+  }
+  #pill.landed {
+    animation: none;
   }
   .open[data-hot='lamp'] .bezel,
   .open[data-hot='lamp'] .glow {
