@@ -213,7 +213,7 @@ test("a subagent's permission prompt is the session's, and only its own answer e
   p.at(10, 'PreToolUse', agent('a1', bash('npm publish')));
   p.at(10.1, 'PermissionRequest', agent('a1', bash('npm publish')));
   assert.equal(p.lamp(), 'permission');
-  assert.deepEqual(p.view().wait, { kind: 'permission', tool: 'Bash', subject: 'npm publish', agent: 'Explore' });
+  assert.deepEqual(p.view().wait, { kind: 'permission', tool: 'Bash', subject: 'npm publish', agent: 'Explore', ask: null, full: null, more: false });
   // the other one goes on working, which is no answer
   p.at(20, 'PreToolUse', agent('a2', { tool_name: 'Read', tool_input: { file_path: 'C:\\a\\b.js' } }));
   assert.equal(p.lamp(), 'permission');
@@ -260,6 +260,77 @@ test('a refusal makes him flinch, and the turn goes on', () => {
   p.at(1, 'PermissionRequest', bash('rm -rf x'));
   p.at(4, 'PermissionDenied', bash('rm -rf x'));
   assert.deepEqual([p.lamp(), p.reacts], ['working', ['flinch']]);
+});
+
+// -------------------------------------------------- answering from the panel
+
+const asked = (s, at, payload, id) => S.onEvent(s, 'PermissionRequest', Object.assign({ session_id: 'x', cwd: 'C:\\dev' }, payload), T0 + at * SEC, id).session;
+
+test('a request that can be answered here carries which it is and all of what it is for', () => {
+  const long = `node -e "${'x'.repeat(600)}"`;
+  const s = asked(null, 0, bash(long), 'q1');
+  const w = S.view('x', s, 'x').wait;
+  assert.deepEqual([w.ask, w.full, w.more, w.subject.length], ['q1', long, false, 200]);
+  assert.deepEqual(S.openAsks(s), ['q1']);
+  // one too long to be read here says so
+  assert.equal(S.view('x', asked(null, 0, bash('y'.repeat(5000)), 'q2'), 'x').wait.more, true);
+  // an edit is its file and what changes in it
+  const edit = { tool_name: 'Edit', tool_input: { file_path: 'C:\\dev\\main.js', old_string: 'a\nb', new_string: 'c\n' } };
+  const e = S.view('x', asked(null, 0, edit, 'q3'), 'x').wait;
+  assert.equal(e.subject, 'main.js (+1 \u22122)');
+  assert.equal(e.full, 'C:\\dev\\main.js\n\n\u2212 a\n\u2212 b\n+ c');
+  const big = { tool_name: 'Write', tool_input: { file_path: 'a.txt', content: 'line\n'.repeat(3000) } };
+  const b = S.view('x', asked(null, 0, big, 'q4'), 'x').wait;
+  assert.deepEqual([b.subject, b.more, b.full.length], ['a.txt (+3000)', false, 4001]);
+  // and a server's tool is everything it was given
+  assert.equal(S.view('x', asked(null, 0, { tool_name: 'mcp__github__merge', tool_input: { pr: 7 } }, 'q5'), 'x').wait.full, '{\n  "pr": 7\n}');
+});
+
+test('answered, the session goes back to work; answered again, nothing happens', () => {
+  const p = play();
+  p.at(0, 'UserPromptSubmit');
+  p.s = asked(p.s, 5, bash('npm publish'), 'q1');
+  assert.equal(p.lamp(), 'permission');
+  assert.equal(S.answered(p.s, 'q1', T0 + 6 * SEC), true);
+  assert.deepEqual([p.lamp(), p.s.since, S.openAsks(p.s)], ['working', T0, []]);
+  assert.equal(S.answered(p.s, 'q1', T0 + 7 * SEC), false);
+});
+
+test('requests made together are shown one after the other, the first first', () => {
+  const p = play();
+  p.at(0, 'UserPromptSubmit');
+  p.s = asked(p.s, 1, bash('one'), 'q1');
+  p.s = asked(p.s, 1.1, { tool_name: 'WebFetch', tool_input: { url: 'https://two.example/' } }, 'q2');
+  assert.deepEqual([p.view().wait.ask, S.openAsks(p.s)], ['q1', ['q1', 'q2']]);
+  // another call made alongside has run: neither has been answered
+  assert.equal(p.at(9, 'PostToolUse', { tool_name: 'Read' }), null);
+  assert.equal(p.view().wait.ask, 'q1');
+  S.answered(p.s, 'q1', T0 + 10 * SEC);
+  assert.deepEqual([p.lamp(), p.view().wait.ask, p.view().wait.full], ['permission', 'q2', 'https://two.example/']);
+  // answered in the session's own window: its tool runs
+  p.at(12, 'PostToolUse', { tool_name: 'WebFetch' });
+  assert.deepEqual([p.lamp(), S.openAsks(p.s)], ['working', []]);
+});
+
+test("a subagent's request and the session's own are answered each on its own", () => {
+  const p = play();
+  p.at(0, 'UserPromptSubmit');
+  p.at(1, 'SubagentStart', agent('a1'));
+  p.s = asked(p.s, 2, agent('a1', bash('theirs')), 'qa');
+  p.s = asked(p.s, 3, bash('ours'), 'qm');
+  assert.deepEqual([p.view().wait.ask, p.view().wait.agent], ['qa', 'Explore']);
+  S.answered(p.s, 'qa', T0 + 4 * SEC);
+  assert.deepEqual([p.view().wait.ask, p.view().wait.agent], ['qm', null]);
+  p.at(5, 'Stop', running());
+  assert.deepEqual([p.lamp(), S.openAsks(p.s)], ['ready', []]); // the turn is over, and so is all it asked
+});
+
+test('one let go of is still waiting, but not to be answered here', () => {
+  const p = play();
+  p.at(0, 'UserPromptSubmit');
+  p.s = asked(p.s, 1, bash('x'), 'q1');
+  S.unask(p.s, 'q1');
+  assert.deepEqual([p.lamp(), p.view().wait.ask, S.openAsks(p.s)], ['permission', null, []]);
 });
 
 // ------------------------------------------------- what used to fool the lamp
