@@ -39,7 +39,7 @@ if (expectStatusLine) {
 
 for (const step of report.steps) {
   const p = step.page;
-  console.log(`${step.name}: ${p.classes.join(' ')} | pill ${JSON.stringify(p.pill[0] || '')} | rows ${p.rows.length} | usage ${p.legend.length} | corner ${step.main.corner}`);
+  console.log(`${step.name}: ${p.classes.join(' ')} | ${p.status || p.word || ''} | rows ${p.rows.length} | usage ${p.gauges.length} | corner ${step.main.corner}`);
 }
 console.log(`platform ${extra.platform}, status line ${extra.statusLineState || 'none'}`);
 if (failures.length) {

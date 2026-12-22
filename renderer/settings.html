@@ -3,100 +3,87 @@
 <head>
   <meta charset="UTF-8">
   <title>Clawd Settings</title>
+  <link rel="stylesheet" href="tokens.css">
   <link rel="stylesheet" href="settings.css">
 </head>
 <body>
+  <!-- every change takes effect as it is made, so there is nothing to save -->
   <main>
     <h2 id="g-widget">Widget</h2>
     <section aria-labelledby="g-widget">
-      <div class="row">
-        <label for="size">Size</label>
-        <span class="grow"></span>
-        <input type="range" id="size" min="70" max="150" step="5">
-        <output id="sizeVal" for="size" class="val">100%</output>
-      </div>
-      <label class="row check">
-        <input type="checkbox" id="dim">
-        <span class="text">
-          <span>Dim when idle</span>
-          <small>Fades the lamp while it is green or no sessions are running.</small>
+      <label class="row">
+        <span class="text">Size</span>
+        <span class="control">
+          <input type="range" id="size" min="70" max="150" step="5">
+          <output id="sizeVal" for="size">100%</output>
         </span>
       </label>
-      <label class="row check">
-        <input type="checkbox" id="ghost">
-        <span class="text">
-          <span>Click through when idle</span>
-          <small>Clicks pass to the windows beneath. Use the tray icon to reach the widget while the lamp is green.</small>
+      <label class="row">
+        <span class="text">Dim when idle
+          <small>Fades the lamp while it is green or unlit.</small>
         </span>
+        <input type="checkbox" id="dim">
+      </label>
+      <label class="row">
+        <span class="text">Click through when idle
+          <small>Clicks pass through it; the tray icon opens the panel.</small>
+        </span>
+        <input type="checkbox" id="ghost">
       </label>
     </section>
 
     <h2 id="g-notify">Notifications</h2>
     <section aria-labelledby="g-notify">
-      <label class="row check">
-        <input type="checkbox" id="notify">
-        <span class="text">
-          <span>Notify when a session is waiting</span>
-          <small>Clicking the notification brings that session's terminal to the front. It disappears by itself once the session stops waiting.</small>
+      <label class="row">
+        <span class="text">Notify when a session is waiting
+          <small>Click one to bring that session's window to the front.</small>
         </span>
+        <input type="checkbox" id="notify">
       </label>
-      <div class="row">
-        <label for="notifyAfter">Notify after waiting</label>
-        <span class="grow"></span>
-        <input type="number" id="notifyAfter" min="0" max="3600" aria-describedby="u-seconds">
-        <span id="u-seconds" class="val">seconds</span>
-      </div>
-      <label class="row check">
+      <label class="row">
+        <span class="text">Notify after</span>
+        <span class="control"><input type="number" id="notifyAfter" min="0" max="3600"> seconds</span>
+      </label>
+      <label class="row">
+        <span class="text">Play the notification sound</span>
         <input type="checkbox" id="notifySound">
-        <span class="text"><span>Play the notification sound</span></span>
       </label>
     </section>
 
     <h2 id="g-usage">Plan usage</h2>
     <section aria-labelledby="g-usage">
-      <label class="row check">
+      <label class="row">
+        <span class="text">Read usage from the status line
+          <small id="statusLineNote"></small>
+        </span>
         <input type="checkbox" id="statusLine" aria-describedby="statusLineNote">
-        <span class="text">
-          <span>Read usage from Claude Code's status line</span>
-          <small id="statusLineNote">Claude Code hands its status line command the 5-hour and weekly figures with every reply. Clawd registers a silent one to receive them.</small>
-        </span>
       </label>
-      <label class="row check">
-        <input type="checkbox" id="usageRenew" aria-describedby="usageRenewNote">
-        <span class="text">
-          <span>Keep Claude Code's sign-in renewed</span>
-          <small id="usageRenewNote">When it lapses, Clawd runs Claude Code's /usage command out of sight to renew it, so the gauges keep working when you only use the Claude app. Nothing is sent to a model.</small>
+      <label class="row">
+        <span class="text">Keep Claude Code signed in
+          <small>Runs its /usage command when the sign-in lapses, so usage also works if you only use the Claude app.</small>
         </span>
+        <input type="checkbox" id="usageRenew">
       </label>
     </section>
 
     <h2 id="g-sessions">Sessions</h2>
     <section aria-labelledby="g-sessions">
-      <div class="row">
-        <label for="prune">Forget silent sessions after</label>
-        <span class="grow"></span>
-        <input type="number" id="prune" min="1" max="168" aria-describedby="u-hours">
-        <span id="u-hours" class="val">hours</span>
-      </div>
-      <div class="row">
-        <label for="port" class="text">
-          <span>Listen port</span>
-          <small>Changing the port restarts the listener and reinstalls the Claude Code hooks. Running Claude sessions pick the new hooks up on their next restart.</small>
-        </label>
-        <input type="number" id="port" min="1024" max="65535">
-      </div>
+      <label class="row">
+        <span class="text">Forget silent sessions after
+          <small>Only if its process cannot be found.</small>
+        </span>
+        <span class="control"><input type="number" id="prune" min="1" max="168"> hours</span>
+      </label>
+      <label class="row">
+        <span class="text">Port
+          <small>Changing it reinstalls the Claude Code hooks.</small>
+        </span>
+        <span class="control"><input type="number" id="port" min="1024" max="65535"></span>
+      </label>
     </section>
 
-    <p class="version">Clawd v<span id="ver"></span></p>
+    <p id="version">Clawd <span id="ver"></span></p>
   </main>
-
-  <!-- the actions float on glass over the form, which scrolls beneath them
-       when the window is too short to show it all -->
-  <div class="bar" role="group" aria-label="Actions">
-    <button id="cancel" type="button">Cancel</button>
-    <button id="save" type="button" class="primary">Save</button>
-  </div>
-
   <script src="settings.js"></script>
 </body>
 </html>

@@ -1,22 +1,29 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
+const on = (channel) => (cb) => ipcRenderer.on(channel, (_event, data) => cb(data));
+
 contextBridge.exposeInMainWorld('stoplight', {
   // widget
-  onState: (cb) => ipcRenderer.on('state', (_event, data) => cb(data)),
-  onConfig: (cb) => ipcRenderer.on('config', (_event, data) => cb(data)),
-  onHover: (cb) => ipcRenderer.on('hover', (_event, data) => cb(data)),
-  onReact: (cb) => ipcRenderer.on('react', (_event, data) => cb(data)),
-  onUsage: (cb) => ipcRenderer.on('usage', (_event, data) => cb(data)),
+  onState: on('state'),
+  onConfig: on('config'),
+  onUsage: on('usage'),
   // tokens and sessions over the last day, week and 30 days (lib/activity.js)
-  onActivity: (cb) => ipcRenderer.on('activity', (_event, data) => cb(data)),
-  // the tile of the opened tray the pointer is on: usage | card | pill | stats | lamp | null
-  onHot: (cb) => ipcRenderer.on('hot', (_event, data) => cb(data)),
-  // which part of the window is the widget right now: { open, reach, stats }
+  onActivity: on('activity'),
+  onReact: on('react'),
+  // whether the pointer is on the widget, and while the panel is open, where
+  onHover: on('hover'),
+  onPointer: on('pointer'),
+  // the tray icon was clicked: open the panel and keep it open, or close it
+  onToggle: on('toggle'),
+  // what the widget is right now: { open, pinned, usage, rects }
   live: (region) => ipcRenderer.send('widget:live', region),
+  // finished turns that have been in view for a moment
+  seen: (ids) => ipcRenderer.send('widget:seen', ids),
   focusSession: (id) => ipcRenderer.send('widget:focus-session', id),
-  // a right-click on a session, or on the line that counts the ones not shown
+  // a right-click on a session
   sessionMenu: (ids) => ipcRenderer.send('widget:session-menu', ids),
   // settings page
   getSettings: () => ipcRenderer.invoke('settings:get'),
   saveSettings: (s) => ipcRenderer.send('settings:save', s),
+  settingsHeight: (px) => ipcRenderer.send('settings:height', px),
 });

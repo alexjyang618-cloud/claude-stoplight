@@ -1,7 +1,8 @@
+/* The widget: a lamp at rest, a panel opened out of it, and a plate beside the
+   panel. Sizes are in geometry.js; app.js sets the corner and the state on
+   #root. See tokens.css for the colours and why there are so few. */
+
 * {
-  margin: 0;
-  padding: 0;
-  box-sizing: border-box;
   user-select: none;
   cursor: default;
 }
@@ -10,1193 +11,504 @@
   display: none !important;
 }
 
-/* Inter ships with the app (renderer/fonts, SIL Open Font License), so the
-   widget looks the same on every machine; the rest of the stack only covers
-   characters Inter's two subsets lack. */
-@font-face {
-  font-family: 'Inter';
-  font-style: normal;
-  font-weight: 100 900;
-  src: url('fonts/Inter-latin.woff2') format('woff2');
-  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329,
-    U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
-}
-@font-face {
-  font-family: 'Inter';
-  font-style: normal;
-  font-weight: 100 900;
-  src: url('fonts/Inter-latin-ext.woff2') format('woff2');
-  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329,
-    U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
-}
-
-:root {
-  --ui-font: 'Inter', 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif;
-
-  /* The widget floats on a transparent window, and nothing drawn in it can
-     blur the desktop behind, so nothing here is translucent: a flat tray
-     carrying tiles of ink, the way a shelf of desk instruments reads over
-     any wallpaper. The one colour is the lamp's. */
-  --tray: #c9c9cc;
-  --ink: #0e0e0f;
-  /* text on ink: primary, secondary, tertiary */
-  --on-ink: #ffffff;
-  --on-ink-2: #a1a1a6;
-  --on-ink-3: #8e8e93;
-  /* the states */
-  --red: #ff453a;
-  --amber: #ffb30f;
-  --green: #30d158;
-  --blue: #0a84ff;
-  --badge: #0064d2;
-  --unlit: #6e6e73;
-  --lamp: var(--unlit);
-  /* keeps an ink shape's edge when the desktop behind it is dark too */
-  --hair: 0 0 0 1px rgba(255, 255, 255, 0.16);
-  --spring: cubic-bezier(0.2, 1.3, 0.35, 1);
-  --settle: cubic-bezier(0.25, 0.9, 0.3, 1);
-}
-
 html,
 body {
   /* fully transparent: with software rendering, Windows hit-tests per-pixel,
-     so empty areas pass clicks straight through to windows beneath. Hover is
-     tracked geometrically by the main process. */
+     so empty areas pass clicks straight through to windows beneath */
   background: transparent;
   overflow: hidden;
   width: 100%;
   height: 100%;
 }
 
-/* zoom is set from settings (widget size); 300 is geometry.js's WINDOW */
+/* zoom is set from settings (widget size); the size is geometry.js's window */
 #root {
+  --lamp: var(--ink-2);
+  --ease: cubic-bezier(0.2, 0, 0, 1);
   position: relative;
-  width: 300px;
-  height: 300px;
-  font-family: var(--ui-font);
+  width: 566px;
+  height: 480px;
+  color: var(--ink);
+  font: 400 12px/16px var(--font);
 }
+#root.lamp-ready { --lamp: var(--green); }
+#root.lamp-working { --lamp: var(--amber); }
+#root.lamp-permission,
+#root.lamp-failed { --lamp: var(--red); }
 
-/* the tray's square: app.js places it, and everything in it */
-#space {
-  position: absolute;
-  width: 291px;
-  height: 291px;
-}
-#space > *,
-#tray > * {
-  position: absolute;
-}
-
-.state-ready {
-  --lamp: var(--green);
-}
-.state-working {
-  --lamp: var(--amber);
-}
-.state-permission {
-  --lamp: var(--red);
-}
-
-/* ------------------------------------------------------------------ the tray */
-
-/* Shut, it is folded into the lamp. It opens out of the lamp's own circle:
-   the circle widens from the corner and uncovers the tray as it goes, the way
-   a signal spreads from its source, and draws back into the lamp faster than
-   it came. The tray's rim is an arc about the lamp, so the widening edge is
-   the tray's own outline, growing. app.js sets --ox and --oy to the lamp's
-   centre; 18px is the lamp at rest and 264px just clears the rim. (The
-   window itself never resizes.) */
-#tray {
-  inset: 0;
-  opacity: 0;
-  clip-path: circle(18px at var(--ox) var(--oy));
-  pointer-events: none;
-  transition: clip-path 0.2s ease-in, opacity 0s linear 0.2s;
-}
-.open #tray {
-  opacity: 1;
-  clip-path: circle(264px at var(--ox) var(--oy));
-  pointer-events: auto;
-  -webkit-app-region: drag; /* move the widget by any tile */
-  transition: clip-path 0.42s cubic-bezier(0.3, 0.75, 0.25, 1), opacity 0s;
-}
-
-#plate {
-  inset: 0;
-  background: var(--tray);
-}
-
-#tiles {
-  left: 0;
-  top: 0;
-  width: 100%;
-  height: 100%;
-  overflow: visible;
-}
-#tile-usage,
-#tile-card {
-  fill: var(--ink);
-}
-
-/* what is written on a tile lies over it in a layer the tray's size, so the
-   two can swell as one (see "under the pointer") */
-#usage-face,
-#card-face {
-  inset: 0;
-  pointer-events: none;
-}
-#usage-face > *,
-#card-face > * {
-  position: absolute;
-}
-
-/* --- usage: three gauges up the rim, each ending level with its legend row --- */
-
-#gauges path {
-  fill: none;
-}
-.gtrack,
-.gfill,
-.gover {
-  stroke-width: 6;
-  stroke-linecap: round;
-}
-.gtrack {
-  stroke: rgba(255, 255, 255, 0.18);
-}
-/* The paths are 100 units long, so the offset is what is left of the limit.
-   The gap after the dash is longer than the path, and an empty gauge is
-   pushed a unit past its whole length (ARC_EMPTY in app.js), so that no dash
-   ever ends or begins exactly on an end of the path: one that did was drawn,
-   at some sizes, as a dot there. */
-.gfill {
-  stroke: var(--on-ink);
-  stroke-dasharray: 100 300;
-  transition: stroke-dashoffset 0.6s var(--settle) 0.1s, stroke 0.3s ease, stroke-opacity 0.3s ease;
-}
-.gfill.warn {
-  stroke: var(--amber);
-}
-.gfill.high {
-  stroke: var(--red);
-}
-/* What has been used beyond an even pace (renderer/pace.js): the part of the
-   gauge past its pace mark, a step warmer than the rest. app.js gives it its
-   place and length. */
-.gover {
-  stroke: var(--amber);
-  transition: stroke-dasharray 0.4s var(--settle) 0.35s, opacity 0s linear 0.35s, stroke 0.3s ease,
-    stroke-opacity 0.3s ease;
-}
-.gover.warn,
-.gover.high {
-  stroke: var(--red);
-}
-/* The pace mark: where an even pace would have the gauge by now. A line a
-   little longer than the gauge is wide, in a gap cut out of the gauge. */
-.ggap,
-.gmark {
-  stroke-linecap: butt;
-}
-.ggap {
-  stroke: var(--ink);
-  stroke-width: 8;
-}
-.gmark {
-  stroke: var(--on-ink);
-  stroke-width: 11;
-  transition: stroke-opacity 0.3s ease;
-}
-/* a figure that could not be refreshed: still shown, but plainly old */
-.gfill.stale,
-.gover.stale,
-.gmark.stale {
-  stroke-opacity: 0.4;
-}
-/* shut, the gauges empty (once the tray has folded), so they sweep up to
-   their readings each time it opens: first to the pace mark, then past it */
-#space:not(.open) .gfill {
-  stroke-dashoffset: 101 !important;
-  transition: stroke-dashoffset 0s linear 0.2s;
-}
-#space:not(.open) .gover {
-  stroke-dasharray: 0 300 !important;
-  opacity: 0;
-  transition: stroke-dasharray 0s linear 0.2s, opacity 0s linear 0.2s;
-}
-
-#legend,
-#rows {
-  inset: 0;
-  pointer-events: none;
-}
-
-.lrow {
-  position: absolute;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-  color: var(--on-ink);
-  font-size: 11px;
-  line-height: 16px;
-  white-space: nowrap;
+/* figures that change stand in columns (figures only: Inter widens its hyphens
+   to match, which would space out every name that has one) */
+.val,
+.rest,
+.time,
+.count,
+#clock,
+#word,
+.item .top > :last-child:not(:first-child),
+td {
   font-variant-numeric: tabular-nums;
-  pointer-events: auto;
-  -webkit-app-region: no-drag; /* so its tooltip can show */
 }
-/* the name and figure stay beside the gauge they belong to */
-.fx .lrow {
-  flex-direction: row-reverse;
+
+/* ------------------------------------------------------------------ surfaces */
+
+#panel,
+#plate,
+#rest,
+#lamp {
+  position: absolute;
 }
-.lmain {
+#panel,
+#plate,
+#rest {
+  background: var(--shell);
+}
+#panel,
+#plate {
+  border-radius: 10px;
+}
+/* the outline lies over what is on the surface, so a part that is highlighted
+   does not break it */
+#panel::after,
+#plate::after,
+#rest::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow: inset 0 0 0 1px var(--edge);
+  pointer-events: none;
+}
+
+/* Everything hangs from the window's corner nearest the screen's, and nothing
+   is mirrored but the ends of the foot: words read the same way in all four. */
+#panel {
+  width: 312px;
+  max-height: 470px;
   display: flex;
-  gap: 5px;
-  min-width: 0;
+  flex-direction: column;
+  overflow: hidden;
 }
-.llabel {
+.r #panel { right: 8px; }
+.l #panel { left: 8px; }
+.b #panel { bottom: 8px; }
+.t #panel {
+  top: 8px;
+  flex-direction: column-reverse;
+}
+
+/* Shut, the panel is drawn in to the lamp's housing, which is the same material
+   in the same place; it opens by growing out of it, straight, with nothing past
+   the mark. */
+#panel {
+  opacity: 0;
+  pointer-events: none;
+  transition: clip-path 0.14s var(--ease), opacity 0s linear 0.14s;
+}
+.r.b #panel { clip-path: inset(calc(100% - 44px) 8px 8px calc(100% - 44px) round 18px); }
+.l.b #panel { clip-path: inset(calc(100% - 44px) calc(100% - 44px) 8px 8px round 18px); }
+.r.t #panel { clip-path: inset(8px 8px calc(100% - 44px) calc(100% - 44px) round 18px); }
+.l.t #panel { clip-path: inset(8px calc(100% - 44px) calc(100% - 44px) 8px round 18px); }
+#root.open #panel {
+  clip-path: inset(0 round 10px);
+  opacity: 1;
+  pointer-events: auto;
+  transition: clip-path 0.2s var(--ease), opacity 0s;
+}
+
+/* --------------------------------------------------------------------- usage */
+
+/* Four columns, and the first starts where the sessions' names do. */
+#usage {
+  flex: none;
+  padding: 14px 16px 12px 34px;
+}
+.gauge {
+  display: grid;
+  grid-template-columns: 42px 1fr 34px 52px;
+  column-gap: 9px;
+  align-items: center;
+  height: 20px;
+  white-space: nowrap;
+}
+.gauge .label {
   overflow: hidden;
   text-overflow: ellipsis;
-  color: var(--on-ink-2);
-  font-weight: 500;
 }
-.lval {
-  flex: none;
-  font-weight: 600;
-}
-.lrest {
-  flex: none;
-  color: var(--on-ink-3);
-}
-.lrow.stale,
-.lrow.stale .llabel {
-  color: var(--on-ink-3);
-}
-/* how the figure stands against an even pace, in the reset time's place
-   while the pointer is on the usage tile */
-.lpace {
-  display: none;
-  flex: none;
-  color: var(--on-ink-2);
-}
-.lpace.over {
-  color: var(--amber);
-}
-.open[data-hot='usage'] .lrow.paced .lrest {
-  display: none;
-}
-.open[data-hot='usage'] .lrow.paced .lpace {
-  display: block;
-}
-
-/* no figures at all yet */
-#uhint {
-  color: var(--on-ink-3);
-  font-size: 11px;
-  line-height: 15px;
-  pointer-events: auto;
-}
-.fx #uhint {
+.gauge .val,
+.gauge .rest {
   text-align: right;
 }
-
-/* --- the sessions: most urgent nearest the lamp, text hung from the screen edge --- */
-
-.row {
+.gauge .rest {
+  color: var(--ink-2);
+}
+.scale {
+  position: relative;
+  height: 9px;
+}
+.scale::before,
+.scale .fill {
+  content: '';
   position: absolute;
+  top: 3px;
+  left: 0;
+  height: 3px;
+  background: var(--track);
+}
+.scale::before {
+  right: 0;
+}
+.scale .fill {
+  background: var(--ink);
+}
+/* where an even pace would have it by now (pace.js) */
+.scale .mark {
+  position: absolute;
+  top: 0;
+  width: 2px;
+  height: 9px;
+  margin-left: -1px;
+  background: var(--ink);
+  outline: 1.5px solid var(--shell);
+}
+#usage.hot .scale .mark {
+  outline-color: var(--press);
+}
+/* nearly gone: said by weight, since colour is the lamp's */
+.gauge.high .label,
+.gauge.high .val {
+  font-weight: 650;
+}
+/* a figure that could not be refreshed: still shown, but plainly old */
+.gauge.stale {
+  color: var(--ink-2);
+}
+.gauge.stale .fill {
+  opacity: 0.45;
+}
+#usage-none {
+  color: var(--ink-2);
+}
+
+/* ------------------------------------------------------------------ sessions */
+
+#list,
+#list-none {
+  flex: 0 1 auto;
+  min-height: 0;
+  border-top: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+}
+#list {
   display: flex;
-  align-items: flex-start;
-  gap: 6px;
-  padding: 2px 6px;
-  border-radius: 9px;
-  color: var(--on-ink);
+  flex-direction: column;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scroll-snap-type: y mandatory; /* always whole rows: app.js sets its height to so many */
+}
+/* the most urgent is always the one nearest the lamp */
+.b #list {
+  flex-direction: column-reverse;
+}
+#list::-webkit-scrollbar {
+  display: none;
+}
+#thumb {
+  position: absolute;
+  right: 3px;
+  width: 3px;
+  background: var(--ink-2);
+  pointer-events: none;
+}
+#list-none {
+  padding: 13px 16px 14px 34px;
+  color: var(--ink-2);
+}
+
+/* Every row is the full width of the panel and touches the next: no gaps to
+   fall into, no overlaps, one shape under the pointer. */
+.row {
+  flex: none;
+  display: grid;
+  grid-template-columns: 8px minmax(0, 1fr) auto;
+  column-gap: 10px;
+  align-items: baseline;
+  padding: 8px 16px 9px;
   white-space: nowrap;
   outline: none;
-  cursor: pointer;
-  pointer-events: auto;
-  -webkit-app-region: no-drag;
-  transition: background-color 0.14s ease, transform 0.2s ease-out;
+  scroll-snap-align: end;
 }
+.t .row {
+  scroll-snap-align: start;
+}
+.row,
 .row * {
   cursor: pointer;
 }
-.fx .row {
-  flex-direction: row-reverse;
-}
-.row:hover,
-.row:focus-visible {
-  background: rgba(255, 255, 255, 0.1);
+#usage.hot,
+.row.hot {
+  background: var(--press);
 }
 .row:active {
-  background: rgba(255, 255, 255, 0.17);
+  background: var(--line);
+}
+.row:focus-visible {
+  box-shadow: inset 0 0 0 2px var(--ink);
 }
 
-.rtext {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  min-width: 0;
-}
-.fx .rtext {
-  align-items: flex-start;
-}
-
-/* how long, and who */
-.l1 {
-  display: flex;
-  gap: 6px;
-  font-size: 12px;
-  line-height: 17px;
-  font-weight: 500;
-}
-.dur {
-  flex: none;
-  color: var(--on-ink-2);
-  font-weight: 400;
-  font-variant-numeric: tabular-nums;
-}
-.name {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-/* its state, and what it is doing or waiting on */
-.l2 {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  color: var(--on-ink-2);
-  font-size: 10.5px;
-  line-height: 14px;
-}
-
-/* the state's colour is never the only signal: line two names it */
-.bead {
-  flex: none;
+/* the state's colour is never the only signal: the second line says it too */
+.dot {
+  align-self: start;
   width: 8px;
   height: 8px;
-  margin-top: 4.5px;
+  margin-top: 5px;
   border-radius: 50%;
-}
-.bead.ready {
   background: var(--green);
 }
-.bead.working {
-  background: var(--amber);
-}
-.bead.permission {
-  background: var(--red);
-}
-.bead.finished {
-  background: var(--blue);
-}
+.is-working .dot { background: var(--amber); }
+.is-permission .dot,
+.is-failed .dot { background: var(--red); }
 
-/* a lone session has the card to itself (its time is the pill's): its name
-   is bolder and half a pixel larger than a row's among others, and its second
-   line is larger by the same proportion */
-.row.hero .dur {
+.name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 13px;
+  line-height: 18px;
+}
+/* not looked at yet, like mail; and so is one that needs you */
+.unread .name,
+.is-permission .name {
+  font-weight: 650;
+}
+.time,
+.count {
+  text-align: right;
+  color: var(--ink-2);
+}
+.doing {
+  grid-column: 2;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--ink-2);
+}
+.doing:has(+ .count:empty) {
+  grid-column: 2 / -1;
+}
+.count:empty {
   display: none;
 }
-.row.hero .l1 {
-  font-size: 12.5px;
-  font-weight: 600;
+.is-permission .doing,
+.unread .doing {
+  color: var(--ink);
 }
-.row.hero .l2 {
-  font-size: 11px;
-  line-height: 15px;
-}
-/* more sessions than rows: the rows close up to leave a line for the count */
-.row.tight .l1 {
-  line-height: 16px;
-}
-.row.tight .l2 {
-  line-height: 13px;
-}
-.row.tight .bead {
-  margin-top: 4px;
-}
-
-#more,
-#empty {
-  color: var(--on-ink-2);
-  white-space: nowrap;
-}
-#more {
-  font-size: 10.5px;
-  line-height: 13px;
-  pointer-events: auto;
-  -webkit-app-region: no-drag;
-}
-#empty {
-  font-size: 12px;
-  line-height: 17px;
-  font-weight: 500;
+/* what it is asking for, in full: the one thing on the panel to be read */
+.ask {
+  grid-column: 2 / -1;
+  margin-top: 3px;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+  line-height: 18px;
 }
 
-/* --- the status pill: the state in a word, and how long it has held --- */
+/* ---------------------------------------------------------------------- foot */
 
-#pill {
+/* The state in a word, and how long it has held. The figure stands beside the
+   lamp, where it is at rest. This is what the widget is dragged by. */
+#foot {
+  flex: none;
+  height: 52px;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
-  padding: 0 16px 0 18px;
-  border-radius: 22px;
-  background: var(--ink);
-  color: var(--on-ink);
   white-space: nowrap;
-  transition: background-color 0.25s ease, color 0.25s ease, transform 0.2s ease-out;
-}
-/* the time stays beside the lamp */
-.fx #pill {
-  flex-direction: row-reverse;
-  padding: 0 18px 0 16px;
-}
-#pill-label {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  font-size: 12px;
-  line-height: 16px;
-  font-weight: 600;
-}
-#pill-time {
-  flex: none;
-  font-size: 26px;
-  line-height: 44px;
-  font-weight: 300;
-  letter-spacing: -0.01em;
-  font-variant-numeric: tabular-nums;
-}
-#pill-time.long {
-  font-size: 19px;
-  font-weight: 400;
-}
-/* --- recent activity: the status pill, opened upwards over the card --- */
-
-/* app.js draws the outline as it opens (a spring, so it overshoots a little
-   and settles), fades the pill's own words out and these rows in. The tile is
-   ink in a gap of the tray's colour, like every other, so the card under it
-   reads as cut back to make room. */
-#stats-tile {
-  display: none;
-  left: 0;
-  top: 0;
-  width: 100%;
-  height: 100%;
-  overflow: visible;
-  pointer-events: none;
-}
-#stats-gap {
-  fill: var(--tray);
-  stroke: var(--tray);
-  stroke-width: 12; /* a gap's width either side of the outline */
-  stroke-linejoin: round;
-}
-#stats-ink {
-  fill: var(--ink);
-}
-#stats-face {
-  inset: 0;
-  opacity: 0;
-  pointer-events: none;
-}
-.srow {
-  position: absolute;
-  color: var(--on-ink);
-  white-space: nowrap;
-  font-variant-numeric: tabular-nums;
-}
-.stats .srow {
-  pointer-events: auto;
-  -webkit-app-region: no-drag; /* so its tooltip can show */
-}
-.s1 {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 6px;
-  height: 13px;
-  font-size: 12px;
-  line-height: 13px;
-}
-.swin {
-  font-weight: 600;
-}
-.stok {
-  color: var(--on-ink-2);
-  font-size: 11px;
-}
-.stok b {
-  color: var(--on-ink);
-  font-size: 12px;
-  font-weight: 600;
-}
-.s2 {
-  display: block;
-  height: 12px;
-  color: var(--on-ink-3);
-  font-size: 10px;
-  line-height: 12px;
-}
-/* the sessions give way while the tile lies over them */
-#card-face {
-  transition: opacity 0.2s ease 0.16s;
-}
-.stats #card-face {
-  opacity: 0;
-  transition: opacity 0.1s ease;
-}
-.stats #card-face .row {
-  pointer-events: none;
-}
-/* shut again, the pill lands a little small and settles */
-#pill.landed {
-  animation: pill-land 0.34s var(--spring);
-}
-@keyframes pill-land {
-  from {
-    transform: scale(0.955);
-  }
-  to {
-    transform: scale(1);
-  }
-}
-
-/* a wait that has turned urgent tints the pill itself */
-.urgent #pill {
-  background: var(--red);
-  color: var(--ink);
-}
-.urgent #pill-time {
-  font-weight: 400;
-}
-
-/* --------------------------------------------------------------- at rest */
-
-/* how long the oldest waiting session has waited, beside the lamp */
-#wait {
-  height: 36px;
-  padding: 0 12px;
-  border-radius: 18px;
-  background: var(--ink);
-  box-shadow: var(--hair);
-  color: var(--on-ink);
-  font-size: 20px;
-  line-height: 36px;
-  font-weight: 300;
-  white-space: nowrap;
-  font-variant-numeric: tabular-nums;
   -webkit-app-region: drag;
-  transition: opacity 0.12s ease, background-color 0.25s ease, color 0.25s ease;
 }
-.urgent #wait {
+.r #foot { padding: 0 56px 0 34px; }
+.l #foot {
+  padding: 0 16px 0 56px;
+  flex-direction: row-reverse;
+}
+#status {
+  font-size: 13px;
+  font-weight: 650;
+}
+#clock,
+#rest {
+  font-size: 15px;
+  font-weight: 500;
+}
+
+/* ------------------------------------------------------------------ at rest */
+
+#rest {
+  height: 36px;
+  min-width: 36px;
+  border-radius: 18px;
+  line-height: 36px;
+  white-space: nowrap;
+  -webkit-app-region: drag;
+  transition: opacity 0s linear 0.12s;
+}
+.r #rest { right: 16px; }
+.l #rest { left: 16px; }
+.b #rest { bottom: 16px; }
+.t #rest { top: 16px; }
+.r #rest.said { padding: 0 40px 0 14px; }
+.l #rest.said { padding: 0 14px 0 40px; }
+.open #rest {
+  opacity: 0;
+  pointer-events: none;
+  transition: none;
+}
+/* waiting for five minutes: the housing itself turns red, and the light blinks */
+.urgent #rest {
   background: var(--red);
-  box-shadow: none;
-  color: var(--ink);
-  font-weight: 400;
+  color: var(--on-red);
 }
-/* the opened pill says the same and more */
-.open #wait {
-  opacity: 0;
-  pointer-events: none;
+.urgent #rest::after {
+  content: none;
 }
 
-/* turns that finished since you last looked: a blue badge on the lamp's
-   shoulder, with a count when there is more than one */
-#badge {
-  min-width: 18px;
-  height: 18px;
-  padding: 0 5px;
-  border-radius: 9px;
-  background: var(--badge);
-  color: #fff;
-  font-size: 11px;
-  line-height: 18px;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-  text-align: center;
-  pointer-events: none;
-  transition: opacity 0.12s ease;
-}
-/* opened, the finished rows say so themselves */
-.open #badge {
-  opacity: 0;
-}
-
-/* red for 5+ minutes: a ring keeps spreading from the lamp */
-#pulse {
-  border: 2px solid var(--red);
-  border-radius: 50%;
-  opacity: 0;
-  pointer-events: none;
-}
-.urgent:not(.open) #pulse {
-  animation: pulse 1.4s ease-out infinite;
-}
-@keyframes pulse {
-  0% { opacity: 0.85; transform: scale(0.76); }
-  100% { opacity: 0; transform: scale(1.12); }
+/* quiet mode: fade when idle */
+.dim:not(.open) #rest,
+.dim:not(.open) #lamp {
+  opacity: 0.5;
 }
 
 /* ------------------------------------------------------------------ the lamp */
 
-/* At rest it is the whole widget: a dot of the state's colour in a dark
-   bezel. Opened, the colour becomes a ring and Clawd shows inside it. Either
-   way it is the handle the widget is dragged by: the tray opens the moment
-   the pointer reaches the lamp, so a press on the lamp is nearly always a
-   press on the opened one, and it has to move the widget too. */
 #lamp {
-  width: 44px;
-  height: 44px;
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
   -webkit-app-region: drag;
-  transition: opacity 0.3s ease;
 }
-#lamp > * {
+.r #lamp { right: 14px; }
+.l #lamp { left: 14px; }
+.b #lamp { bottom: 14px; }
+.t #lamp { top: 14px; }
+#light,
+#window {
   position: absolute;
-}
-
-/* quiet mode: fade when green / no sessions */
-.dim:not(.open) #lamp,
-.dim:not(.open) #badge {
-  opacity: 0.5;
-}
-
-.bezel {
   inset: 0;
-  border-radius: 50%;
-  background: var(--ink);
-  box-shadow: var(--hair);
-  transform: scale(0.8182); /* 36px at rest */
-  transition: transform 0.3s var(--spring);
-}
-.open .bezel {
-  transform: none;
-  box-shadow: none;
+  width: 40px;
+  height: 40px;
 }
 
-/* the colour: a 26px dot at rest, a 3px ring round Clawd when opened */
-.glow {
-  inset: 0;
-  border-radius: 50%;
-  background: var(--lamp);
-  box-shadow: inset 0 0 0 3px var(--lamp);
-  transform: scale(0.5909);
-  transition: transform 0.3s var(--spring), background-color 0.2s ease, box-shadow 0.2s ease;
+/* Lit, it is a dot of the state's colour. With no sessions it is a hollow
+   ring, so unlit is never mistaken for a colour; while Claude works, a hand
+   goes round it. app.js moves the hand and the blink, a few times a second:
+   an animation here would redraw the window sixty times a second, all day. */
+#light-dot {
+  fill: var(--lamp);
 }
-.open .glow {
-  transform: none;
-  background: transparent;
-}
-/* no sessions: a hollow ring, so unlit is never mistaken for a colour */
-.state-off .glow {
-  background: transparent;
-  box-shadow: inset 0 0 0 4px var(--unlit);
-  transform: scale(0.5);
-}
-.open.state-off .glow {
-  box-shadow: inset 0 0 0 3px var(--unlit);
-  transform: none;
-}
-/* working: the dot draws in to leave room for the arc going round it */
-.state-working:not(.open) .glow {
-  transform: scale(0.4545);
-}
-/* waiting on you: the dot breathes */
-.state-permission:not(.open) .glow {
-  animation: breathe 2.2s ease-in-out infinite;
-}
-.state-permission.urgent:not(.open) .glow {
-  animation-duration: 0.85s;
-}
-@keyframes breathe {
-  0%, 100% { filter: brightness(1); }
-  50% { filter: brightness(1.22); }
-}
-
-.orbit {
-  left: 4px;
-  top: 4px;
-  width: 36px;
-  height: 36px;
+#light-off,
+#light-hand {
+  fill: none;
   stroke: var(--lamp);
+  stroke-width: 2.5;
+  visibility: hidden;
+}
+.lamp-off #light-dot { visibility: hidden; }
+.lamp-off #light-off { visibility: visible; }
+.lamp-working #light-dot { r: 5.5px; }
+.lamp-working #light-hand { visibility: visible; }
+.urgent #light-dot { fill: var(--on-red); }
+.urgent.blink #light-dot { visibility: hidden; }
+
+/* Opened, it is Clawd's window: always dark, so his props read in it. */
+#window {
+  border-radius: 50%;
+  background: #141413;
+  box-shadow: inset 0 0 0 2.5px var(--lamp);
   opacity: 0;
-  transition: opacity 0.2s ease;
+  transition: opacity 0.1s linear;
 }
-.state-working:not(.open) .orbit {
-  opacity: 1;
-  animation: orbit 1.6s linear infinite;
-}
-@keyframes orbit {
-  to { transform: rotate(360deg); }
-}
+.open #window { opacity: 1; }
+.open #light { visibility: hidden; }
 
-/* ------------------------------------------------------- under the pointer */
+/* ----------------------------------------------------------------- the plate */
 
-/* Whatever the pointer is on swells a little, and settles back when the
-   pointer moves off. Most of the tray is a drag region, which never sees the
-   mouse, so main says which tile that is (data-hot on #space); a session row
-   hears it from the pointer itself. Each swell moves an edge by about two
-   pixels, less than the gap between tiles, so nothing ever touches. A tile
-   and its face swell about the same point (app.js sets it), as one piece. */
-#usage-tile,
-#usage-face,
-#tile-card,
-#card-face {
-  transition: transform 0.2s ease-out;
+#plate {
+  width: 238px;
+  max-height: 470px;
+  overflow: hidden;
+  padding: 4px 0;
 }
-.open[data-hot='usage'] #usage-tile,
-.open[data-hot='usage'] #usage-face {
-  transform: scale(1.016);
-  transition: transform 0.3s var(--spring);
+.r #plate { right: 326px; }
+.l #plate { left: 326px; }
+#plate section {
+  padding: 8px 14px;
 }
-.open[data-hot='card'] #tile-card,
-.open[data-hot='card'] #card-face {
-  transform: scale(1.02);
-  transition: transform 0.3s var(--spring);
+#plate section + section {
+  border-top: 1px solid var(--line);
 }
-.open[data-hot='pill'] #pill {
-  transform: scale(1.03);
-  transition: background-color 0.25s ease, color 0.25s ease, transform 0.3s var(--spring);
+.item + .item {
+  margin-top: 8px;
 }
-.row:hover,
-.row:focus-visible {
-  transform: scale(1.03);
-  transition: background-color 0.14s ease, transform 0.3s var(--spring);
+.item .top {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  white-space: nowrap;
 }
-/* the lamp's bezel and ring swell round Clawd; he stays on his pixel grid */
-.open[data-hot='lamp'] .bezel,
-.open[data-hot='lamp'] .glow {
-  transform: scale(1.07);
+.item .top > :first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
-
-/* Reduce Motion: the tray only fades, the gauges are simply there, nothing
-   swells, and the lamp's states hold still (the working arc stays, as a
-   shape) */
-@media (prefers-reduced-motion: reduce) {
-  #tray,
-  .open #tray {
-    clip-path: none;
-    transition: opacity 0.2s ease;
-  }
-  #usage-tile,
-  #usage-face,
-  #tile-card,
-  #card-face,
-  #pill,
-  .row {
-    transform: none !important;
-  }
-  #pill.landed {
-    animation: none;
-  }
-  .open[data-hot='lamp'] .bezel,
-  .open[data-hot='lamp'] .glow {
-    transform: none;
-  }
-  .gfill,
-  .gover,
-  #space:not(.open) .gfill,
-  #space:not(.open) .gover {
-    transition: none;
-  }
-  .bezel,
-  .glow {
-    transition: none;
-  }
-  .state-working:not(.open) .orbit,
-  .state-permission:not(.open) .glow {
-    animation: none;
-  }
-  .urgent:not(.open) #pulse {
-    animation: none;
-    opacity: 0.7;
-  }
+.item .top > :last-child:not(:first-child) {
+  flex: none;
+  color: var(--ink-2);
 }
-
-/* ------------------------------------------------------------------- Clawd */
-
-.clawd {
-  /* app.js sizes and places him so that each cell of his 12 x 8 pixel grid is
-     a whole number of device pixels (25px here: 2px a cell at 1x) */
-  left: 9px;
-  top: 5.5px;
-  width: 25px;
-  height: 25px;
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity 0.16s ease, filter 0.3s ease;
-  /* Chromium gives every part with a running transform or opacity animation
-     its own compositor layer, and composites it at a fractional offset with
-     bilinear filtering: Clawd came out blurred and fringed in every animated
-     state. This keeps his whole subtree painted directly, where
-     shape-rendering: crispEdges snaps each rect to the pixel grid. */
-  will-change: contents;
-  /* One device pixel, in the two spaces he moves in: his 100-unit viewBox
-     (--dp) and CSS px under #root's zoom (--cp). Every move below is rounded
-     to whole device pixels, so each edge shifts by the same amount and no
-     part grows or shrinks as he steps. app.js keeps these in step with the
-     widget size and the display's scale; these defaults are 100% at 1x. */
-  --dp: 4px;
-  --cp: 1px;
-  --eye-shut: 0.5; /* a closed eye: 1 device px of its 8 units */
+.item .sub,
+#plate .note {
+  color: var(--ink-2);
 }
-.open .clawd {
-  opacity: 1;
+.item .sub {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
-
-/* Poses swap in a single frame, like sprite frames. A crossfade drew two
-   half-opaque copies of his body over each other, so he went see-through
-   for a moment at every change of pose. */
-.scene {
-  position: absolute;
-  inset: 0;
+.item.waiting .sub {
+  color: var(--ink);
+  font-weight: 650;
+}
+#plate .full {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 6;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+#plate table {
   width: 100%;
-  height: 100%;
-  opacity: 0;
-  pointer-events: none;
-  overflow: visible; /* the raised hammer reaches past the viewBox */
+  border-collapse: collapse;
+}
+#plate th {
+  font-weight: 400;
+  text-align: left;
+}
+#plate thead th {
+  color: var(--ink-2);
+}
+#plate td,
+#plate thead th + th {
+  text-align: right;
+}
+#plate td,
+#plate th {
+  height: 20px;
 }
 
-.scene.on {
-  opacity: 1;
+/* Reduce Motion: the panel is there or it is not */
+@media (prefers-reduced-motion: reduce) {
+  #panel,
+  #root.open #panel,
+  #window {
+    transition: none;
+  }
 }
-
-.scene .eyes {
-  transform-box: fill-box;
-  transform-origin: center;
-}
-
-/* no sessions: Clawd goes completely still and slightly dim */
-.state-off .clawd {
-  filter: saturate(0.7) brightness(0.88);
-}
-.state-off .scene * {
-  animation: none !important;
-}
-
-/* Clawd moves the way pixel art does: each position is held, then the next
-   one replaces it with nothing in between (step-end), so he never smears
-   across part of a pixel. Movement is written in viewBox units (8 to a grid
-   cell) and rounded to whole device pixels: round(2px, var(--dp)). */
-
-/* --- idle (green): slow bob + occasional blink --- */
-
-/* The bob runs in every scene that has one, shown or not, so they stay in
-   phase and swapping between them never jumps. */
-.scene .bob {
-  animation: bob 3.4s step-end infinite;
-}
-
-@keyframes bob {
-  0% { transform: none; }
-  50% { transform: translateY(round(2px, var(--dp))); }
-}
-
-/* a blink is one held frame of shut eyes, a line one device pixel tall */
-#scene-idle.on .eyes {
-  animation: blink 4.6s step-end infinite;
-}
-
-@keyframes blink {
-  0% { transform: none; }
-  95% { transform: scaleY(max(0.08, var(--eye-shut))); }
-  97.5% { transform: none; }
-}
-
-/* --- working (yellow): hammering ---
-   Two frames: the hammer held up over his head, then down at the floor
-   beside him, and he gives with the blow. */
-
-.ham-down {
-  opacity: 0;
-}
-#scene-work.on .ham-up {
-  animation: frame-a 1.1s step-end infinite;
-}
-#scene-work.on .ham-down {
-  animation: frame-b 1.1s step-end infinite;
-}
-#scene-work.on .bob-work {
-  animation: recoil 1.1s step-end infinite;
-}
-
-/* frame-a shows for the first 55% of the cycle, frame-b for the rest */
-@keyframes frame-a {
-  0% { opacity: 1; }
-  55% { opacity: 0; }
-}
-@keyframes frame-b {
-  0% { opacity: 0; }
-  55% { opacity: 1; }
-}
-
-@keyframes recoil {
-  0% { transform: none; }
-  55% { transform: translateY(round(2px, var(--dp))); }
-  70% { transform: none; }
-}
-
-/* --- permission (red): waiting on you, checking his watch --- */
-
-/* every few seconds the wrist comes up beside his face for a look */
-.watch-up {
-  opacity: 0;
-}
-#scene-stop.on .watch-down {
-  animation: glance-down 4.2s step-end infinite;
-}
-#scene-stop.on .watch-up {
-  animation: glance-up 4.2s step-end infinite;
-}
-
-@keyframes glance-down {
-  0% { opacity: 1; }
-  66% { opacity: 0; }
-  88% { opacity: 1; }
-}
-@keyframes glance-up {
-  0% { opacity: 0; }
-  66% { opacity: 1; }
-  88% { opacity: 0; }
-}
-
-/* --- red for 5+ minutes: foot tapping, glancing twice as often --- */
-
-.urgent #scene-stop.on .foot {
-  animation: tap-foot 0.5s step-end infinite;
-}
-.urgent #scene-stop.on .watch-down,
-.urgent #scene-stop.on .watch-up {
-  animation-duration: 2.1s;
-}
-
-@keyframes tap-foot {
-  0% { transform: none; }
-  50% { transform: translateY(round(-4px, var(--dp))); }
-}
-
-/* --- bedtime: green for a few minutes. He sits down on his folded legs (his
-   body steps down over them from standing height), hugs the teddy, and the
-   blanket lands on his lap. Both .settle groups (body, then the arms over
-   the blanket) step together. --- */
-
-#scene-sleep.on .settle {
-  animation: settle 0.45s step-end both;
-}
-#scene-sleep.on .teddy {
-  animation: snuggle 0.4s step-end 0.45s both;
-}
-#scene-sleep.on .blanket {
-  animation: throw 0.45s step-end 0.9s both;
-}
-
-@keyframes settle {
-  0% { transform: translateY(round(-16px, var(--dp))); }
-  33% { transform: translateY(round(-8px, var(--dp))); }
-  66% { transform: none; }
-}
-
-/* from his left hand, where he carried it, to his chest */
-@keyframes snuggle {
-  0% { transform: translate(round(-43px, var(--dp)), round(10px, var(--dp))); }
-  33% { transform: translate(round(-29px, var(--dp)), round(7px, var(--dp))); }
-  66% { transform: translate(round(-14px, var(--dp)), round(3px, var(--dp))); }
-  100% { transform: none; }
-}
-
-/* thrown up and over: it drops onto his lap in held steps */
-@keyframes throw {
-  0% { transform: translateY(round(-36px, var(--dp))); opacity: 0; }
-  25% { transform: translateY(round(-36px, var(--dp))); opacity: 1; }
-  50% { transform: translateY(round(-20px, var(--dp))); opacity: 1; }
-  75% { transform: translateY(round(-8px, var(--dp))); opacity: 1; }
-  100% { transform: none; opacity: 1; }
-}
-
-/* the z's rise off the lamp once he is tucked in, over the card above it */
-.zzz {
-  width: 26px;
-  height: 32px;
-  pointer-events: none;
-  opacity: 0;
-  transition: opacity 0.6s ease;
-}
-.open.asleep .zzz {
-  opacity: 1;
-}
-/* a lamp at the top of the screen has nowhere above it for them to rise */
-.fy .zzz {
-  display: none;
-}
-.zzz span {
-  position: absolute;
-  left: 0;
-  bottom: 0;
-  font: 700 10px/1 var(--ui-font);
-  color: var(--on-ink);
-  opacity: 0;
-  animation: zz 3s ease-out infinite;
-}
-.zzz span:nth-child(2) {
-  animation-delay: 1s;
-  font-size: 12px;
-}
-.zzz span:nth-child(3) {
-  animation-delay: 2s;
-  font-size: 14px;
-}
-
-@keyframes zz {
-  0% { opacity: 0; transform: translate(0, 0); }
-  15% { opacity: 0.9; }
-  100% { opacity: 0; transform: translate(8px, -22px); }
-}
-.fx .zzz span {
-  animation-name: zz-left;
-}
-@keyframes zz-left {
-  0% { opacity: 0; transform: translate(0, 0); }
-  15% { opacity: 0.9; }
-  100% { opacity: 0; transform: translate(-8px, -22px); }
-}
-
-/* --- thinking: no tool running yet, an idea just out of reach ---
-   The bulb pops on above his head; every 1.5s he hops for it and it bobs up
-   out of reach at the same moment. */
-
-#scene-think .bulb {
-  transform-box: fill-box;
-  transform-origin: 50% 100%;
-}
-#scene-think.on .bulb {
-  animation: bulb-on 0.55s cubic-bezier(0.3, 1.4, 0.5, 1) both, bulb-tease 1.5s step-end 0.55s infinite;
-}
-#scene-think.on .bulb .glint {
-  animation: glow 1.6s ease-in-out infinite;
-}
-#scene-think.on .jump {
-  animation: hop-for-it 1.5s step-end 0.55s infinite;
-}
-
-@keyframes bulb-on {
-  0% { transform: scale(0.4); opacity: 0; }
-  60% { transform: scale(1.12); opacity: 1; }
-  100% { transform: scale(1); opacity: 1; }
-}
-
-/* he is off the ground from 55% to 75%, and so is the bulb */
-@keyframes hop-for-it {
-  0% { transform: none; }
-  55% { transform: translateY(round(-6px, var(--dp))); }
-  75% { transform: none; }
-}
-
-@keyframes bulb-tease {
-  0% { transform: none; }
-  55% { transform: translateY(round(-4px, var(--dp))); }
-  75% { transform: none; }
-}
-
-@keyframes glow {
-  0%, 100% { opacity: 1; }
-  50% { opacity: 0.35; }
-}
-
-@keyframes float {
-  0% { transform: none; }
-  50% { transform: translateY(round(-2px, var(--dp))); }
-}
-
-/* --- typing: Edit / Write --- */
-
-#scene-type.on .tap {
-  animation: tap-key 0.32s step-end infinite;
-}
-#scene-type.on .tap-r {
-  animation-delay: 0.16s;
-}
-#scene-type.on .caret {
-  animation: caret 0.9s steps(1) infinite;
-}
-
-@keyframes tap-key {
-  0% { transform: none; }
-  50% { transform: translateY(round(2px, var(--dp))); }
-}
-
-@keyframes caret {
-  0%, 49% { opacity: 1; }
-  50%, 100% { opacity: 0; }
-}
-
-/* --- reading / searching: the glass goes up and down his side --- */
-
-#scene-read.on .glass {
-  animation: scan 1.4s step-end infinite;
-}
-#scene-read.on .glint {
-  animation: glint 2.8s ease-in-out infinite;
-}
-
-@keyframes scan {
-  0% { transform: none; }
-  50% { transform: translateY(round(-4px, var(--dp))); }
-}
-
-@keyframes glint {
-  0%, 100% { opacity: 0.9; }
-  50% { opacity: 0.3; }
-}
-
-/* --- question: a speech bubble while he waits for your answer --- */
-
-#scene-question.on .bubble {
-  animation: float 2.4s step-end infinite;
-}
-#scene-question.on .qmark {
-  animation: glow 1.4s ease-in-out infinite;
-}
-
-/* --- background work: green, but tasks are still running, so he stays up
-   and keeps an eye on a stopwatch; its hand ticks once a second --- */
-
-#scene-stopwatch .sw-hand {
-  transform-box: view-box;
-  transform-origin: 76px 70px; /* the middle of the dial */
-}
-#scene-stopwatch.on .sw-hand {
-  animation: tick 8s steps(8) infinite;
-}
-
-@keyframes tick {
-  from { transform: rotate(0deg); }
-  to { transform: rotate(360deg); }
-}
-
-/* --- one-shot reactions on the whole character: moves, in held steps like
-   everything else, never a squash or a tilt --- */
-
-.clawd.hop {
-  animation: hop 0.7s step-end;
-}
-
-@keyframes hop {
-  0% { transform: none; }
-  15% { transform: translateY(round(-3px, var(--cp))); }
-  35% { transform: translateY(round(-5px, var(--cp))); }
-  60% { transform: translateY(round(-3px, var(--cp))); }
-  80% { transform: none; }
-}
-
-.clawd.flinch {
-  animation: flinch 0.5s step-end;
-}
-
-@keyframes flinch {
-  0% { transform: translateX(round(-2px, var(--cp))); }
-  20% { transform: translateX(round(2px, var(--cp))); }
-  40% { transform: translateX(round(-1px, var(--cp))); }
-  60% { transform: translateX(round(1px, var(--cp))); }
-  80% { transform: none; }
-}
-
