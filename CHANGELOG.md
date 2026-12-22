@@ -1,5 +1,27 @@
 # Changelog
 
+## 1.7.0 (2026-12-22)
+
+**Go to whoever needs you.** Press **Ctrl + Alt + J** anywhere and the window of the session that has waited longest comes to the front. Press it again for the next, then for those that stopped or finished. With nobody waiting, it opens the panel. Change the keys in Settings.
+
+- **The right window is found.** Clawd used to look for the folder's name in window titles, so a session in `app` could bring up WhatsApp. It now follows the session's own process to the terminal window, editor or app it is running in, and tells one Windows Terminal window from another. In the Claude app it brings the app forward; it cannot pick the session.
+- **It is instant.** Each click used to start PowerShell and compile a small program. Windows is now asked directly.
+- **It says when it cannot.** With no window to be found, the row says so, where nothing used to happen.
+
+**Better alerts**
+
+- **A long turn that finishes is notified**, with the start of what Claude said, and so is any turn that ends in an error. Not when its window is already in front of you.
+- **The tray icon is the lamp**, in the same colours and a shape for each state, for when a full-screen window covers the widget.
+- **Snooze notifications for an hour**, from the tray menu.
+
+**How full each session's context is**, beside its model, when you point at the session. From 80% the row itself says so. It works for sessions in the Claude app as well as in a terminal.
+
+**Removing a session no longer shuts the panel.** Point at a session and click the cross on its row. Everything stays where it is, and a click on the row takes it back. The right-click menu is short now, opens beside the pointer, and the panel waits for it.
+
+**The lamp opens on Clawd.** The light spreads into the ring while its middle opens like an iris, and closes over him again. The wait time beside it stays exactly where it was.
+
+**`tasklist` is no longer run at all.**
+
 ## 1.6.0 (2026-12-22)
 
 **The lamp says what is really happening**

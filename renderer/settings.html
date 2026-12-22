@@ -45,6 +45,12 @@
         <span class="control"><input type="number" id="notifyAfter" min="0" max="3600"> seconds</span>
       </label>
       <label class="row">
+        <span class="text">Notify when a long turn finishes
+          <small>Two minutes or more, or any turn that ends in an error.</small>
+        </span>
+        <input type="checkbox" id="notifyDone">
+      </label>
+      <label class="row">
         <span class="text">Play the notification sound</span>
         <input type="checkbox" id="notifySound">
       </label>
@@ -68,6 +74,12 @@
 
     <h2 id="g-sessions">Sessions</h2>
     <section aria-labelledby="g-sessions">
+      <div class="row">
+        <label class="text" for="shortcut">Go to whoever needs you
+          <small id="shortcutNote"></small>
+        </label>
+        <button type="button" id="shortcut" aria-describedby="shortcutNote"></button>
+      </div>
       <label class="row">
         <span class="text">Forget silent sessions after
           <small>Only if its process cannot be found.</small>

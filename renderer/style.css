@@ -25,6 +25,8 @@ body {
 #root {
   --lamp: var(--ink-2);
   --ease: cubic-bezier(0.2, 0, 0, 1);
+  --iris: cubic-bezier(0.45, 0, 0.15, 1);
+  --rest-w: 36px; /* the housing's width, with a word in it or without (app.js) */
   position: relative;
   width: 566px;
   height: 480px;
@@ -98,21 +100,21 @@ td {
 
 /* Shut, the panel is drawn in to the lamp's housing, which is the same material
    in the same place; it opens by growing out of it, straight, with nothing past
-   the mark. */
+   the mark, while the housing itself fades into it. */
 #panel {
   opacity: 0;
   pointer-events: none;
-  transition: clip-path 0.14s var(--ease), opacity 0s linear 0.14s;
+  transition: clip-path 0.17s var(--ease), opacity 0s linear 0.17s;
 }
-.r.b #panel { clip-path: inset(calc(100% - 44px) 8px 8px calc(100% - 44px) round 18px); }
-.l.b #panel { clip-path: inset(calc(100% - 44px) calc(100% - 44px) 8px 8px round 18px); }
-.r.t #panel { clip-path: inset(8px 8px calc(100% - 44px) calc(100% - 44px) round 18px); }
-.l.t #panel { clip-path: inset(8px calc(100% - 44px) calc(100% - 44px) 8px round 18px); }
+.r.b #panel { clip-path: inset(calc(100% - 44px) 8px 8px calc(100% - 8px - var(--rest-w)) round 18px); }
+.l.b #panel { clip-path: inset(calc(100% - 44px) calc(100% - 8px - var(--rest-w)) 8px 8px round 18px); }
+.r.t #panel { clip-path: inset(8px 8px calc(100% - 44px) calc(100% - 8px - var(--rest-w)) round 18px); }
+.l.t #panel { clip-path: inset(8px calc(100% - 8px - var(--rest-w)) calc(100% - 44px) 8px round 18px); }
 #root.open #panel {
   clip-path: inset(0 round 10px);
   opacity: 1;
   pointer-events: auto;
-  transition: clip-path 0.2s var(--ease), opacity 0s;
+  transition: clip-path 0.26s var(--ease), opacity 0s;
 }
 
 /* --------------------------------------------------------------------- usage */
@@ -229,7 +231,8 @@ td {
 .row {
   flex: none;
   display: grid;
-  grid-template-columns: 8px minmax(0, 1fr) auto;
+  position: relative;
+  grid-template-columns: 8px minmax(0, 1fr) minmax(24px, auto);
   column-gap: 10px;
   align-items: baseline;
   padding: 8px 16px 9px;
@@ -290,10 +293,52 @@ td {
   text-overflow: ellipsis;
   color: var(--ink-2);
 }
-.doing:has(+ .count:empty) {
-  grid-column: 2 / -1;
+/* Under the pointer, a cross at the end of the second line takes the session
+   off the list. The space is always kept for it, so nothing shifts; what it
+   covers (how many subagents) is on the plate meanwhile. */
+.drop {
+  position: absolute;
+  right: 7px;
+  top: 22px;
+  width: 26px;
+  height: 26px;
+  visibility: hidden;
 }
-.count:empty {
+.drop::before,
+.drop::after {
+  content: '';
+  position: absolute;
+  left: 7.5px;
+  top: 12.25px;
+  width: 11px;
+  height: 1.5px;
+  background: var(--ink-2);
+  transform: rotate(45deg);
+}
+.drop::after {
+  transform: rotate(-45deg);
+}
+.row.hot .drop {
+  visibility: visible;
+}
+.row.hot .count {
+  visibility: hidden;
+}
+.drop:hover::before,
+.drop:hover::after {
+  background: var(--ink);
+}
+/* taken off: it keeps its place until the panel shuts, so the rows below the
+   pointer stay where they are, and a click takes it back */
+.gone .name,
+.gone .doing {
+  color: var(--ink-2);
+}
+.gone .dot {
+  background: none;
+  box-shadow: inset 0 0 0 1.5px var(--ink-2);
+}
+.gone .drop {
   display: none;
 }
 .is-permission .doing,
@@ -327,9 +372,9 @@ td {
   white-space: nowrap;
   -webkit-app-region: drag;
 }
-.r #foot { padding: 0 56px 0 34px; }
+.r #foot { padding: 0 54px 0 34px; }
 .l #foot {
-  padding: 0 16px 0 56px;
+  padding: 0 16px 0 54px;
   flex-direction: row-reverse;
 }
 #status {
@@ -351,18 +396,19 @@ td {
   line-height: 36px;
   white-space: nowrap;
   -webkit-app-region: drag;
-  transition: opacity 0s linear 0.12s;
+  transition: opacity 0.08s linear 0.09s;
 }
 .r #rest { right: 16px; }
 .l #rest { left: 16px; }
 .b #rest { bottom: 16px; }
 .t #rest { top: 16px; }
-.r #rest.said { padding: 0 40px 0 14px; }
-.l #rest.said { padding: 0 14px 0 40px; }
+/* (so that the word is where the foot's figure will be) */
+.r #rest.said { padding: 0 46px 0 15px; }
+.l #rest.said { padding: 0 15px 0 46px; }
 .open #rest {
   opacity: 0;
   pointer-events: none;
-  transition: none;
+  transition: opacity 0.12s linear;
 }
 /* waiting for five minutes: the housing itself turns red, and the light blinks */
 .urgent #rest {
@@ -399,37 +445,68 @@ td {
   height: 40px;
 }
 
-/* Lit, it is a dot of the state's colour. With no sessions it is a hollow
-   ring, so unlit is never mistaken for a colour; while Claude works, a hand
-   goes round it. app.js moves the hand and the blink, a few times a second:
-   an animation here would redraw the window sixty times a second, all day. */
-#light-dot {
-  fill: var(--lamp);
+/* The light and the ring are one circle, drawn as a stroke. At rest the stroke
+   is as wide as the circle, which makes a dot of the state's colour. Opening,
+   the circle spreads to the edge of the lamp and its stroke draws in, so the
+   middle opens like an iris on Clawd's window behind it; shutting, it closes
+   over him again. The window grows with it, always a little inside its edge.
+
+   With no sessions it is a hollow ring to begin with, so unlit is never
+   mistaken for a colour; while Claude works it is smaller, and a hand goes
+   round it. app.js moves the hand and the blink, a few times a second: an
+   animation here would redraw the window sixty times a second, all day. */
+#light {
+  pointer-events: none;
 }
-#light-off,
+#light-dot,
 #light-hand {
   fill: none;
   stroke: var(--lamp);
-  stroke-width: 2.5;
-  visibility: hidden;
 }
-.lamp-off #light-dot { visibility: hidden; }
-.lamp-off #light-off { visibility: visible; }
-.lamp-working #light-dot { r: 5.5px; }
-.lamp-working #light-hand { visibility: visible; }
-.urgent #light-dot { fill: var(--on-red); }
-.urgent.blink #light-dot { visibility: hidden; }
+#light-dot {
+  r: 4px;
+  stroke-width: 8.2px;
+  transition: r 0.17s var(--ease), stroke-width 0.17s var(--ease), stroke 0.15s linear;
+}
+.lamp-off #light-dot {
+  r: 7px;
+  stroke-width: 2.5px;
+}
+.lamp-working #light-dot {
+  r: 2.75px;
+  stroke-width: 5.7px;
+}
+#light-hand {
+  stroke-width: 2.5;
+  opacity: 0;
+  transition: opacity 0.12s linear 0.1s;
+}
+.lamp-working:not(.open) #light-hand {
+  opacity: 1;
+}
+.urgent:not(.open) #light-dot { stroke: var(--on-red); }
+.urgent.blink:not(.open) #light-dot { visibility: hidden; }
 
-/* Opened, it is Clawd's window: always dark, so his props read in it. */
+/* Clawd's window: always dark, so his props read in it. */
 #window {
   border-radius: 50%;
   background: #141413;
-  box-shadow: inset 0 0 0 2.5px var(--lamp);
-  opacity: 0;
-  transition: opacity 0.1s linear;
+  clip-path: circle(0 at center);
+  transition: clip-path 0.17s var(--ease);
 }
-.open #window { opacity: 1; }
-.open #light { visibility: hidden; }
+
+.open #light-dot {
+  r: 18.75px;
+  stroke-width: 2.5px;
+  transition: r 0.38s var(--iris), stroke-width 0.38s var(--iris), stroke 0.15s linear;
+}
+.open #light-hand {
+  transition: opacity 0.08s linear;
+}
+.open #window {
+  clip-path: circle(19px at center);
+  transition: clip-path 0.38s var(--iris);
+}
 
 /* ----------------------------------------------------------------- the plate */
 
@@ -446,6 +523,9 @@ td {
 }
 #plate section + section {
   border-top: 1px solid var(--line);
+}
+#plate .scale {
+  margin-top: 3px;
 }
 .item + .item {
   margin-top: 8px;
@@ -508,7 +588,10 @@ td {
 @media (prefers-reduced-motion: reduce) {
   #panel,
   #root.open #panel,
-  #window {
-    transition: none;
+  #rest,
+  #window,
+  #light-dot,
+  #light-hand {
+    transition: none !important;
   }
 }

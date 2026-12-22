@@ -14,23 +14,26 @@ With several sessions running, the lamp shows the most urgent of them.
 
 **At rest** all you see is the lamp, 36 px across. The rest of its window is transparent, and clicks on it pass straight through to whatever is beneath.
 
-**Rest the pointer on it** and a panel opens out of the lamp, away from the screen's corner: plan usage, your sessions, and a foot with the state in a word and how long it has held. Clawd is in the lamp's window, doing what Claude is doing. The panel shuts when the pointer leaves. A click on the tray icon opens it too, and holds it open for the keyboard: ↑ ↓ move, Enter goes to the session, Esc shuts it.
+**Press Ctrl + Alt + J**, wherever you are, to go to the session that has waited on you longest. Press it again for the next, then for those that stopped or finished. With nobody waiting, it opens the panel. The keys can be changed in Settings.
+
+**Rest the pointer on it** and a panel opens out of the lamp, away from the screen's corner: plan usage, your sessions, and a foot with the state in a word and how long it has held. Clawd is in the lamp's window, doing what Claude is doing. The panel shuts when the pointer leaves. A click on the tray icon opens it too, and holds it open for the keyboard: ↑ ↓ move, Enter goes to the session, Delete removes it, Esc shuts the panel.
 
 **Point at something** in the panel and a plate opens beside it with the detail. Nothing in the panel moves to make room, and nothing is covered.
 
-- **On a session**: the subagents it has running, each with its task, what it is doing and for how long (they leave the plate as they finish), any commands left running in the background, and its folder.
+- **On a session**: the subagents it has running, each with its task, what it is doing and for how long (they leave the plate as they finish), the model and how full its context is, any commands left running in the background, and its folder.
 - **On the usage**: how each figure stands against an even pace, when it runs out at this rate if it does, when it resets, and the tokens and sessions of the last 24 hours, 7 days and 30 days.
 
 ## The sessions
 
 - **What each is doing** is under its name: *Edit: main.js*, *Waiting for 2 agents*, *Finished*, *Stopped: rate limit*. One that needs you says what for, in full: *Allow Bash?* and the command, or the question.
 - **The most urgent is nearest the lamp.** The order holds still while the pointer is on the list, so a row never changes places as you go to click it. With more than fit, the list scrolls.
-- **A click** tries to bring that session's window to the front (best effort: it looks for the project folder's name in window titles, which works well for VS Code).
+- **A click** brings that session's window to the front. It is found from the session's own process: the terminal window its console is in, or else the program it runs under, such as an editor or the Claude app. It cannot pick a tab within a window, or a session within the Claude app. If there is no window to be found, the row says so.
+- **Context**: from 80% full, the row says so, since Claude Code compacts a conversation as it runs out of room. In a terminal the figure is Claude Code's own, of the room it has before it compacts. In the Claude app it is worked out from the session's transcript, of the model's whole context.
 - **Subagents are part of their session**, never sessions of their own. When Claude launches some and stops to wait for them, the session goes on working until the last has reported back. A background *command* (a dev server, say) is different: Claude may never hear from it again, so the session is ready, and says what is still running.
 - **Finished turns** are in bold until they have been in view for a moment. One scrolled out of sight stays marked.
 - **Names**: a session is named after its project folder, or by the name you gave it with `/rename`; two in the same folder show Claude Code's own names for them (e.g. *alex-obsidian-e7* and *alex-obsidian-ec*).
-- **Remove a session**: right-click it and choose *Remove*. A session in the Claude app reads *Ready* for as long as the app keeps it open. Removed, it stays off the panel and out of the lamp until it is put to use again. **Reset sessions** in the menu brings back any that are still running.
-- **Notifications**: once a session has waited on you for 30 seconds (adjustable), Windows shows a notification naming the session and what it wants. Click it to bring that session's window forward. It goes by itself once the wait is over.
+- **Remove a session** with the cross that shows on its row under the pointer, or from its right-click menu. The panel stays open, and the row keeps its place until it shuts: click it to undo. A session in the Claude app reads *Ready* for as long as the app keeps it open. Removed, it stays off the panel and out of the lamp until it is put to use again. **Reset sessions** in the menu brings back any that are still running.
+- **Notifications**: once a session has waited on you for 30 seconds (adjustable), Windows shows a notification naming the session and what it wants. Another comes when a turn of two minutes or more finishes, with the start of what Claude said, or when any turn ends in an error. Click one to go to the session. Each goes by itself once the wait is over, or the result has been looked at. **Snooze notifications for an hour** is in the tray menu.
 - **A long wait**: after five minutes the lamp's housing turns red and the light blinks.
 
 **Not shown: cloud sessions.** They run on another computer, which reads none of the settings on yours, so their hooks never reach the widget. Sessions in the Claude desktop app that run on this computer are shown.
@@ -49,7 +52,7 @@ He is always the same drawing, generated by `scripts/clawd-scenes.js`, and a pos
 
 ## Moving it
 
-Drag it by the lamp, open or shut, or by the panel's foot. The panel always opens towards the middle of the screen, so in the top-left corner it opens down and to the right. It lives only in the system tray (look in the hidden-icons overflow ^ menu), never in the taskbar or Alt-Tab.
+Drag it by the lamp, open or shut, or by the panel's foot. The panel always opens towards the middle of the screen, so in the top-left corner it opens down and to the right. It lives only in the system tray (look in the hidden-icons overflow ^ menu), never in the taskbar or Alt-Tab. The icon there is the lamp too, in the same colours, for when a full-screen window covers the widget: drag it out of the overflow to keep it in sight.
 
 ## Install
 
@@ -119,8 +122,9 @@ Every change takes effect as you make it.
 - **Size** (70–150%).
 - **Dim when idle** — fades the lamp when it is green or unlit.
 - **Click through when idle** — when green/unlit, clicks pass straight through the widget to whatever is beneath it (hovering still opens the panel; open it from the tray icon to click in it).
-- **Notifications** — on or off, how long a session waits on you before one appears (default 30 s), and whether it plays the Windows notification sound (off by default).
+- **Notifications** — for a session that is waiting on you, and how long it waits first (default 30 s); for a long turn that finishes, or any that ends in an error; and whether they play the Windows notification sound (off by default).
 - **Plan usage** — whether to read usage from Claude Code's status line, and whether to have Claude Code renew its sign-in when it lapses (both on by default; see above).
+- **Go to whoever needs you** — the keys that do it. Click, then press others; Backspace for none.
 - **Forget silent sessions after** — fallback for a silent session whose process could not be identified: how long it lingers before it's forgotten (default 6 h). Normally a session disappears within about 20 s of its Claude Code process exiting.
 - **Listen port** — changing it restarts the listener and re-installs the hooks and the status line command automatically.
 

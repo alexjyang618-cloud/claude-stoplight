@@ -21,9 +21,19 @@ contextBridge.exposeInMainWorld('stoplight', {
   seen: (ids) => ipcRenderer.send('widget:seen', ids),
   focusSession: (id) => ipcRenderer.send('widget:focus-session', id),
   // a right-click on a session
-  sessionMenu: (ids) => ipcRenderer.send('widget:session-menu', ids),
+  sessionMenu: (id) => ipcRenderer.send('widget:session-menu', id),
+  // take a session off the widget, and take that back
+  remove: (id) => ipcRenderer.send('widget:remove', id),
+  restore: (id) => ipcRenderer.send('widget:restore', id),
+  // one was taken off: { id, label }
+  onRemoved: on('removed'),
+  // something to say on a session's row: { id, text }
+  onNote: on('note'),
+  // a menu is up over the panel, which stays as it is until it has gone
+  onHold: on('hold'),
   // settings page
   getSettings: () => ipcRenderer.invoke('settings:get'),
-  saveSettings: (s) => ipcRenderer.send('settings:save', s),
+  saveSettings: (s) => ipcRenderer.invoke('settings:save', s),
+  choosingShortcut: (on) => ipcRenderer.send('settings:choosing', on),
   settingsHeight: (px) => ipcRenderer.send('settings:height', px),
 });

@@ -1,4 +1,4 @@
-const { app, BaseWindow, BrowserWindow, Tray, Menu, Notification, nativeImage, nativeTheme, screen, powerMonitor, dialog, shell, ipcMain } = require('electron');
+const { app, BaseWindow, BrowserWindow, Tray, Menu, Notification, globalShortcut, nativeImage, nativeTheme, screen, powerMonitor, dialog, shell, ipcMain } = require('electron');
 const { spawn } = require('child_process');
 const crypto = require('crypto');
 const http = require('http');
@@ -9,6 +9,10 @@ const G = require('./renderer/geometry.js'); // the opened widget's shape, share
 const { readJson, writeJson } = require('./lib/files');
 const sessionLib = require('./lib/sessions');
 const registry = require('./lib/registry');
+const contextLib = require('./lib/context');
+const alertsLib = require('./lib/alerts');
+const { shortcutOf } = require('./lib/shortcut');
+const desk = require('./lib/windows').open(); // the desktop's windows and processes
 const usageLib = require('./lib/usage');
 const activityLib = require('./lib/activity');
 const dismissLib = require('./lib/dismiss');
@@ -56,7 +60,10 @@ const DEFAULTS = {
   clickThroughIdle: false, // let clicks pass through the widget when green / no sessions
   notify: true, // a Windows notification when a session has waited on the user notifyAfterSec
   notifyAfterSec: 30,
-  notifySound: false, // play the Windows notification sound with it
+  notifyDone: true, // one when a long turn finishes, or any turn ends in an error
+  notifySound: false, // play the Windows notification sound with them
+  snoozeUntil: 0, // no notifications before this
+  shortcut: 'Control+Alt+J', // takes the user to the session that needs them; '' for none
   statusLine: true, // read plan usage from Claude Code's status line (see lib/statusline.js)
   usageRenew: true, // have Claude Code renew its sign-in when it has lapsed (see lib/renew.js)
 };
@@ -97,12 +104,19 @@ const REAP_GUARD_MS = 2 * 60 * 1000; // events from a just-reaped id disable its
 // with no process to verify is only restored if it was heard from recently; a
 // live session comes back by itself on its next hook event or the first sync.
 const RESTORE_UNVERIFIED_MS = 10 * 60 * 1000;
-// Whether a process is alive is asked of Windows directly, which costs nothing.
-// What that cannot tell is a process id that has been handed to another
-// program, so the programs' names are listed too (tasklist, a process of its
-// own), but only this often, or when a process has turned up without a name.
+// Whether a process is alive is asked of Windows one at a time, which costs
+// nothing. What that cannot tell is a process id that has been handed to
+// another program, so the programs' names are listed too, but only this often,
+// or when a process has turned up without a name.
 const NAMES_AGE_MS = 10 * 60 * 1000;
-const NAMES_SPACING_MS = 30 * 1000;
+const NAMES_SPACING_MS = 10 * 1000;
+// How full a session's context is is read from the end of its transcript, at
+// most this often while it works, and this much of the end to begin with.
+const CONTEXT_SPACING_MS = 10 * 1000;
+const TAIL_BYTES = 256 * 1024;
+const TAIL_MAX_BYTES = 4 * 1024 * 1024;
+const SNOOZE_MS = 60 * 60 * 1000;
+const JUMP_AGAIN_MS = 10 * 1000; // the shortcut pressed again this soon goes on to the next
 // A widget edge this close to a work-area edge counts as docked to it, and
 // follows that edge when the work area changes (taskbar hidden, resized...).
 const DOCK_TOL = 12;
@@ -143,6 +157,8 @@ const sessions = new Map();
 const reaped = new Map();
 // session_id -> when the user took it off the widget (lib/dismiss.js)
 let dismissed = new Map();
+// session_id -> the session as it was when it was, for taking that back
+const removed = new Map();
 
 // ---------------------------------------------------------------- config/state
 
@@ -159,6 +175,8 @@ function loadConfig() {
   config.notifyAfterSec = clampInt(config.notifyAfterSec, 0, 3600, DEFAULTS.notifyAfterSec);
   config.statusLine = config.statusLine !== false;
   config.usageRenew = config.usageRenew !== false;
+  config.snoozeUntil = Number.isFinite(config.snoozeUntil) ? Math.min(config.snoozeUntil, Date.now() + SNOOZE_MS) : 0;
+  config.shortcut = shortcutOf(config.shortcut, DEFAULTS.shortcut);
 }
 
 function saveConfig() {
@@ -259,7 +277,9 @@ function pushState() {
   if (tray) {
     const n = sessions.size;
     const suffix = n ? ` (${n} session${n === 1 ? '' : 's'})` : '';
-    tray.setToolTip(`Clawd — ${LAMP_LABELS[lamp]}${suffix}`);
+    const quiet = snoozed() ? `\nNotifications snoozed until ${clockTime(config.snoozeUntil)}` : '';
+    tray.setToolTip(`Clawd — ${LAMP_LABELS[lamp]}${suffix}${quiet}`);
+    showOnTray(lamp);
   }
   applyQuietMode();
   updateToasts();
@@ -360,10 +380,84 @@ function handleEvent(event, payload) {
     }
   }
   if (!s.pid && !s.noPid) identifySession(id);
+  noteContext(id, s, event, payload);
   persistSessions();
   pushState();
   if (r.react) react(r.react);
   if (r.usage) refreshUsage('stop'); // the turn has moved the figures only the endpoint has
+}
+
+// ------------------------------------------------------------------- context
+
+// How full a session's context is (lib/context.js). A terminal session's
+// status line says; for any other, its transcript does.
+const contextReads = new Map(); // session_id -> { file, at, busy, size }
+
+function noteContext(id, s, event, payload) {
+  const said = contextLib.fromHook(payload);
+  const read = contextReads.get(id) || { file: null, at: 0, busy: false };
+  contextReads.set(id, read);
+  // (only ever one of Claude Code's own transcripts, whatever the event says)
+  const file = typeof payload.transcript_path === 'string' ? path.resolve(payload.transcript_path) : null;
+  if (file && file.endsWith('.jsonl') && file.startsWith(CLAUDE_PROJECTS + path.sep)) read.file = file;
+  if (said) {
+    const c = Object.assign({ model: null, percent: null, tokens: null, size: null }, s.context);
+    if (said.size) c.size = said.size;
+    if (said.model) c.model = said.model;
+    if (!c.exact) c.percent = contextLib.percentOf(c.tokens, c.size);
+    s.context = c;
+  }
+  if (event === 'Stop' || Date.now() - read.at >= CONTEXT_SPACING_MS) readContext(id);
+}
+
+async function readContext(id) {
+  const read = contextReads.get(id);
+  const s = sessions.get(id);
+  if (!read || !s || read.busy || (s.context && s.context.exact)) return;
+  read.busy = true;
+  read.at = Date.now();
+  try {
+    if (!read.file) read.file = await findTranscript(id);
+    const found = read.file && (await lastReply(read.file));
+    if (!found || sessions.get(id) !== s || (s.context && s.context.exact)) return;
+    const c = Object.assign({ model: null, size: null }, s.context, { tokens: found.tokens });
+    if (found.model) c.model = found.model;
+    c.percent = contextLib.percentOf(c.tokens, c.size);
+    if (JSON.stringify(c) === JSON.stringify(s.context)) return;
+    s.context = c;
+    pushState();
+  } catch (err) {
+    livenessLog(`context: ${String(id).slice(0, 8)} could not be read (${err && err.message})`);
+  } finally {
+    read.busy = false;
+  }
+}
+
+// projects/<project>/<session id>.jsonl, for a session no hook has named one for
+async function findTranscript(id) {
+  if (!/^[\w-]+$/.test(id)) return null;
+  for (const dir of await fs.promises.readdir(CLAUDE_PROJECTS).catch(() => [])) {
+    const file = path.join(CLAUDE_PROJECTS, dir, `${id}.jsonl`);
+    if (await fs.promises.stat(file).then(() => true, () => false)) return file;
+  }
+  return null;
+}
+
+async function lastReply(file) {
+  const f = await fs.promises.open(file, 'r');
+  try {
+    const { size } = await f.stat();
+    // one enormous tool result may be all that the first look takes in
+    for (let want = TAIL_BYTES; ; want *= 4) {
+      const take = Math.min(size, want);
+      const buf = Buffer.alloc(take);
+      const { bytesRead } = await f.read(buf, 0, take, size - take);
+      const found = contextLib.fromTranscript(buf.toString('utf8', 0, bytesRead));
+      if (found || take === size || want >= TAIL_MAX_BYTES) return found;
+    }
+  } finally {
+    await f.close();
+  }
 }
 
 const MAX_BODY = 1024 * 1024;
@@ -568,58 +662,19 @@ function running(pid) {
   }
 }
 
-// pid -> lowercase image name for every running process, or null on failure
-function listProcesses(cb) {
-  let out = '';
-  let child;
-  try {
-    child = spawn('tasklist.exe', ['/FO', 'CSV', '/NH'], {
-      windowsHide: true,
-      stdio: ['ignore', 'pipe', 'ignore'],
-    });
-  } catch {
-    cb(null);
-    return;
-  }
-  child.stdout.on('data', (chunk) => {
-    out += chunk;
-  });
-  child.on('error', () => cb(null));
-  child.on('close', (code) => {
-    if (code !== 0) {
-      cb(null);
-      return;
-    }
-    const map = new Map();
-    for (const line of out.split(/\r?\n/)) {
-      const m = /^"([^"]+)","(\d+)"/.exec(line);
-      if (m) map.set(Number(m[2]), m[1].toLowerCase());
-    }
-    cb(map.size ? map : null);
-  });
-}
-
-let names = new Map(); // pid -> image name, when last listed
+let names = new Map(); // pid -> the program's name, when last listed
 let namesAt = 0;
-let naming = false;
-let namesFailed = false; // the last listing came to nothing: no hurry for another
 
 // The names are listed when the list has grown old, or a session's process is
-// not on it. Only Windows needs them (see NAMES_AGE_MS).
+// not on it (see NAMES_AGE_MS).
 function refreshNames() {
-  if (process.platform !== 'win32' || naming) return;
   const age = Date.now() - namesAt;
   const pids = [...sessions.values()].map((s) => s.pid).filter(Boolean);
-  if (!pids.length || age < NAMES_SPACING_MS || (age < NAMES_AGE_MS && (namesFailed || pids.every((pid) => names.has(pid))))) return;
-  naming = true;
-  listProcesses((list) => {
-    naming = false;
-    namesAt = Date.now();
-    namesFailed = !list;
-    if (!list) return;
-    names = list;
-    syncSessions();
-  });
+  if (!desk.available || !pids.length || age < NAMES_SPACING_MS) return false;
+  if (age < NAMES_AGE_MS && pids.every((pid) => names.has(pid))) return false;
+  namesAt = Date.now();
+  names = new Map([...desk.processes()].map(([pid, p]) => [pid, p.name]));
+  return true;
 }
 
 // Reconcile our sessions with the registry and the processes behind it:
@@ -639,10 +694,10 @@ let settleTimer = null; // a sync for records too new to judge
 function syncSessions() {
   try {
     reconcileSessions();
+    if (refreshNames()) reconcileSessions();
   } catch (err) {
     livenessLog(`sync failed: ${err && err.message}`);
   }
-  refreshNames();
 }
 
 function reconcileSessions() {
@@ -718,6 +773,8 @@ function reconcileSessions() {
       })
     );
     livenessLog(`discover ${rec.id.slice(0, 8)} pid=${rec.pid} status=${rec.status || '?'}`);
+    contextReads.set(rec.id, { file: null, at: 0, busy: false });
+    readContext(rec.id);
     changed = true;
   }
   // A record held back gets no second look from the folder watcher unless its
@@ -884,6 +941,18 @@ function removeHooks(interactive) {
 // crisp at every DPI instead of being resampled from one bitmap.
 function iconImage() {
   return nativeImage.createFromPath(path.join(__dirname, 'build', 'icon.ico'));
+}
+
+// On the tray, the lamp itself: its colour, and a shape for each state so that
+// it does not rest on colour alone (scripts/make-icon.js draws them).
+const trayImages = new Map();
+let trayShows = '';
+
+function showOnTray(lamp) {
+  if (lamp === trayShows) return;
+  trayShows = lamp;
+  if (!trayImages.has(lamp)) trayImages.set(lamp, nativeImage.createFromPath(path.join(__dirname, 'build', `tray-${lamp}.ico`)));
+  tray.setImage(trayImages.get(lamp));
 }
 
 // The lamp sits in whichever corner of the window is nearest the screen's, and
@@ -1161,11 +1230,11 @@ function createWindow() {
   win.webContents.on('context-menu', () => {
     // (a right-click on a session asks for its own menu, below)
     if (Date.now() - sessionMenuAt < 500) return;
-    buildMenu().popup({ window: win });
+    popUp(buildMenu());
   });
   win.on('system-context-menu', (event) => {
     event.preventDefault();
-    buildMenu().popup({ window: win });
+    popUp(buildMenu());
   });
   win.on('closed', () => {
     win = null;
@@ -1213,6 +1282,7 @@ function openSettings() {
   settingsWin.loadFile(path.join(__dirname, 'renderer', 'settings.html'));
   settingsWin.on('closed', () => {
     settingsWin = null;
+    setShortcut(); // in case it was closed while choosing one
   });
 }
 
@@ -1230,7 +1300,11 @@ function applySettings(next) {
   config.notify = !!next.notify;
   config.notifyAfterSec = clampInt(next.notifyAfterSec, 0, 3600, DEFAULTS.notifyAfterSec);
   config.notifySound = !!next.notifySound;
+  config.notifyDone = !!next.notifyDone;
+  const prevShortcut = config.shortcut;
+  config.shortcut = shortcutOf(next.shortcut, prevShortcut);
   saveConfig();
+  if (config.shortcut !== prevShortcut) setShortcut();
   const portChanged = config.port !== prevPort;
   if (portChanged) {
     restartServer();
@@ -1244,97 +1318,115 @@ function applySettings(next) {
   pushState();
 }
 
-// ---------------------------------------------------------------- focus terminal
+// ---------------------------------------------------------------- going to a session
 
-// Best effort: find a window whose title mentions the session's project folder
-// (Windows Terminal shows the active tab's title; VS Code titles include the
-// workspace folder) and bring it to the foreground.
-//
-// The folder name reaches the script through an environment variable and is
-// never written into its text: it comes from hook payloads, and PowerShell
-// takes typographic quotes (’) as quotes too, so no escaping of it is safe.
-const FOCUS_NAME_VAR = 'CLAWD_FOCUS_NAME';
-const FOCUS_SCRIPT =
-  `$n = $env:${FOCUS_NAME_VAR}\n` +
-  `if (-not $n) { exit }\n` +
-  `$n = $n.ToLower()\n` +
-  `$p = Get-Process | Where-Object { $_.MainWindowHandle -ne [IntPtr]::Zero -and $_.MainWindowTitle -and $_.MainWindowTitle.ToLower().Contains($n) } | Select-Object -First 1\n` +
-  `if ($p) {\n` +
-  `  Add-Type -Namespace SL -Name U32 -MemberDefinition '[DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int c); [DllImport("user32.dll")] public static extern void SwitchToThisWindow(IntPtr h, bool alt);'\n` +
-  `  [SL.U32]::ShowWindow($p.MainWindowHandle, 9) | Out-Null\n` +
-  `  [SL.U32]::SwitchToThisWindow($p.MainWindowHandle, $true)\n` +
-  `}\n`;
-const FOCUS_SCRIPT_ENC = Buffer.from(FOCUS_SCRIPT, 'utf16le').toString('base64');
+// Bring a session's window to the front (lib/windows.js), and count what it
+// had to show as looked at. Says so on the panel when there is no window to be
+// found, rather than doing nothing.
+const whereabouts = (s) => ({ pid: s.pid, folder: folderName(s.cwd) });
 
-function focusSessionTerminal(id) {
+function goToSession(id) {
   const s = sessions.get(id);
-  const base = s && s.cwd ? path.basename(s.cwd) : '';
-  if (!base) return;
+  if (!s) return;
+  let found = false;
   try {
-    const child = spawn(
-      'powershell.exe',
-      ['-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-EncodedCommand', FOCUS_SCRIPT_ENC],
-      {
-        windowsHide: true,
-        stdio: 'ignore',
-        env: Object.assign({}, process.env, { [FOCUS_NAME_VAR]: base }),
-      }
-    );
-    child.on('error', () => {});
-  } catch {}
+    found = desk.focus(whereabouts(s));
+  } catch (err) {
+    livenessLog(`window: ${err && err.message}`);
+  }
+  livenessLog(`window: ${String(id).slice(0, 8)} pid=${s.pid || '?'} ${found ? 'brought forward' : 'not found'}`);
+  if (found) {
+    markSeen([id]);
+  } else {
+    if (!live.open) openPanel();
+    win.webContents.send('note', { id, text: 'Its window could not be found' });
+  }
+}
+
+// The shortcut: to whoever needs the user most, and pressed again, to the next.
+// With nobody waiting it opens the panel instead.
+let jumped = { id: null, at: 0 };
+
+function jump() {
+  const now = Date.now();
+  const id = sessionLib.nextToVisit(sessions, now - jumped.at < JUMP_AGAIN_MS ? jumped.id : null);
+  jumped = { id, at: now };
+  if (id) goToSession(id);
+  else openPanel();
+}
+
+let shortcutTaken = false; // another program has the one that is set
+
+function setShortcut() {
+  globalShortcut.unregisterAll();
+  shortcutTaken = false;
+  if (!config.shortcut) return;
+  try {
+    shortcutTaken = !globalShortcut.register(config.shortcut, jump);
+  } catch {
+    shortcutTaken = true;
+  }
+  if (shortcutTaken) livenessLog(`shortcut: ${config.shortcut} is in use by another program`);
 }
 
 // ---------------------------------------------------------------- notifications
 
-// A Windows notification when a session has been waiting on the user for
-// notifyAfterSec, for when the widget is out of sight (on another screen, or
-// under a fullscreen app). One per wait, withdrawn as soon as the wait ends;
-// clicking it brings that session's terminal forward.
-const toasts = new Map(); // session id -> { since, toast } for the wait it was shown for
+// The Windows notifications that lib/alerts.js wants up, and no others: each is
+// shown once, and withdrawn as soon as what it says is no longer so. Clicking
+// one goes to its session.
+const toasts = new Map(); // key -> the notification, or null for one not worth showing
 let toastTimer = null;
+
+const snoozed = () => Date.now() < config.snoozeUntil;
+const clockTime = (t) => new Date(t).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 
 function updateToasts() {
   clearTimeout(toastTimer);
   toastTimer = null;
-  const enabled = Boolean(config.notify) && Notification.isSupported();
-  for (const [id, t] of toasts) {
-    const s = sessions.get(id);
-    if (enabled && s && s.state === 'permission' && s.since === t.since) continue;
-    toasts.delete(id);
+  if (!Notification.isSupported()) return;
+  const now = Date.now();
+  const { list, next } = alertsLib.wanted(sessions, {
+    names: sessionLabels(),
+    config,
+    up: toasts,
+    now,
+    snoozeUntil: config.snoozeUntil,
+  });
+  const keys = new Set(list.map((a) => a.key));
+  for (const [key, toast] of toasts) {
+    if (keys.has(key)) continue;
+    toasts.delete(key);
     try {
-      t.toast.close();
+      if (toast) toast.close();
     } catch {}
   }
-  if (!enabled) return;
-  const now = Date.now();
-  let next = Infinity;
-  for (const [id, s] of sessions) {
-    if (s.state !== 'permission' || toasts.has(id)) continue;
-    const due = s.since + config.notifyAfterSec * 1000;
-    if (due <= now) showToast(id, s);
-    else next = Math.min(next, due);
-  }
-  if (next !== Infinity) toastTimer = setTimeout(updateToasts, next - now + 50);
+  for (const a of list) if (!toasts.has(a.key)) showToast(a);
+  if (next) toastTimer = setTimeout(pushState, Math.max(50, next - now + 50));
 }
 
-function showToast(id, s) {
-  const label = sessionLabels().get(id) || 'Claude';
-  const w = sessionLib.waits(s)[0];
-  const question = w.kind === 'question';
-  const tool = sessionLib.toolLabel(w.tool);
-  const what =
-    w.kind === 'plan' ? 'A plan to review' : question ? w.subject : [tool, w.subject].filter(Boolean).join(': ');
-  const toast = new Notification({
-    title: question ? `${label} has a question` : `${label} needs you`,
-    body: what || (question ? 'Claude is waiting for your answer.' : 'Claude is waiting for your permission.'),
-    icon: iconImage(),
-    silent: !config.notifySound,
-  });
-  toast.on('click', () => focusSessionTerminal(id));
+function showToast(a) {
+  const s = sessions.get(a.id);
+  // a result in the window the user is looking at is no news to them
+  let watched = false;
+  try {
+    watched = a.kind === 'done' && desk.inFront(whereabouts(s));
+  } catch {}
+  if (watched) {
+    toasts.set(a.key, null);
+    return;
+  }
+  const toast = new Notification({ title: a.title, body: a.body, icon: iconImage(), silent: !config.notifySound });
+  toast.on('click', () => goToSession(a.id));
   toast.on('failed', (_e, err) => livenessLog(`notification failed: ${err}`));
-  // kept until the wait ends, so the click handler outlives the popup
-  toasts.set(id, { since: s.since, toast });
+  // kept until it is withdrawn, so the click handler outlives the popup
+  toasts.set(a.key, toast);
   toast.show();
+}
+
+function snooze(on) {
+  config.snoozeUntil = on ? Date.now() + SNOOZE_MS : 0;
+  saveConfig();
+  pushState();
 }
 
 // ---------------------------------------------------------- recent activity
@@ -1421,6 +1513,11 @@ function handleStatusLine(payload) {
   const now = Date.now();
   const s = typeof payload.session_id === 'string' ? sessions.get(payload.session_id) : null;
   const fresh = !s || s.state !== 'ready' || now - s.lastEvent <= STATUS_FRESH_MS;
+  const context = contextLib.fromStatusLine(payload);
+  if (s && context) {
+    s.context = Object.assign({}, s.context, context, { tokens: null, exact: true });
+    pushState();
+  }
   const readings = usageLib.fromStatusLine(payload, now);
   if (usageLib.applyStatusLine(usageState, readings, { now, fresh, activeAt: s ? s.lastEvent : now })) {
     saveUsage();
@@ -1759,6 +1856,7 @@ function pollHover() {
 }
 
 function pointer(x, y) {
+  if (menuUp) return; // it has to leave the panel to reach a menu beside it
   // opened, the gap to the plate and to the screen's edge count as the widget
   const inside = G.hit(live.rects, x, y, live.open ? G.MARGIN * scale() : 3);
   if (inside !== hovered) {
@@ -1854,13 +1952,20 @@ function setAutostart(enabled) {
 }
 
 // Take sessions off the widget at the user's word. They stay off until they
-// are put to use again (lib/dismiss.js).
+// are put to use again (lib/dismiss.js), or the user takes it back.
 function removeSessions(ids) {
   const now = Date.now();
+  const labels = sessionLabels();
   let changed = false;
   for (const id of ids) {
-    if (!sessions.delete(id)) continue;
+    const s = sessions.get(id);
+    if (!s) continue;
+    sessions.delete(id);
     dismissed.set(id, now);
+    removed.set(id, s);
+    while (removed.size > 50) removed.delete(removed.keys().next().value);
+    // the page leaves something in its place while the panel is open
+    if (win && !win.isDestroyed()) win.webContents.send('removed', { id, label: labels.get(id) });
     livenessLog(`removed ${String(id).slice(0, 8)} by hand`);
     changed = true;
   }
@@ -1869,32 +1974,60 @@ function removeSessions(ids) {
   pushState();
 }
 
+function restoreSession(id) {
+  const s = removed.get(id);
+  removed.delete(id);
+  dismissed.delete(id);
+  if (s && !sessions.has(id)) sessions.set(id, s);
+  persistSessions();
+  pushState();
+  syncSessions(); // it may have moved on, or ended, meanwhile
+}
+
+// A menu over the widget. While it is up the panel stays as it is.
+let menuUp = null;
+
+function popUp(menu) {
+  if (!win || win.isDestroyed()) return;
+  menuUp = menu;
+  win.webContents.send('hold', true);
+  menu.popup({
+    window: win,
+    callback: () => {
+      menuUp = null;
+      if (win && !win.isDestroyed()) win.webContents.send('hold', false);
+    },
+  });
+}
+
 let sessionMenuAt = 0; // when a session's own menu was last asked for
 
-// The menu for a right-click anywhere on the widget and on the tray icon;
-// forSessions adds, first, a line to remove each of those sessions (the one
-// that was right-clicked).
-function buildMenu(forSessions) {
+// A right-click on a session: what can be done with that session, and nothing
+// else, so it is all within reach of the pointer.
+function buildSessionMenu(id) {
+  return Menu.buildFromTemplate([
+    { label: 'Go to its window', click: () => goToSession(id) },
+    { label: 'Remove from the list', click: () => removeSessions([id]) },
+  ]);
+}
+
+// The menu of the tray icon, and for a right-click anywhere else on the widget.
+function buildMenu() {
   const installed = hooksInstalled();
-  const labels = sessionLabels();
-  const removals = (forSessions || [])
-    .filter((id) => sessions.has(id))
-    .map((id) => ({
-      label: `Remove “${String(labels.get(id) || `session ${id.slice(0, 8)}`).replace(/&/g, '&&')}”`,
-      click: () => removeSessions([id]),
-    }));
   return Menu.buildFromTemplate([
     { label: `Clawd v${app.getVersion()}`, enabled: false },
     { type: 'separator' },
-    ...removals,
-    ...(removals.length ? [{ type: 'separator' }] : []),
     { label: 'Settings…', click: openSettings },
+    snoozed()
+      ? { label: `End snooze (until ${clockTime(config.snoozeUntil)})`, click: () => snooze(false) }
+      : { label: 'Snooze notifications for an hour', click: () => snooze(true) },
     {
       // and bring back any that were removed by hand, if they are still running
       label: 'Reset sessions (clear the lamp)',
       click: () => {
         sessions.clear();
         dismissed.clear();
+        removed.clear();
         persistSessions();
         pushState();
       },
@@ -1973,9 +2106,10 @@ ipcMain.on('widget:live', (_e, region) => {
   if (live.pinned !== wasPinned) applyQuietMode();
 });
 // finished turns the user has had in front of them for a moment
-ipcMain.on('widget:seen', (_e, ids) => {
+ipcMain.on('widget:seen', (_e, ids) => markSeen(Array.isArray(ids) ? ids : []));
+function markSeen(ids) {
   let changed = false;
-  for (const id of Array.isArray(ids) ? ids : []) {
+  for (const id of ids) {
     const s = sessions.get(String(id));
     if (!s || !s.unreadAt || s.state !== 'ready') continue;
     s.unreadAt = null;
@@ -1984,22 +2118,14 @@ ipcMain.on('widget:seen', (_e, ids) => {
   if (!changed) return;
   persistSessions();
   pushState();
-});
-ipcMain.on('widget:session-menu', (_e, ids) => {
-  if (!win || win.isDestroyed()) return;
+}
+ipcMain.on('widget:session-menu', (_e, id) => {
   sessionMenuAt = Date.now();
-  const list = (Array.isArray(ids) ? ids : []).map(String).slice(0, 20);
-  buildMenu(list).popup({ window: win });
+  if (sessions.has(String(id))) popUp(buildSessionMenu(String(id)));
 });
-ipcMain.on('widget:focus-session', (_e, id) => {
-  const s = sessions.get(String(id || ''));
-  if (s && s.unreadAt && s.state === 'ready') {
-    s.unreadAt = null;
-    persistSessions();
-    pushState();
-  }
-  focusSessionTerminal(String(id || ''));
-});
+ipcMain.on('widget:remove', (_e, id) => removeSessions([String(id)]));
+ipcMain.on('widget:restore', (_e, id) => restoreSession(String(id)));
+ipcMain.on('widget:focus-session', (_e, id) => goToSession(String(id || '')));
 ipcMain.handle('settings:get', () => ({
   port: config.port,
   sizePct: config.sizePct,
@@ -2009,6 +2135,9 @@ ipcMain.handle('settings:get', () => ({
   notify: !!config.notify,
   notifyAfterSec: config.notifyAfterSec,
   notifySound: !!config.notifySound,
+  notifyDone: !!config.notifyDone,
+  shortcut: config.shortcut,
+  shortcutTaken,
   statusLine: !!config.statusLine,
   usageRenew: !!config.usageRenew,
   // how the status line stands: 'plain' or 'wrap' when ours is in place,
@@ -2029,7 +2158,14 @@ ipcMain.on('settings:height', (_e, height) => {
     settingsWin.show();
   }
 });
-ipcMain.on('settings:save', (_e, s) => applySettings(s || {}));
+ipcMain.on('settings:choosing', (_e, on) => {
+  if (on) globalShortcut.unregisterAll();
+  else setShortcut();
+});
+ipcMain.handle('settings:save', (_e, s) => {
+  applySettings(s || {});
+  return { shortcut: config.shortcut, shortcutTaken };
+});
 
 // ---------------------------------------------------------------- scripted run
 
@@ -2064,9 +2200,15 @@ function runSmoke() {
       usage: usageLib.snapshot(usageState, Date.now()),
       activity: activityLib.summary(activityState, Date.now()),
     }),
-    // a right-click on these sessions: what the menu would offer, and taking one off
-    menuLabels: (ids) => buildMenu(ids).items.map((item) => item.label),
-    removeSessions,
+    // what the menus would offer
+    menuLabels: (id) => (id ? buildSessionMenu(id) : buildMenu()).items.map((item) => item.label),
+    openMenu: (id) => popUp(buildSessionMenu(id)),
+    closeMenu: () => menuUp && menuUp.closePopup(win),
+    jump,
+    desk,
+    canNotify: Notification.isSupported(),
+    trayShows: () => trayShows,
+    toasts: () => [...toasts.keys()].map((key) => key.replace(/:\d+$/, '')),
     // where Claude Code keeps its transcripts (the run writes one)
     projects: CLAUDE_PROJECTS,
     // as the widget would look at them when the tile opens
@@ -2114,6 +2256,8 @@ if (!app.requestSingleInstanceLock()) {
     refreshUsage('startup');
     setTimeout(() => refreshActivity('startup'), ACTIVITY_START_MS);
     setTimeout(watchHover, HOVER_IDLE_MS);
+    if (desk.error) livenessLog(`windows: ${desk.error}`);
+    setShortcut();
     // a docked widget follows its screen edge when the work area changes
     // (taskbar hidden/shown/resized, display added/removed, DPI change)
     screen.on('display-metrics-changed', replaceWindow);
@@ -2145,5 +2289,6 @@ if (!app.requestSingleInstanceLock()) {
     if (SMOKE) runSmoke();
   });
 
+  app.on('will-quit', () => globalShortcut.unregisterAll());
   app.on('window-all-closed', () => app.quit());
 }

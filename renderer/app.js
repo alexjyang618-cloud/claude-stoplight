@@ -20,6 +20,8 @@ const CLOSE_DELAY_MS = 180;
 // from one thing to the next at once, like a menu's submenus.
 const PLATE_OPEN_MS = 160;
 const PLATE_CLOSE_MS = 160;
+const NOTE_MS = 4000;
+const FULL_PERCENT = 80; // a context this full is said on the session's row
 const SEEN_MS = 800; // a finished turn in view this long has been seen
 const TOGGLE_GUARD_MS = 400; // see onToggle
 const HAND_MS = 200; // the working lamp's hand moves on this often, a twelfth of a turn
@@ -260,40 +262,78 @@ const rows = new Map(); // session id -> its row and the pieces of it
 let order = [];
 
 function makeRow(id) {
-  const r = { row: el('div', 'row'), dot: el('span', 'dot'), name: el('span', 'name'), time: el('span', 'time'), doing: el('span', 'doing'), count: el('span', 'count'), ask: el('span', 'ask') };
+  const r = { row: el('div', 'row'), drop: el('span', 'drop'), dot: el('span', 'dot'), name: el('span', 'name'), time: el('span', 'time'), doing: el('span', 'doing'), count: el('span', 'count'), ask: el('span', 'ask') };
   r.row.dataset.id = id;
   r.row.tabIndex = 0;
   r.row.setAttribute('role', 'button');
-  r.row.append(r.dot, r.name, r.time, r.doing, r.count, r.ask);
-  r.row.addEventListener('click', () => window.stoplight.focusSession(id));
-  // a right-click offers to take it off the widget
+  r.row.setAttribute('aria-keyshortcuts', 'Delete');
+  r.drop.setAttribute('aria-hidden', 'true'); // (the Delete key does the same)
+  r.row.append(r.dot, r.name, r.time, r.doing, r.count, r.ask, r.drop);
+  r.row.addEventListener('click', (e) => {
+    if (gone.has(id)) {
+      gone.delete(id);
+      window.stoplight.restore(id);
+    } else if (e.target === r.drop) window.stoplight.remove(id);
+    else window.stoplight.focusSession(id);
+  });
   r.row.addEventListener('contextmenu', (e) => {
     e.preventDefault();
-    window.stoplight.sessionMenu([id]);
+    if (!gone.has(id)) window.stoplight.sessionMenu(id);
   });
   return r;
 }
 
+// Sessions taken off while the panel is open: id -> its name. Each leaves its
+// row behind, saying so, until the panel shuts.
+const gone = new Map();
+window.stoplight.onRemoved(({ id, label }) => {
+  if (expanded) gone.set(id, label);
+});
+
+// Something to say on a session's row for a few seconds.
+const notes = new Map(); // session id -> { text, until }
+window.stoplight.onNote(({ id, text }) => {
+  notes.set(id, { text, until: Date.now() + NOTE_MS });
+  render();
+});
+
 function renderList(now) {
   const byId = new Map(data.sessions.map((s) => [s.id, s]));
+  for (const [id, label] of gone) {
+    if (byId.has(id)) gone.delete(id); // put to use again
+    else byId.set(id, { id, label, gone: true });
+  }
+  for (const [id, note] of notes) if (now >= note.until) notes.delete(id);
   // Most urgent first, but not while the pointer or the keyboard is on the
   // list: a row must not change places as it is about to be clicked. A new one
   // goes to the far end till then.
-  if (hot && hot.id) order = order.filter((id) => byId.has(id)).concat([...byId.keys()].filter((id) => !order.includes(id)));
+  if ((hot && hot.id) || gone.size) order = order.filter((id) => byId.has(id)).concat([...byId.keys()].filter((id) => !order.includes(id)));
   else order = [...byId.keys()];
 
   order.forEach((id, i) => {
     const s = byId.get(id);
     let r = rows.get(id);
     if (!r) rows.set(id, (r = makeRow(id)));
+    if (s.gone) {
+      setClass(r.row, classes('row', 'gone', isHot(id) && 'hot'));
+      setText(r.name, s.label);
+      setText(r.time, '');
+      setText(r.doing, 'Removed. Click to undo');
+      setText(r.count, '');
+      r.ask.hidden = true;
+      if (listEl.children[i] !== r.row) listEl.insertBefore(r.row, listEl.children[i] || null);
+      return;
+    }
     const w = words(s);
+    if (notes.has(id)) Object.assign(w, { doing: notes.get(id).text, count: '' });
     const ask = w.ask ? unbroken(w.ask) : '';
     const state = s.wait ? 'permission' : s.failure && s.unread ? 'failed' : s.state;
     setClass(r.row, classes('row', `is-${state}`, s.unread && 'unread', isHot(id) && 'hot'));
     setText(r.name, s.label);
     setText(r.time, fmtDur(now - s.since));
     setText(r.doing, w.doing);
-    setText(r.count, w.count || '');
+    // a context nearly full is worth a word before it is compacted
+    setText(r.count, w.count || (s.context && s.context.percent >= FULL_PERCENT ? `${s.context.percent}% full` : ''));
     r.ask.hidden = !ask;
     setText(r.ask, ask);
     if (listEl.children[i] !== r.row) listEl.insertBefore(r.row, listEl.children[i] || null);
@@ -415,6 +455,19 @@ function sessionPlate(s, now) {
     if (s.agents.length > most) list.push(el('div', 'item note', `and ${s.agents.length - most} more`));
     out.push(section(...list));
   }
+  const c = s.context;
+  if (c && (c.model || c.tokens || c.percent !== null)) {
+    const known = c.percent !== null && c.percent !== undefined;
+    const e = item(c.model || 'Context', known ? `${c.percent}% full` : c.tokens ? `${fmtTokens(c.tokens)} tokens` : '');
+    if (known) {
+      const scale = el('div', 'scale');
+      const fill = el('span', 'fill');
+      fill.style.width = `${c.percent}%`;
+      scale.append(fill);
+      e.append(scale);
+    }
+    out.push(section(e));
+  }
   if (s.bg) out.push(section(el('div', 'note', 'In the background'), ...s.bg.slice(0, 5).map((b) => el('div', 'full', unbroken(b)))));
   out.push(section(el('div', 'note full', s.cwd || 'Folder not known')));
   return out;
@@ -457,7 +510,7 @@ let plateKey = '';
 function renderPlate(now) {
   const s = shown && shown.id ? data.sessions.find((x) => x.id === shown.id) : null;
   if (!shown || (shown.id && !s)) {
-    shown = null;
+    if (!shown || !gone.has(shown.id)) shown = null;
     plate.hidden = true;
     plateKey = '';
     return;
@@ -512,6 +565,9 @@ document.addEventListener('keydown', (e) => {
   if (row && (e.key === 'Enter' || e.key === ' ')) {
     e.preventDefault();
     row.click();
+  } else if (row && e.key === 'Delete') {
+    e.preventDefault();
+    if (!gone.has(row.dataset.id)) window.stoplight.remove(row.dataset.id);
   } else if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
     e.preventDefault();
     const list = [...listEl.children];
@@ -530,6 +586,7 @@ let pinned = false; // opened from the tray icon: stays open until Esc or a clic
 let hovering = false;
 let openTimer = null;
 let closeTimer = null;
+let held = false; // a menu is up over the panel: it stays as it is meanwhile
 let blurredAt = 0; // when a pinned panel last shut for losing the keyboard
 
 function setExpanded(next, pin) {
@@ -540,6 +597,7 @@ function setExpanded(next, pin) {
   if (next !== expanded) {
     if (!next) {
       reportSeen();
+      gone.clear();
       setHot(null);
       show(null);
       if (document.activeElement) document.activeElement.blur();
@@ -563,6 +621,10 @@ window.stoplight.onHover((over) => {
   }
 });
 
+window.stoplight.onHold((on) => {
+  held = Boolean(on);
+});
+
 window.stoplight.onToggle(() => {
   // A click on the tray icon takes the keyboard off an open panel first, which
   // shuts it: that click was to shut it, not to open it again.
@@ -576,7 +638,7 @@ window.stoplight.onToggle(() => {
 });
 
 window.addEventListener('blur', () => {
-  if (!pinned) return;
+  if (!pinned || held) return;
   if (hovering) pinned = false;
   else {
     blurredAt = Date.now();
@@ -762,6 +824,7 @@ function render() {
     data.lamp === 'permission' ? fmtClock(held) : data.lamp === 'failed' ? 'Stopped' : done ? (done > 1 ? `${done} done` : 'Done') : '';
   setText(wordEl, word);
   restEl.classList.toggle('said', Boolean(word));
+  if (!expanded) root.style.setProperty('--rest-w', `${restEl.offsetWidth}px`);
   const names = data.sessions.filter((s) => (data.lamp === 'failed' ? s.failure : s.state === data.lamp)).map((s) => s.label);
   lampEl.setAttribute('aria-label', `${LAMP_LABEL[data.lamp]}${names.length ? `: ${names.join(', ')}` : ''}`);
 

@@ -15,6 +15,7 @@ const FIELDS = {
   ghost: 'clickThroughIdle',
   notify: 'notify',
   notifyAfter: 'notifyAfterSec',
+  notifyDone: 'notifyDone',
   notifySound: 'notifySound',
   statusLine: 'statusLine',
   usageRenew: 'usageRenew',
@@ -35,14 +36,68 @@ function show(s) {
   $('sizeVal').textContent = `${s.sizePct}%`;
   $('statusLineNote').textContent = STATUS_LINE_NOTE[s.statusLine ? s.statusLineState : 'off'] || STATUS_LINE_NOTE.off;
   $('ver').textContent = s.version;
+  showShortcut();
   syncNotify();
 }
 
-// the delay and the sound only mean something while notifications are on
+// the delay means something only with the notification it delays, and the sound
+// only with either
 function syncNotify() {
   $('notifyAfter').disabled = !$('notify').checked;
-  $('notifySound').disabled = !$('notify').checked;
+  $('notifySound').disabled = !$('notify').checked && !$('notifyDone').checked;
 }
+
+// --- the shortcut: click it, then press the keys
+
+const KEY_NAMES = { Control: 'Ctrl', Super: 'Win' };
+let waiting = false;
+
+function showShortcut() {
+  $('shortcut').classList.toggle('waiting', waiting);
+  $('shortcut').textContent = waiting ? 'Press the keys' : settings.shortcut ? settings.shortcut.split('+').map((k) => KEY_NAMES[k] || k).join(' + ') : 'None';
+  $('shortcutNote').textContent = waiting
+    ? 'With Ctrl, Alt or Win. Backspace for none, Esc to leave it.'
+    : settings.shortcutTaken
+      ? 'Another program is using these keys. Choose others.'
+      : 'Press it again for the next one.';
+}
+
+// a key as Electron names it, whatever the keyboard's layout; null for others
+function keyOf(e) {
+  let m = /^(?:Key([A-Z])|Digit(\d))$/.exec(e.code);
+  if (m) return m[1] || m[2];
+  if (/^F\d{1,2}$/.test(e.code)) return e.code;
+  m = /^Arrow(\w+)$/.exec(e.code);
+  if (m) return m[1];
+  return ['Space', 'Home', 'End', 'PageUp', 'PageDown', 'Insert'].includes(e.code) ? e.code : null;
+}
+
+function waitForKeys(on) {
+  if (on === waiting) return;
+  waiting = on;
+  window.stoplight.choosingShortcut(on); // so that pressing the present one does not set it off
+  showShortcut();
+}
+
+$('shortcut').addEventListener('click', () => waitForKeys(!waiting));
+$('shortcut').addEventListener('blur', () => waitForKeys(false));
+$('shortcut').addEventListener('keydown', async (e) => {
+  if (!waiting) return;
+  e.preventDefault();
+  e.stopPropagation();
+  if (e.key === 'Escape') {
+    waitForKeys(false);
+    return;
+  }
+  const none = e.key === 'Backspace' || e.key === 'Delete';
+  const key = keyOf(e);
+  const held = [e.ctrlKey && 'Control', e.altKey && 'Alt', e.shiftKey && 'Shift', e.metaKey && 'Super'].filter(Boolean);
+  if (!none && (!key || !(e.ctrlKey || e.altKey || e.metaKey))) return; // not all of it yet
+  settings = Object.assign({}, settings, { shortcut: none ? '' : [...held, key].join('+') });
+  waitForKeys(false);
+  settings = Object.assign(settings, await window.stoplight.saveSettings(settings));
+  showShortcut();
+});
 
 // A change is kept as it is made. A number out of range is put back to what it
 // was rather than bent into one nobody chose.
@@ -61,6 +116,7 @@ function keep(id) {
 
 for (const id of Object.keys(FIELDS)) $(id).addEventListener('change', () => keep(id));
 $('notify').addEventListener('change', syncNotify);
+$('notifyDone').addEventListener('change', syncNotify);
 
 // the widget follows the slider as it moves, a few times a second
 let sizing = null;
