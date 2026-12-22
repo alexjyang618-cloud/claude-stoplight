@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.8.1
+## 1.8.1 (2026-12-22)
 
 - **The bottom bar is in line with the list above it.** The lamp now ends where the times do, the state and the time are one size, and there is room between the time and the lamp. The resting lamp stays where it was, and glides into place as the panel opens.
 - **The hand goes round the lamp smoothly** while Claude works. It moved five times a second, which looked like a stutter.
