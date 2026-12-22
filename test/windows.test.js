@@ -36,6 +36,18 @@ test("a session in Windows Terminal: the window that owns its console, of the te
   assert.equal(W.choose({ pid: 50, folder: 'app' }, handed, [front, theirs, console], SELF), theirs.hwnd);
 });
 
+test('a console handed to Windows Terminal: nothing leads there but the console itself', () => {
+  // as seen on Windows Server 2025: the program's parent has gone, and the
+  // terminal is a process that has nothing to do with it
+  const p = procs([[50, 40, 'powershell.exe'], [60, 1, 'svchost.exe'], [61, 60, 'windowsterminal.exe']]);
+  const wins = [win(61, 'another'), win(61, 'Administrator: something')];
+  assert.equal(W.choose({ pid: 50, folder: 'app' }, p, wins, SELF), null);
+  assert.equal(W.choose({ pid: 50, folder: 'app' }, p, wins, SELF, wins[1].hwnd), wins[1].hwnd);
+  // a console with no window to be seen (the Claude app's, an editor's) leads nowhere
+  const hidden = win(50, '', { visible: false });
+  assert.equal(W.choose({ pid: 50, folder: 'app' }, p, [hidden], SELF, hidden.hwnd), null);
+});
+
 test('a session in a plain console: that console', () => {
   const p = procs([[50, 40, 'claude.exe'], [40, 20, 'cmd.exe'], [20, 1, 'explorer.exe']]);
   const own = win(40, 'cmd', { cls: 'ConsoleWindowClass' });
@@ -86,7 +98,7 @@ test('on Windows, a real console window is found from the process in it', { skip
     }
     const near = () => {
       const line = W.lineage(console.pid, list);
-      return JSON.stringify({ line: line.map((p) => list.get(p).name), windows: desk.windows().filter((w) => line.includes(w.pid) || w.title.includes(title)) });
+      return JSON.stringify({ line: line.map((p) => list.get(p).name), console: desk.consoleOf(console.pid), windows: desk.windows().filter((w) => line.includes(w.pid) || w.title.includes(title)) });
     };
     assert.ok(found, `its window is found: ${near()}`);
     assert.ok(found.title.includes(title), `${found.title}: ${near()}`);
