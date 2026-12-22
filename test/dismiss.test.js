@@ -49,3 +49,13 @@ test('the list survives a restart, without what is old or malformed', () => {
   assert.equal(map.size, 0);
   assert.equal(dismiss.prune(map, NOW), false);
 });
+
+test('a removed session stays off while its subagents finish, unless one needs the user', () => {
+  const blocked = new Set(['permission_prompt']);
+  const from = { agent_id: 'a1', agent_type: 'Explore' };
+  assert.equal(dismiss.wakes('PreToolUse', from, blocked), false);
+  assert.equal(dismiss.wakes('SubagentStart', from, blocked), false);
+  assert.equal(dismiss.wakes('UserPromptSubmit', { prompt: '<task-notification>\n<task-id>a1' }, blocked), false);
+  assert.equal(dismiss.wakes('PermissionRequest', from, blocked), true);
+  assert.equal(dismiss.wakes('UserPromptSubmit', { prompt: 'go on' }, blocked), true);
+});

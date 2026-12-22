@@ -1,0 +1,231 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const registry = require('../lib/registry');
+const sessions = require('../lib/sessions');
+
+const SEC = 1000;
+const MIN = 60 * SEC;
+const T0 = Date.UTC(2026, 10, 24, 9, 0, 0);
+
+// a record as main.js's readSessionRegistry builds it
+const record = (extra) =>
+  Object.assign(
+    { id: 'b00822a4-0000-4000-8000-000000000000', pid: 29424, cwd: 'C:\\work', startedAt: T0 - 10 * MIN, pstart: T0 - 10 * MIN - 400, status: null, statusAt: null, waitingFor: null, name: null, nameSource: null },
+    extra
+  );
+
+// a session as a hook event leaves it
+const heard = (main, at) => Object.assign(sessions.blank(at), { main, state: main, turnStart: main === 'working' ? at : null });
+const blocked = (at, extra) => {
+  const s = heard('working', at - MIN);
+  Object.assign(s, { wait: Object.assign({ kind: 'permission', tool: 'Bash', subject: 'npm publish', since: at }, extra), lastEvent: at });
+  sessions.settle(s, at);
+  return s;
+};
+// one found through the registry, as main.js makes it
+const found = (rec, now) => Object.assign(sessions.blank(now), registry.discover(rec, now));
+const state = (s) => [s.state, s.since];
+
+test('a record with no status is discovered as ready, with no turn running', () => {
+  const s = found(record(), T0);
+  assert.deepEqual([...state(s), s.turnStart, s.lastEvent], ['ready', T0 - 10 * MIN, null, T0]); // since it started
+});
+
+test('an idle record is discovered as ready, since it went idle', () => {
+  assert.deepEqual(state(found(record({ status: 'idle', statusAt: T0 - 3 * MIN }), T0)), ['ready', T0 - 3 * MIN]);
+});
+
+test('only a status that says so is discovered as working', () => {
+  for (const status of ['busy', 'shell', 'something-new']) {
+    const s = found(record({ status, statusAt: T0 - 20 * SEC }), T0);
+    assert.deepEqual([status, ...state(s), s.turnStart], [status, 'working', T0 - 20 * SEC, T0 - 20 * SEC]);
+  }
+  // a status with no time of its own counts from when the session started
+  assert.deepEqual(state(found(record({ status: 'busy' }), T0)), ['working', T0 - 10 * MIN]);
+});
+
+test('a record with no status is left alone until it is a few seconds old', () => {
+  const started = (ago) => record({ startedAt: T0 - ago, pstart: T0 - ago - 400 });
+  assert.deepEqual(registry.discover(started(0), T0), { hold: registry.SETTLE_MS });
+  assert.deepEqual(registry.discover(started(1200), T0), { hold: registry.SETTLE_MS - 1200 });
+  assert.equal(registry.discover(started(registry.SETTLE_MS), T0).state, 'ready');
+  // the helpers seen in the log were gone within about 2 s
+  assert.ok(registry.SETTLE_MS > 2 * SEC);
+  // one that has a status is never held back
+  assert.equal(registry.discover(record({ startedAt: T0 - 200, pstart: T0 - 600, status: 'busy', statusAt: T0 - 100 }), T0).state, 'working');
+});
+
+test("with no start time in the record, its age is the process's; with neither, it is not held back", () => {
+  assert.deepEqual(registry.discover(record({ startedAt: null, pstart: T0 - 500 }), T0), { hold: registry.SETTLE_MS - 500 });
+  assert.deepEqual(state(found(record({ startedAt: null, pstart: null }), T0)), ['ready', T0]);
+  // nor is one whose clock reading is ahead of ours: it would never come of age
+  assert.equal(registry.discover(record({ startedAt: T0 + 5 * MIN, pstart: null }), T0).state, 'ready');
+});
+
+test('a session known only from the registry follows it as it stands', () => {
+  const rec = record({ startedAt: T0 - registry.SETTLE_MS, pstart: null });
+  const s = found(rec, T0);
+  assert.equal(registry.drift(s, rec, T0), null); // nothing to go by yet
+  // its first status, well inside the margin a session heard from by hook would need
+  const busy = record({ status: 'busy', statusAt: T0 + 300 });
+  sessions.correct(s, registry.drift(s, busy, T0 + 400), T0 + 400);
+  assert.deepEqual(state(s), ['working', T0 + 300]);
+  assert.equal(registry.drift(s, busy, T0 + 500), null);
+  const idle = record({ status: 'idle', statusAt: T0 + 900 });
+  sessions.correct(s, registry.drift(s, idle, T0 + 950), T0 + 950);
+  assert.deepEqual(state(s), ['ready', T0 + 900]);
+});
+
+test('once a session has posted a hook, a prompt it missed is told by a clearly newer status', () => {
+  const s = heard('ready', T0);
+  const busyAt = (statusAt) => registry.drift(s, record({ status: 'busy', statusAt }), T0 + MIN);
+  assert.equal(busyAt(T0 - 50), null); // the status the hook came with
+  assert.equal(busyAt(T0 + registry.HOOK_MARGIN_MS), null);
+  assert.deepEqual(busyAt(T0 + registry.HOOK_MARGIN_MS + 1), { main: 'working', since: T0 + registry.HOOK_MARGIN_MS + 1 });
+});
+
+test('a turn cut short with Esc posts no Stop: the registry says so, and it is not marked finished', () => {
+  const s = heard('working', T0);
+  const idle = record({ status: 'idle', statusAt: T0 + 2 * MIN });
+  sessions.correct(s, registry.drift(s, idle, T0 + 2 * MIN + 400), T0 + 2 * MIN + 400);
+  assert.deepEqual([...state(s), s.turnStart, s.unreadAt], ['ready', T0 + 2 * MIN, null, null]);
+});
+
+test('Esc ends the subagents a turn was waiting for, and leaves those in the background', () => {
+  const s = heard('working', T0);
+  for (const [id, background] of [['fore', false], ['back', true]]) s.agents.set(id, { id, type: 'Explore', since: T0, heard: T0, wait: null, background });
+  const idle = record({ status: 'idle', statusAt: T0 + MIN });
+  sessions.correct(s, registry.drift(s, idle, T0 + MIN), T0 + MIN);
+  assert.deepEqual([[...s.agents.keys()], s.state], [['back'], 'working']);
+});
+
+test('an Esc within a moment of the last hook is caught too, once the status has stood', () => {
+  const s = heard('working', T0);
+  const idle = record({ status: 'idle', statusAt: T0 + 300 });
+  assert.equal(registry.drift(s, idle, T0 + 700), null); // the hook may yet be followed by more
+  assert.deepEqual(registry.drift(s, idle, T0 + registry.IDLE_STANDS_MS + 1), { main: 'ready', since: T0 + 300 });
+  // an idle from before the prompt is only a status not yet rewritten
+  assert.equal(registry.drift(s, record({ status: 'idle', statusAt: T0 - 5 * SEC }), T0 + MIN), null);
+});
+
+test('a status that agrees with the session, or is missing, changes nothing', () => {
+  const later = T0 + 5 * MIN;
+  const now = later + SEC;
+  assert.equal(registry.drift(heard('working', T0), record({ status: 'busy', statusAt: later }), now), null);
+  assert.equal(registry.drift(heard('ready', T0), record({ status: 'idle', statusAt: later }), now), null);
+  assert.equal(registry.drift(heard('ready', T0), record(), now), null);
+  assert.equal(registry.drift(heard('working', T0), record(), now), null);
+  // a status without its time cannot be placed against the last hook event
+  assert.equal(registry.drift(heard('ready', T0), record({ status: 'busy' }), now), null);
+  // a session waiting on the user is not this function's to move
+  assert.equal(registry.drift(blocked(T0), record({ status: 'idle', statusAt: later }), now), null);
+});
+
+test('while subagents run, neither word of the registry turns the session green or starts its clock again', () => {
+  const s = heard('ready', T0);
+  s.agents.set('a1', { id: 'a1', type: 'Explore', since: T0, heard: T0, wait: null, background: true });
+  s.turnStart = T0 - MIN;
+  sessions.settle(s, T0);
+  const was = state(s);
+  assert.equal(was[0], 'working');
+  for (const status of ['idle', 'busy']) {
+    const fix = registry.drift(s, record({ status, statusAt: T0 + MIN }), T0 + MIN);
+    if (fix) sessions.correct(s, fix, T0 + MIN);
+    assert.deepEqual([status, ...state(s)], [status, ...was]);
+  }
+});
+
+// ---- waiting: a dialog only the user can answer, or a menu of their own
+
+const waitingFor = (what, statusAt) => record({ status: 'waiting', statusAt, waitingFor: what });
+const MENU = 'dialog open';
+
+test('what a status says: working, ready, waiting on the user, or nothing', () => {
+  const says = (extra) => registry.stateOf(record(extra));
+  assert.equal(says({}), null);
+  assert.equal(says({ status: 'idle' }), 'ready');
+  assert.equal(says({ status: 'busy' }), 'working');
+  assert.equal(says({ status: 'something-new' }), 'working');
+  assert.equal(says({ status: 'waiting', waitingFor: 'permission prompt' }), 'permission');
+  assert.equal(says({ status: 'waiting' }), 'permission'); // not said for what: still a wait
+  // a menu the user opened is neither work nor a wait on them
+  assert.equal(says({ status: 'waiting', waitingFor: MENU }), null);
+});
+
+test('a wait is for permission or for an answer, by what the record says it is for', () => {
+  for (const what of ['permission prompt', 'sandbox request', 'worker request']) {
+    assert.equal(registry.waitKind(record({ waitingFor: what })), 'permission', what);
+  }
+  for (const what of ['input needed', 'an answer', null]) {
+    assert.equal(registry.waitKind(record({ waitingFor: what })), 'question', String(what));
+  }
+});
+
+test('a record already waiting on the user is red at once, since the wait began', () => {
+  const began = T0 - 10 * MIN; // long before the widget looked
+  const s = found(waitingFor('permission prompt', began), T0);
+  assert.deepEqual([...state(s), s.wait.kind, s.registryOnly], ['permission', began, 'permission', true]);
+  assert.equal(found(waitingFor('input needed', T0 - 5 * SEC), T0).wait.kind, 'question');
+});
+
+test('it is followed until the dialog is answered, and on to the end of the turn', () => {
+  const rec = waitingFor('permission prompt', T0 - 2 * MIN);
+  const s = found(rec, T0);
+  assert.equal(registry.dialog(s, rec), null);
+  assert.equal(registry.drift(s, rec, T0), null);
+  const busy = record({ status: 'busy', statusAt: T0 + 4 * SEC });
+  sessions.correct(s, registry.dialog(s, busy), T0 + 5 * SEC);
+  assert.equal(s.state, 'working');
+  assert.equal(registry.dialog(s, busy), null);
+  const idle = record({ status: 'idle', statusAt: T0 + 9 * SEC });
+  assert.equal(registry.dialog(s, idle), null);
+  sessions.correct(s, registry.drift(s, idle, T0 + 10 * SEC), T0 + 10 * SEC);
+  assert.deepEqual(state(s), ['ready', T0 + 9 * SEC]);
+});
+
+test('a menu opened in an idle session, or during a turn, moves nothing', () => {
+  const s = heard('ready', T0);
+  const open = waitingFor(MENU, T0 + 5 * MIN);
+  const now = T0 + 6 * MIN;
+  assert.equal(registry.dialog(s, open), null);
+  assert.equal(registry.drift(s, open, now), null);
+  // closed again: idle, as the session already is, so no turn has ended
+  assert.equal(registry.drift(s, record({ status: 'idle', statusAt: now }), now), null);
+  const busy = heard('working', T0);
+  assert.equal(registry.dialog(busy, open), null);
+  assert.equal(registry.drift(busy, open, now), null);
+  assert.equal(found(record({ startedAt: T0 - 500, status: 'waiting', statusAt: T0 - 100, waitingFor: MENU }), T0).state, 'ready');
+});
+
+test('a dialog that opens after the last hook event turns the session red', () => {
+  const s = heard('working', T0);
+  const fix = registry.dialog(s, waitingFor('input needed', T0 + 3 * SEC));
+  sessions.correct(s, fix, T0 + 4 * SEC);
+  assert.deepEqual([...state(s), s.wait.kind], ['permission', T0 + 3 * SEC, 'question']);
+  // one the hooks have already accounted for, or with no time of its own, does not
+  const t = heard('working', T0);
+  assert.equal(registry.dialog(t, waitingFor('input needed', T0)), null);
+  assert.equal(registry.dialog(t, record({ status: 'waiting', waitingFor: 'input needed' })), null);
+  assert.equal(registry.dialog(t, record({ status: 'busy', statusAt: T0 + MIN })), null);
+});
+
+test('a newer status that is not a wait means the dialog was answered, whoever asked', () => {
+  // still up; a status from the instant the wait began is not its answer
+  assert.equal(registry.dialog(blocked(T0), waitingFor('permission prompt', T0 + 10 * SEC)), null);
+  assert.equal(registry.dialog(blocked(T0), record({ status: 'busy', statusAt: T0 + registry.ANSWER_MARGIN_MS })), null);
+  // approved: back to work, and the turn has been running all along
+  const yes = blocked(T0);
+  sessions.correct(yes, registry.dialog(yes, record({ status: 'busy', statusAt: T0 + 2 * SEC })), T0 + 3 * SEC);
+  assert.deepEqual(state(yes), ['working', T0 - MIN]);
+  // refused, and the turn over with it
+  const no = blocked(T0);
+  sessions.correct(no, registry.dialog(no, record({ status: 'idle', statusAt: T0 + 20 * SEC })), T0 + 21 * SEC);
+  assert.deepEqual([...state(no), no.unreadAt], ['ready', T0 + 20 * SEC, null]);
+  // a subagent's prompt is answered the same way
+  const s = heard('ready', T0 - MIN);
+  s.agents.set('a1', { id: 'a1', type: 'Explore', since: T0, heard: T0, wait: { kind: 'permission', tool: 'Bash', subject: 'x', since: T0 } });
+  sessions.settle(s, T0);
+  assert.equal(s.state, 'permission');
+  sessions.correct(s, registry.dialog(s, record({ status: 'busy', statusAt: T0 + 2 * SEC })), T0 + 2 * SEC);
+  assert.equal(s.state, 'working');
+});
