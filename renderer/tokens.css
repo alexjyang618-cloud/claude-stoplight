@@ -1,9 +1,10 @@
 /* What the widget and its settings window share: the type and the colours.
 
    One material, a matte neutral grey, light or dark with Windows. Type and
-   rules are drawn on it in ink of two strengths. Colour means one thing, what
-   Claude is doing: green, amber, red. Nothing else is coloured, nothing is
-   translucent, and there are no shadows. Two sizes of type, and a third for the
+   rules are drawn on it in ink of two strengths. There are three colours, and
+   they say one thing, how much attention something wants: green none, amber
+   some, red now. Nothing else is coloured, nothing is translucent, and there
+   are no shadows. Two sizes of type, and a third for the
    one figure read from across the room. */
 
 * {
@@ -48,6 +49,10 @@
   --amber: #dd9200;
   --red: #d2301f;
   --on-red: #ffffff;
+  /* the same three for small figures, dark enough to be read */
+  --green-ink: #24783b;
+  --amber-ink: #8f5a00;
+  --red-ink: #c02a1a;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -64,5 +69,8 @@
     --amber: #f0a81c;
     --red: #ee4c39;
     --on-red: #1a0502;
+    --green-ink: #4cc06f;
+    --amber-ink: #f0a81c;
+    --red-ink: #ff6a55;
   }
 }

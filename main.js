@@ -63,6 +63,7 @@ const DEFAULTS = {
   notifyDone: true, // one when a long turn finishes, or any turn ends in an error
   notifySound: false, // play the Windows notification sound with them
   snoozeUntil: 0, // no notifications before this
+  answer: true, // let a permission prompt be allowed or denied from the panel
   shortcut: 'Control+Alt+J', // takes the user to the session that needs them; '' for none
   statusLine: true, // read plan usage from Claude Code's status line (see lib/statusline.js)
   usageRenew: true, // have Claude Code renew its sign-in when it has lapsed (see lib/renew.js)
@@ -115,6 +116,14 @@ const NAMES_SPACING_MS = 10 * 1000;
 const CONTEXT_SPACING_MS = 10 * 1000;
 const TAIL_BYTES = 256 * 1024;
 const TAIL_MAX_BYTES = 4 * 1024 * 1024;
+// A permission prompt that can be answered from the panel is a hook that has
+// not returned yet, and Claude Code shows its own prompt meanwhile. It is let
+// go of after this long: a subagent's sooner, as Claude Code may refuse those
+// itself rather than ask, and it should not be held up for an hour.
+const ASK_HOOK_SEC = 3600;
+const ASK_HOLD_MS = 55 * 60 * 1000;
+const ASK_HOLD_AGENT_MS = 10 * 60 * 1000;
+const DENIED = 'The user denied this from the Clawd panel. Do not try to do the same thing another way: carry on without it, or ask them.';
 const SNOOZE_MS = 60 * 60 * 1000;
 const JUMP_AGAIN_MS = 10 * 1000; // the shortcut pressed again this soon goes on to the next
 // A widget edge this close to a work-area edge counts as docked to it, and
@@ -175,6 +184,7 @@ function loadConfig() {
   config.notifyAfterSec = clampInt(config.notifyAfterSec, 0, 3600, DEFAULTS.notifyAfterSec);
   config.statusLine = config.statusLine !== false;
   config.usageRenew = config.usageRenew !== false;
+  config.answer = config.answer !== false;
   config.snoozeUntil = Number.isFinite(config.snoozeUntil) ? Math.min(config.snoozeUntil, Date.now() + SNOOZE_MS) : 0;
   config.shortcut = shortcutOf(config.shortcut, DEFAULTS.shortcut);
 }
@@ -282,18 +292,19 @@ function pushState() {
     showOnTray(lamp);
   }
   applyQuietMode();
+  sweepAsks();
   updateToasts();
   scheduleTimes();
 }
 
-// Clicks pass through an idle widget if the user wants that, unless they
-// opened it themselves from the tray icon, which is how it is reached then.
+// Clicks pass through an idle widget if the user wants that, but only while it
+// is a lamp: an open panel takes them, or its buttons would be dead.
 function applyQuietMode() {
   if (!win || win.isDestroyed()) return;
   const lamp = sessionLib.lamp(sessions.values());
   const idle = lamp === 'ready' || lamp === 'off';
   // forward:true keeps mousemove flowing to the page so its highlights still work
-  win.setIgnoreMouseEvents(Boolean(idle && config.clickThroughIdle && !live.pinned), { forward: true });
+  win.setIgnoreMouseEvents(Boolean(idle && config.clickThroughIdle && !live.open), { forward: true });
 }
 
 // Some of what a session is doing changes only by time passing (its subagents
@@ -344,7 +355,77 @@ function pruneSessions() {
 
 // ---------------------------------------------------------------- hook events
 
-function handleEvent(event, payload) {
+// ---- permission prompts that can be answered from the panel
+
+const asks = new Map(); // which one -> { res, timer }
+let askCount = 0;
+
+// Only a session with someone at it: a run in a script (claude -p) would wait
+// for an answer where it used to be refused at once, and hang. Nor a question
+// or a plan, which want more of an answer than yes or no.
+function canAsk(payload) {
+  if (!config.answer || sessionLib.waitKindOf(payload.tool_name) !== 'permission') return false;
+  const rec = registryNow().byId.get(payload.session_id);
+  return Boolean(rec && rec.entrypoint && !/^sdk/.test(rec.entrypoint));
+}
+
+// Keep a hook's request open until there is an answer to give it.
+function holdAsk(res, payload) {
+  const ask = `q${(askCount += 1)}`;
+  const timer = setTimeout(() => letGo(ask), payload.agent_id ? ASK_HOLD_AGENT_MS : ASK_HOLD_MS);
+  asks.set(ask, { res, timer });
+  // closed from the other end: it has been answered in the session's own window
+  res.on('close', () => {
+    if (!asks.has(ask)) return;
+    clearTimeout(timer);
+    asks.delete(ask);
+    settleAsk(ask);
+  });
+  return ask;
+}
+
+function endAsk(ask, decision) {
+  const held = asks.get(ask);
+  if (!held) return false;
+  clearTimeout(held.timer);
+  asks.delete(ask);
+  held.res.statusCode = decision ? 200 : 204;
+  held.res.setHeader('Content-Type', 'application/json');
+  held.res.end(decision ? JSON.stringify({ hookSpecificOutput: { hookEventName: 'PermissionRequest', decision } }) : undefined);
+  return true;
+}
+
+function settleAsk(ask) {
+  const now = Date.now();
+  let changed = false;
+  for (const s of sessions.values()) if (sessionLib.answered(s, ask, now)) changed = true;
+  if (!changed) return;
+  persistSessions();
+  pushState();
+}
+
+// It goes on waiting, in its own window only.
+function letGo(ask) {
+  if (!endAsk(ask, null)) return;
+  for (const s of sessions.values()) sessionLib.unask(s, ask);
+  pushState();
+}
+
+function answerAsk(ask, allow) {
+  if (!endAsk(ask, allow ? { behavior: 'allow' } : { behavior: 'deny', message: DENIED })) return;
+  livenessLog(`${allow ? 'allowed' : 'denied'} ${ask} from the panel`);
+  settleAsk(ask);
+}
+
+// Those whose wait is over some other way (the turn ended, the session was
+// taken off the widget) are not kept waiting.
+function sweepAsks() {
+  if (!asks.size) return;
+  const open = new Set([...sessions.values()].flatMap(sessionLib.openAsks));
+  for (const ask of [...asks.keys()]) if (!open.has(ask)) endAsk(ask, null);
+}
+
+function handleEvent(event, payload, ask) {
   // without a session id there is nothing to file the event under; a made-up
   // id would be a session no process backs, holding the light for pruneHours
   const id = payload && typeof payload.session_id === 'string' && payload.session_id;
@@ -367,7 +448,7 @@ function handleEvent(event, payload) {
   }
   const now = Date.now();
   const known = sessions.get(id) || null;
-  const r = sessionLib.onEvent(known, event, payload, now);
+  const r = sessionLib.onEvent(known, event, payload, now, ask);
   if (!r) return;
   const s = r.session;
   if (!known) {
@@ -427,7 +508,8 @@ async function readContext(id) {
     s.context = c;
     pushState();
   } catch (err) {
-    livenessLog(`context: ${String(id).slice(0, 8)} could not be read (${err && err.message})`);
+    // (one that is not there yet is written with the first reply)
+    if (!err || err.code !== 'ENOENT') livenessLog(`context: ${String(id).slice(0, 8)} could not be read (${err && err.message})`);
   } finally {
     read.busy = false;
   }
@@ -495,7 +577,8 @@ function salvagePayload(text) {
 function startServer() {
   server = http.createServer((req, res) => {
     const url = req.url || '';
-    const match = /^\/claude-stoplight\/event\/([A-Za-z]+)$/.exec(url);
+    // (/ask: the hook is prepared to wait for an answer)
+    const match = /^\/claude-stoplight\/event\/([A-Za-z]+)(\/ask)?$/.exec(url);
     const fromStatusLine = url === statusline.ROUTE;
     if ((!match && !fromStatusLine) || req.method !== 'POST') {
       res.statusCode = 404;
@@ -531,11 +614,19 @@ function startServer() {
         return;
       }
       if (!payload || typeof payload !== 'object') payload = salvagePayload(body);
+      const ask = match[2] && canAsk(payload) ? holdAsk(res, payload) : null;
       try {
-        handleEvent(match[1], payload);
-      } catch {}
-      res.statusCode = 200;
-      res.end('ok');
+        handleEvent(match[1], payload, ask);
+      } catch (err) {
+        livenessLog(`event ${match[1]}: ${err && err.message}`);
+      }
+      if (ask) {
+        sweepAsks(); // in case nothing came of it
+        return;
+      }
+      // what a hook that waits prints is read as its answer: it gets nothing
+      res.statusCode = match[2] ? 204 : 200;
+      res.end(match[2] ? undefined : 'ok');
     });
     req.on('error', () => {});
   });
@@ -610,6 +701,7 @@ function readSessionRegistry() {
       pstart: process.platform === 'win32' ? filetimeToMs(j.procStart) : null, // (another clock elsewhere)
       status: typeof j.status === 'string' ? j.status : null,
       statusAt: typeof j.statusUpdatedAt === 'number' ? j.statusUpdatedAt : null,
+      entrypoint: typeof j.entrypoint === 'string' ? j.entrypoint : null, // what it was started from
       waitingFor: typeof j.waitingFor === 'string' ? j.waitingFor : null,
       name: typeof j.name === 'string' && j.name.trim() ? j.name.trim() : null,
       nameSource: typeof j.nameSource === 'string' ? j.nameSource : null,
@@ -641,14 +733,18 @@ function applyRegistryName(s, rec) {
 // Attach the registry's process to a session we just heard from. Hooks can
 // arrive several times a second, so the registry read is cached briefly.
 let registryCache = null; // { at, reg }
-function identifySession(id) {
-  const s = sessions.get(id);
-  if (!s || s.pid || s.noPid) return;
+function registryNow() {
   const now = Date.now();
   if (!registryCache || now - registryCache.at > 1000) {
     registryCache = { at: now, reg: readSessionRegistry() };
   }
-  const rec = registryCache.reg.byId.get(id);
+  return registryCache.reg;
+}
+
+function identifySession(id) {
+  const s = sessions.get(id);
+  if (!s || s.pid || s.noPid) return;
+  const rec = registryNow().byId.get(id);
   if (rec) attachProcess(id, s, rec);
 }
 
@@ -806,6 +902,15 @@ function watchSessionsDir() {
 // ---------------------------------------------------------------- hooks install
 
 function hookCommand(event) {
+  // This one may be answered from the panel, so what comes back is passed on,
+  // and it waits for it. With the widget not running it still fails at once,
+  // and if the widget goes away it ends with nothing said, which is no answer.
+  if (event === 'PermissionRequest' && config.answer) {
+    return (
+      `curl.exe -s -f --connect-timeout 1 -m ${ASK_HOOK_SEC} -X POST --data-binary "@-" ` +
+      `http://127.0.0.1:${config.port}/claude-stoplight/event/${event}/ask ; exit 0`
+    );
+  }
   return (
     `curl.exe -s -o NUL -m 1 -X POST --data-binary "@-" ` +
     `http://127.0.0.1:${config.port}/claude-stoplight/event/${event} ; exit 0`
@@ -814,7 +919,8 @@ function hookCommand(event) {
 
 // The settings.json entry for one of HOOK_EVENTS.
 function hookEntry({ event, matcher, async }) {
-  const hook = { type: 'command', command: hookCommand(event), timeout: 5 };
+  const waits = event === 'PermissionRequest' && config.answer;
+  const hook = { type: 'command', command: hookCommand(event), timeout: waits ? ASK_HOOK_SEC : 5 };
   if (async) hook.async = true;
   return matcher ? { matcher, hooks: [hook] } : { hooks: [hook] };
 }
@@ -1301,15 +1407,17 @@ function applySettings(next) {
   config.notifyAfterSec = clampInt(next.notifyAfterSec, 0, 3600, DEFAULTS.notifyAfterSec);
   config.notifySound = !!next.notifySound;
   config.notifyDone = !!next.notifyDone;
+  const prevAnswer = config.answer;
+  config.answer = next.answer !== false;
   const prevShortcut = config.shortcut;
   config.shortcut = shortcutOf(next.shortcut, prevShortcut);
   saveConfig();
   if (config.shortcut !== prevShortcut) setShortcut();
   const portChanged = config.port !== prevPort;
-  if (portChanged) {
-    restartServer();
-    if (hooksInstalled()) installHooks(false); // hooks embed the port in their URL
-  }
+  if (portChanged) restartServer();
+  if (!config.answer) for (const ask of [...asks.keys()]) letGo(ask);
+  // hooks embed the port in their URL, and one of them whether it waits
+  if ((portChanged || config.answer !== prevAnswer) && hooksInstalled()) installHooks(false);
   // so does the status line command
   if (!config.statusLine && prevStatusLine) removeStatusLine();
   else if (config.statusLine && hooksInstalled() && (portChanged || !prevStatusLine)) installStatusLine();
@@ -1988,7 +2096,9 @@ function restoreSession(id) {
 let menuUp = null;
 
 function popUp(menu) {
-  if (!win || win.isDestroyed()) return;
+  // (a right-click on a part the widget is dragged by is reported twice, and a
+  // menu asked for while another is up shuts that one and does not appear)
+  if (!win || win.isDestroyed() || menuUp) return;
   menuUp = menu;
   win.webContents.send('hold', true);
   menu.popup({
@@ -2096,14 +2206,14 @@ ipcMain.on('widget:live', (_e, region) => {
   const usage = Boolean(r.open && r.usage);
   // the activity figures are about to be shown: worth bringing up to date
   if (usage && !live.usage) refreshActivity('open');
-  const wasPinned = live.pinned;
+  const wasOpen = live.open;
   live = {
     open: Boolean(r.open),
     pinned: Boolean(r.open && r.pinned),
     usage,
     rects: (Array.isArray(r.rects) ? r.rects : []).filter((q) => q && [q.x, q.y, q.w, q.h].every(Number.isFinite)),
   };
-  if (live.pinned !== wasPinned) applyQuietMode();
+  if (live.open !== wasOpen) applyQuietMode();
 });
 // finished turns the user has had in front of them for a moment
 ipcMain.on('widget:seen', (_e, ids) => markSeen(Array.isArray(ids) ? ids : []));
@@ -2123,6 +2233,7 @@ ipcMain.on('widget:session-menu', (_e, id) => {
   sessionMenuAt = Date.now();
   if (sessions.has(String(id))) popUp(buildSessionMenu(String(id)));
 });
+ipcMain.on('widget:answer', (_e, ask, allow) => answerAsk(String(ask), allow === true));
 ipcMain.on('widget:remove', (_e, id) => removeSessions([String(id)]));
 ipcMain.on('widget:restore', (_e, id) => restoreSession(String(id)));
 ipcMain.on('widget:focus-session', (_e, id) => goToSession(String(id || '')));
@@ -2136,6 +2247,7 @@ ipcMain.handle('settings:get', () => ({
   notifyAfterSec: config.notifyAfterSec,
   notifySound: !!config.notifySound,
   notifyDone: !!config.notifyDone,
+  answer: !!config.answer,
   shortcut: config.shortcut,
   shortcutTaken,
   statusLine: !!config.statusLine,
@@ -2204,6 +2316,17 @@ function runSmoke() {
     menuLabels: (id) => (id ? buildSessionMenu(id) : buildMenu()).items.map((item) => item.label),
     openMenu: (id) => popUp(buildSessionMenu(id)),
     closeMenu: () => menuUp && menuUp.closePopup(win),
+    menuItems: () => (menuUp ? menuUp.items.map((item) => item.label) : null),
+    // Claude Code's list of running sessions, for the run to put one in
+    registry: CLAUDE_SESSIONS_DIR,
+    // the cursor itself, in place of the run's own pointer
+    followCursor: (on) => {
+      hoverPaused = !on;
+    },
+    clickThrough: (on) => {
+      config.clickThroughIdle = on;
+      applyQuietMode();
+    },
     jump,
     desk,
     canNotify: Notification.isSupported(),

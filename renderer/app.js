@@ -21,6 +21,13 @@ const CLOSE_DELAY_MS = 180;
 const PLATE_OPEN_MS = 160;
 const PLATE_CLOSE_MS = 160;
 const NOTE_MS = 4000;
+const AMBER_PERCENT = 75; // a usage figure this high is near its limit
+const RED_PERCENT = 90; // and this high, very
+// An answer is taken only from a button that has been in sight this long, so a
+// click already on its way to something else does not allow anything; and for a
+// moment after one, clicks go nowhere, since the rows have just moved up.
+const ARM_MS = 600;
+const SETTLE_MS = 450;
 const FULL_PERCENT = 80; // a context this full is said on the session's row
 const SEEN_MS = 800; // a finished turn in view this long has been seen
 const TOGGLE_GUARD_MS = 400; // see onToggle
@@ -195,12 +202,12 @@ const classes = (...list) => list.filter(Boolean).join(' ');
 
 const GAUGES = ['session', 'weekly', 'model'];
 const gauges = GAUGES.map((key) => {
-  const g = { key, row: el('div', 'gauge'), label: el('span', 'label'), scale: el('span', 'scale'), fill: el('span', 'fill'), mark: el('span', 'mark'), val: el('span', 'val'), rest: el('span', 'rest') };
+  const g = { key, row: el('div', 'gauge'), label: el('span', 'label'), scale: el('span', 'scale'), fill: el('span', 'fill'), over: el('span', 'over'), mark: el('span', 'mark'), val: el('span', 'val'), pace: el('span', 'pace'), rest: el('span', 'rest') };
   g.row.setAttribute('role', 'meter');
   g.row.setAttribute('aria-valuemin', '0');
   g.row.setAttribute('aria-valuemax', '100');
-  g.scale.append(g.fill, g.mark);
-  g.row.append(g.label, g.scale, g.val, g.rest);
+  g.scale.append(g.fill, g.over, g.mark);
+  g.row.append(g.label, g.scale, g.val, g.pace, g.rest);
   usageEl.append(g.row);
   return g;
 });
@@ -225,15 +232,17 @@ function readings(now) {
     });
 }
 
-// Against an even pace: a figure, and where it leads.
+// Against an even pace: a figure (+18% is 18% over it), its colour, and where it
+// leads.
 function paceWords(r, now) {
   const { pace } = r;
   const more = [];
   if (r.stale) more.push(`As of ${fmtAt(r.asOf, now)}`);
   if (pace && pace.runsOutAt) more.push(`Runs out in ${fmtUntil(pace.runsOutAt, now)}`);
   more.push(r.resetsAt ? `Resets ${fmtAt(r.resetsAt, now)}` : 'Not begun');
-  const short = !pace ? '' : pace.state === 'even' ? 'on pace' : `${Math.abs(pace.points)}% ${pace.state} pace`;
-  return { short, more };
+  const short = !pace ? '' : pace.state === 'even' ? '\u00b10%' : `${pace.state === 'over' ? '+' : '\u2212'}${Math.abs(pace.points)}%`;
+  const said = !pace ? '' : pace.state === 'even' ? 'on an even pace' : `${Math.abs(pace.points)}% ${pace.state} an even pace`;
+  return { short, said, cls: classes('pace', r.percent >= RED_PERCENT ? 'red' : pace && pace.state), more };
 }
 
 function renderUsage(now) {
@@ -243,16 +252,26 @@ function renderUsage(now) {
     const r = list.find((x) => x.key === g.key);
     g.row.hidden = !r;
     if (!r) continue;
-    setClass(g.row, classes('gauge', r.percent >= 90 && 'high', r.stale && 'stale'));
+    const over = Boolean(r.pace && r.pace.state === 'over');
+    const w = paceWords(r, now);
+    const near = r.percent >= RED_PERCENT ? 'gone-red' : r.percent >= AMBER_PERCENT && over ? 'near' : '';
+    setClass(g.row, classes('gauge', near, r.stale && 'stale'));
     setText(g.label, r.label);
     setText(g.val, `${r.percent}%`);
     setText(g.rest, r.stale ? `${fmtAge(now - r.asOf)} ago` : r.resetsAt ? fmtUntil(r.resetsAt, now) : '');
     g.fill.style.width = `${Math.min(100, r.percent)}%`;
+    g.over.hidden = !over;
+    if (over) {
+      g.over.style.left = `${r.pace.expected}%`;
+      g.over.style.width = `${Math.min(100, r.percent) - r.pace.expected}%`;
+    }
+    setText(g.pace, w.short);
+    setClass(g.pace, w.cls);
     g.mark.hidden = !r.pace;
     if (r.pace) g.mark.style.left = `round(${r.pace.expected}%, 1px)`;
     g.row.setAttribute('aria-label', `${r.label} usage`);
     g.row.setAttribute('aria-valuenow', String(r.percent));
-    g.row.setAttribute('aria-valuetext', classes(`${r.percent}%`, paceWords(r, now).short));
+    g.row.setAttribute('aria-valuetext', classes(`${r.percent}%`, w.said));
   }
 }
 
@@ -268,8 +287,21 @@ function makeRow(id) {
   r.row.setAttribute('role', 'button');
   r.row.setAttribute('aria-keyshortcuts', 'Delete');
   r.drop.setAttribute('aria-hidden', 'true'); // (the Delete key does the same)
-  r.row.append(r.dot, r.name, r.time, r.doing, r.count, r.ask, r.drop);
+  r.acts = el('div', 'acts');
+  r.yes = el('button', 'act yes', 'Allow');
+  r.no = el('button', 'act', 'Deny');
+  r.acts.append(r.yes, r.no);
+  r.row.append(r.dot, r.name, r.time, r.doing, r.count, r.ask, r.acts, r.drop);
   r.row.addEventListener('click', (e) => {
+    const now = Date.now();
+    if (now < quietUntil) return;
+    if (e.target === r.yes || e.target === r.no) {
+      // `up` is the request the buttons were drawn for, and since when
+      if (!r.up || now - r.up.since < ARM_MS) return;
+      quietUntil = now + SETTLE_MS;
+      window.stoplight.answer(r.up.ask, e.target === r.yes);
+      return;
+    }
     if (gone.has(id)) {
       gone.delete(id);
       window.stoplight.restore(id);
@@ -282,6 +314,8 @@ function makeRow(id) {
   });
   return r;
 }
+
+let quietUntil = 0; // see SETTLE_MS
 
 // Sessions taken off while the panel is open: id -> its name. Each leaves its
 // row behind, saying so, until the panel shuts.
@@ -320,7 +354,8 @@ function renderList(now) {
       setText(r.time, '');
       setText(r.doing, 'Removed. Click to undo');
       setText(r.count, '');
-      r.ask.hidden = true;
+      r.ask.hidden = r.acts.hidden = true;
+      r.up = null;
       if (listEl.children[i] !== r.row) listEl.insertBefore(r.row, listEl.children[i] || null);
       return;
     }
@@ -336,6 +371,11 @@ function renderList(now) {
     setText(r.count, w.count || (s.context && s.context.percent >= FULL_PERCENT ? `${s.context.percent}% full` : ''));
     r.ask.hidden = !ask;
     setText(r.ask, ask);
+    // it can be answered here, if all of it can be read here
+    const open = s.wait && s.wait.ask && !s.wait.more ? s.wait.ask : null;
+    if (!open || !expanded) r.up = null;
+    else if (!r.up || r.up.ask !== open) r.up = { ask: open, since: now };
+    r.acts.hidden = !open;
     if (listEl.children[i] !== r.row) listEl.insertBefore(r.row, listEl.children[i] || null);
   });
   for (const [id, r] of rows) {
@@ -446,6 +486,10 @@ function sessionPlate(s, now) {
   const r = rows.get(s.id);
   const cutShort = r && r.doing.scrollWidth > r.doing.clientWidth;
   if (cutShort && !s.wait && s.state === 'working') out.push(section(el('div', 'full', unbroken(call(s.tool, s.subject)))));
+  // what it is asking for, when there is more of it than the row shows
+  if (s.wait && s.wait.full && r && (s.wait.full !== s.wait.subject || r.ask.scrollHeight > r.ask.clientHeight + 1)) {
+    out.push(section(el('div', 'whole', unbroken(s.wait.full)), s.wait.more && el('div', 'note', 'Too long to show in full. Answer it in its own window.')));
+  }
   if (s.agents.length) {
     const most = 6;
     const list = s.agents.slice(0, most).map((a) => {
@@ -483,7 +527,9 @@ function usagePlate(now) {
       section(
         ...list.map((r) => {
           const w = paceWords(r, now);
-          return item(r.label, w.short, w.more);
+          const e = item(r.label, w.short, w.more);
+          if (w.short) e.querySelector('.top > :last-child').className = w.cls;
+          return e;
         })
       )
     );
@@ -562,6 +608,7 @@ document.addEventListener('keydown', (e) => {
     return;
   }
   const row = document.activeElement && document.activeElement.closest('.row');
+  if (document.activeElement.classList.contains('act') && (e.key === 'Enter' || e.key === ' ')) return; // its own click
   if (row && (e.key === 'Enter' || e.key === ' ')) {
     e.preventDefault();
     row.click();

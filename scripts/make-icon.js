@@ -1,65 +1,44 @@
-// Builds the app icon (pixel-art Clawd) from the cell grid below:
+// Builds the app's icons:
 //   build/icon.ico – multi-size icon used by electron-builder for the exe and
 //                    installer, and at runtime for the windows' icons
 //   build/icon.png – 256px raster of the same art (README / release page)
 //   build/icon.svg – vector version, for reference
 //   build/tray-<state>.ico – the lamp as it shows on the system tray, one for
 //                    each state (lib/sessions.js: lamp)
-// Each ICO frame is drawn at an integer number of pixels per cell, so the art
-// stays crisp at every size instead of being resampled from one big bitmap.
+//
+// The app's icon is the widget itself: the lamp on its faceplate, with the hand
+// that goes round it while Claude works. Small sizes are drawn to measurements
+// of their own, so that every edge falls on a whole pixel or on half of one.
 const fs = require('fs');
 const path = require('path');
 const { Resvg } = require('@resvg/resvg-js');
 
-const BODY = '#F15B45';
-const EYE = '#0E0D0D';
-
-// '#' body, 'o' eye (body cell with a dark square on it), '.' transparent
-const SPRITE = [
-  '..########..',
-  '..#o####o#..',
-  '############',
-  '############',
-  '..########..',
-  '..########..',
-  '..#.#..#.#..',
-  '..#.#..#.#..',
-];
-const COLS = SPRITE[0].length;
-const ROWS = SPRITE.length;
+// the widget's own colours (renderer/tokens.css, light)
+const SHELL = '#e8e8e5';
+const EDGE = '#b2b2ad';
+const TRACK = '#c6c6c1';
+const AMBER = '#e09600';
 
 // Sizes Windows asks for at 100/125/150/200% DPI, plus the large ones.
 const SIZES = [16, 20, 24, 32, 40, 48, 64, 128, 256];
-
-// Largest whole-pixel cell that fits; leave a small margin at big sizes.
-function cellFor(size) {
-  const fill = size >= 128 ? 0.94 : 1;
-  return Math.max(1, Math.floor((size * fill) / COLS));
-}
-
-function rect(x, y, w, h, fill) {
-  return `<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="${fill}"/>`;
-}
+// the dot's radius, the dial's, and how wide the dial is drawn
+const SMALL = { 16: [2.5, 5.75, 1.5], 20: [3, 7, 2], 24: [4, 8.75, 2] };
 
 function svgFor(size) {
-  const cell = cellFor(size);
-  const ox = Math.floor((size - COLS * cell) / 2);
-  const oy = Math.floor((size - ROWS * cell) / 2);
-  const rects = [];
-  SPRITE.forEach((row, r) => {
-    let c = 0;
-    while (c < COLS) {
-      if (row[c] === '.') { c++; continue; }
-      let end = c;
-      while (end < COLS && row[end] !== '.') end++;
-      rects.push(rect(ox + c * cell, oy + r * cell, (end - c) * cell, cell, BODY));
-      c = end;
-    }
-    for (let i = 0; i < COLS; i++) {
-      if (row[i] === 'o') rects.push(rect(ox + i * cell, oy + r * cell, cell, cell, EYE));
-    }
-  });
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${size} ${size}" shape-rendering="crispEdges">\n  ${rects.join('\n  ')}\n</svg>\n`;
+  const c = size / 2;
+  const [dot, dial, width] = SMALL[size] || [size * 0.15, size * 0.33, size * 0.062];
+  // from 32px the faceplate has an outline, and at large sizes a little room round it
+  const lined = size >= 32;
+  const inset = (size >= 64 ? size * 0.03 : 0) + (lined ? 0.5 : 0);
+  const side = size - 2 * inset;
+  const n = (v) => Number(v.toFixed(2));
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${size} ${size}">
+  <rect x="${n(inset)}" y="${n(inset)}" width="${n(side)}" height="${n(side)}" rx="${n(side * 0.19)}" fill="${SHELL}"${lined ? ` stroke="${EDGE}" stroke-width="${n(Math.max(1, size / 128))}"` : ''}/>
+  <circle cx="${c}" cy="${c}" r="${n(dial)}" fill="none" stroke="${TRACK}" stroke-width="${n(width)}"/>
+  <path d="M${c} ${n(c - dial)} A${n(dial)} ${n(dial)} 0 0 1 ${n(c + dial)} ${c}" fill="none" stroke="${AMBER}" stroke-width="${n(width)}"/>
+  <circle cx="${c}" cy="${c}" r="${n(dot)}" fill="${AMBER}"/>
+</svg>
+`;
 }
 
 // The lamp on the tray, on a grid of 16. A shape for each state as well as a
