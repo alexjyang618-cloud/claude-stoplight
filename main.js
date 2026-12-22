@@ -1,4 +1,4 @@
-const { app, BrowserWindow, Tray, Menu, Notification, nativeImage, nativeTheme, screen, dialog, shell, ipcMain } = require('electron');
+const { app, BaseWindow, BrowserWindow, Tray, Menu, Notification, nativeImage, nativeTheme, screen, powerMonitor, dialog, shell, ipcMain } = require('electron');
 const { spawn } = require('child_process');
 const crypto = require('crypto');
 const http = require('http');
@@ -6,7 +6,12 @@ const fs = require('fs');
 const path = require('path');
 const os = require('os');
 const G = require('./renderer/geometry.js'); // the opened widget's shape, shared with the page
+const { readJson, writeJson } = require('./lib/files');
+const sessionLib = require('./lib/sessions');
+const registry = require('./lib/registry');
 const usageLib = require('./lib/usage');
+const activityLib = require('./lib/activity');
+const dismissLib = require('./lib/dismiss');
 const statusline = require('./lib/statusline');
 const renewal = require('./lib/renew');
 
@@ -36,11 +41,11 @@ const CLAUDE_CONFIG = process.env.CLAUDE_CONFIG_DIR ? path.join(CLAUDE_DIR, '.cl
 const SMOKE = process.env.CLAWD_SMOKE || '';
 
 const MARKER = 'claude-stoplight/event'; // identifies our hook entries inside settings.json
-// The window is a square with room for the opened tray, and never resizes:
-// resizes can't animate smoothly on Windows. At rest all of it but the lamp
-// is fully transparent, and transparent pixels pass mouse events through, so
-// it obstructs nothing.
-const SIZE_MIN = 70; // widget scale, % (below this the tray's text is too small to read)
+// The window has room for the opened panel and the plate beside it, and never
+// resizes: resizes can't animate smoothly on Windows. At rest all of it but the
+// lamp is fully transparent, and transparent pixels pass mouse events through,
+// so it obstructs nothing.
+const SIZE_MIN = 70; // widget scale, % (below this the panel's text is too small to read)
 const SIZE_MAX = 150;
 
 const DEFAULTS = {
@@ -59,8 +64,8 @@ const DEFAULTS = {
 // Hook events we subscribe to. The tool events take a tool matcher. The tool
 // hooks fire on every tool call, so they run async: Claude doesn't wait for
 // them (a hook that blocks costs about 80 ms on Windows, twice per tool call).
-// The once-per-turn hooks stay synchronous, so they reach us in order; see
-// isStraggler for the async ones.
+// The rest, a few per turn or per subagent, stay synchronous, so they reach us
+// in order; lib/sessions.js allows for the async ones arriving late.
 const HOOK_EVENTS = [
   { event: 'SessionStart' },
   { event: 'UserPromptSubmit' },
@@ -70,22 +75,12 @@ const HOOK_EVENTS = [
   { event: 'PermissionRequest', matcher: '*' },
   { event: 'PermissionDenied' },
   { event: 'Notification' },
+  { event: 'SubagentStart' },
+  { event: 'SubagentStop' },
   { event: 'Stop' },
+  { event: 'StopFailure' },
   { event: 'SessionEnd' },
 ];
-const ASYNC_EVENTS = new Set(HOOK_EVENTS.filter((h) => h.async).map((h) => h.event));
-// An async tool event this soon after a session turned red or green is a
-// straggler that started before that change (see isStraggler).
-const STRAGGLER_MS = 2000;
-
-// Notification types that mean "Claude is blocked waiting on the user".
-const BLOCKED_NOTIFICATIONS = new Set([
-  'permission_prompt',
-  'elicitation_dialog',
-  'elicitation_url_dialog',
-  'agent_needs_input',
-]);
-
 // Session discovery and liveness. Hook payloads carry no process id, but
 // Claude Code keeps a registry of its running processes in
 // ~/.claude/sessions/<pid>.json (session id, cwd, process start time, and a
@@ -102,10 +97,12 @@ const REAP_GUARD_MS = 2 * 60 * 1000; // events from a just-reaped id disable its
 // with no process to verify is only restored if it was heard from recently; a
 // live session comes back by itself on its next hook event or the first sync.
 const RESTORE_UNVERIFIED_MS = 10 * 60 * 1000;
-// A session tied to a process outlives pruneHours: the sync drops it when the
-// process exits. If the process list has been unreadable this long, pruning
-// goes back to the timeout so a dead session can't hold the light forever.
-const PROCESS_LIST_STALE_MS = 5 * 60 * 1000;
+// Whether a process is alive is asked of Windows directly, which costs nothing.
+// What that cannot tell is a process id that has been handed to another
+// program, so the programs' names are listed too (tasklist, a process of its
+// own), but only this often, or when a process has turned up without a name.
+const NAMES_AGE_MS = 10 * 60 * 1000;
+const NAMES_SPACING_MS = 30 * 1000;
 // A widget edge this close to a work-area edge counts as docked to it, and
 // follows that edge when the work area changes (taskbar hidden, resized...).
 const DOCK_TOL = 12;
@@ -116,6 +113,12 @@ const DOCK_MIGRATE_TOL = 64; // once, for positions saved before docking existed
 const USAGE_URL = 'https://api.anthropic.com/api/oauth/usage';
 const CLAUDE_CREDENTIALS = path.join(CLAUDE_DIR, '.credentials.json');
 const USAGE_PATH = path.join(DATA_DIR, 'usage.json');
+// Recent activity (tokens and sessions over a day, a week, 30 days), read
+// from Claude Code's transcripts: lib/activity.js.
+const CLAUDE_PROJECTS = path.join(CLAUDE_DIR, 'projects');
+const ACTIVITY_PATH = path.join(DATA_DIR, 'activity.json');
+const ACTIVITY_SPACING_MS = 20 * 1000; // between two looks at the transcripts
+const ACTIVITY_START_MS = 4 * 1000; // the first, once the widget is up
 const USAGE_TIMER_MS = 10 * 60 * 1000;
 const USAGE_TIMEOUT_MS = 10 * 1000;
 // Where Claude Code is run to renew its sign-in (lib/renew.js). A session
@@ -124,12 +127,9 @@ const RENEW_DIR = path.join(DATA_DIR, renewal.DIR);
 // A status line from a session heard from this recently carries current figures.
 const STATUS_FRESH_MS = 2 * 60 * 1000;
 
-// A turn that ran at least this long earns Clawd a celebratory hop when it ends.
-const LONG_TURN_MS = 60 * 1000;
-// A finished turn stays marked until the session panel has been open this long.
-const SEEN_MS = 800;
-// Longest description of a tool call or background task kept for display.
-const DETAIL_MAX = 120;
+// Look for a new version when the widget starts, and then this often: it
+// starts with Windows and may go on running for weeks.
+const UPDATE_EVERY_MS = 24 * 60 * 60 * 1000;
 
 let win = null;
 let ownerWin = null; // invisible owner window, see createWindow
@@ -137,35 +137,14 @@ let tray = null;
 let server = null;
 let settingsWin = null;
 let config = Object.assign({}, DEFAULTS);
-// session_id -> { state: 'ready'|'working'|'permission', since, lastEvent, cwd,
-//                 tool (last PreToolUse tool_name), waitKind ('permission'|'question'),
-//                 detail (that tool call in a few words, or the question asked),
-//                 bg (background tasks still running at the last Stop) and bgSince,
-//                 unreadAt (when a turn finished that the user has not looked at yet),
-//                 turnStart (last UserPromptSubmit),
-//                 name/nameSource (the registry's session name, and whether it was
-//                   derived from the folder or chosen with /rename),
-//                 pid/pname/pstart (Claude Code process, once known),
-//                 noPid (true: never trust the registry's pid for this id again) }
+// session_id -> what it is doing and which process it is (lib/sessions.js: blank)
 const sessions = new Map();
 // session_id -> when syncSessions dropped it (guards against a wrong pid flapping)
 const reaped = new Map();
+// session_id -> when the user took it off the widget (lib/dismiss.js)
+let dismissed = new Map();
 
 // ---------------------------------------------------------------- config/state
-
-function readJson(file) {
-  try {
-    // (some Windows editors save UTF-8 with a byte-order mark, which JSON.parse refuses)
-    return JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, ''));
-  } catch {
-    return null;
-  }
-}
-
-function writeJson(file, obj) {
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, JSON.stringify(obj, null, 2));
-}
 
 function clampInt(v, lo, hi, dflt) {
   v = Math.round(Number(v));
@@ -193,35 +172,21 @@ function scale() {
   return config.sizePct / 100;
 }
 
-// the window's side
+// the window, in screen px
 function winSize() {
-  return Math.round(G.WINDOW * scale());
+  return { width: Math.round(G.WINDOW_W * scale()), height: Math.round(G.WINDOW_H * scale()) };
 }
 
 function loadSessions() {
   const saved = readJson(STATE_PATH);
+  dismissed = dismissLib.restore(saved && saved.dismissed, Date.now());
   if (saved && Array.isArray(saved.sessions)) {
     const now = Date.now();
-    for (const [id, s] of saved.sessions) {
-      if (!s || typeof s.state !== 'string') continue;
-      const lastEvent = s.lastEvent || s.t || 0;
-      if (typeof s.pid !== 'number' && now - lastEvent > RESTORE_UNVERIFIED_MS) continue;
-      // migrate pre-1.1 records that only had a single timestamp `t`
-      sessions.set(id, {
-        state: s.state,
-        since: s.since || s.t || Date.now(),
-        lastEvent: s.lastEvent || s.t || Date.now(),
-        cwd: typeof s.cwd === 'string' ? s.cwd : null,
-        tool: typeof s.tool === 'string' ? s.tool : null,
-        waitKind: s.state !== 'permission' ? null : s.waitKind === 'question' ? 'question' : 'permission',
-        turnStart: typeof s.turnStart === 'number' ? s.turnStart : null,
-        name: typeof s.name === 'string' ? s.name : null,
-        nameSource: typeof s.nameSource === 'string' ? s.nameSource : null,
-        pid: typeof s.pid === 'number' ? s.pid : null,
-        pname: typeof s.pname === 'string' ? s.pname : null,
-        pstart: typeof s.pstart === 'number' ? s.pstart : null,
-        noPid: s.noPid === true,
-      });
+    for (const [id, r] of saved.sessions) {
+      if (dismissed.has(id)) continue;
+      const s = sessionLib.restore(r, now);
+      if (!s || (!s.pid && now - s.lastEvent > RESTORE_UNVERIFIED_MS)) continue;
+      sessions.set(id, s);
     }
     pruneSessions();
   }
@@ -231,35 +196,22 @@ let persistTimer = null;
 function persistSessions() {
   clearTimeout(persistTimer);
   persistTimer = setTimeout(() => {
-    // what a session is doing right now is not worth keeping, and leaves the
-    // commands it ran out of the file
-    const kept = [...sessions.entries()].map(([id, s]) => [id, Object.assign({}, s, { detail: undefined, bg: undefined })]);
+    const kept = [...sessions].map(([id, s]) => [id, sessionLib.serialize(s)]);
     try {
-      writeJson(STATE_PATH, { sessions: kept });
+      writeJson(STATE_PATH, { sessions: kept, dismissed: [...dismissed] });
     } catch {}
   }, 400);
 }
 
 // ---------------------------------------------------------------- aggregation
 
-function aggregate() {
-  if (sessions.size === 0) return 'off';
-  let state = 'ready';
-  for (const s of sessions.values()) {
-    if (s.state === 'permission') return 'permission';
-    if (s.state === 'working') state = 'working';
-  }
-  return state;
-}
-
-const STATE_LABELS = {
+const LAMP_LABELS = {
   off: 'No Claude sessions',
   ready: 'Claude is ready',
   working: 'Claude is working…',
+  failed: 'Claude stopped on an error',
   permission: 'Claude needs you!',
 };
-
-const STATE_ORDER = { permission: 0, working: 1, ready: 2 };
 
 function folderName(cwd) {
   return (cwd && path.basename(cwd)) || null;
@@ -289,22 +241,9 @@ function sessionLabels() {
 
 function sessionList() {
   const labels = sessionLabels();
-  return [...sessions.entries()]
-    .map(([id, s]) => ({
-      id,
-      label: labels.get(id),
-      state: s.state,
-      since: s.since,
-      lastEvent: s.lastEvent,
-      cwd: s.cwd,
-      tool: s.tool,
-      waitKind: s.waitKind,
-      detail: s.detail || null,
-      bg: s.bg || null,
-      bgSince: s.bgSince || null,
-      unread: Boolean(s.unreadAt),
-    }))
-    .sort((a, b) => (STATE_ORDER[a.state] - STATE_ORDER[b.state]) || (a.since - b.since));
+  return [...sessions]
+    .map(([id, s]) => sessionLib.view(id, s, labels.get(id)))
+    .sort((a, b) => a.rank - b.rank || a.since - b.since);
 }
 
 // One-shot Clawd reaction in the widget ('done' -> hop, 'flinch').
@@ -313,128 +252,55 @@ function react(type) {
 }
 
 function pushState() {
-  const state = aggregate();
+  const lamp = sessionLib.lamp(sessions.values());
   if (win && !win.isDestroyed()) {
-    win.webContents.send('state', { state, sessions: sessionList() });
+    win.webContents.send('state', { lamp, sessions: sessionList() });
   }
   if (tray) {
     const n = sessions.size;
     const suffix = n ? ` (${n} session${n === 1 ? '' : 's'})` : '';
-    tray.setToolTip(`Clawd — ${STATE_LABELS[state]}${suffix}`);
+    tray.setToolTip(`Clawd — ${LAMP_LABELS[lamp]}${suffix}`);
   }
-  applyQuietMode(state);
+  applyQuietMode();
   updateToasts();
+  scheduleTimes();
 }
 
-function applyQuietMode(state) {
+// Clicks pass through an idle widget if the user wants that, unless they
+// opened it themselves from the tray icon, which is how it is reached then.
+function applyQuietMode() {
   if (!win || win.isDestroyed()) return;
-  const idle = state === 'ready' || state === 'off';
-  // forward:true keeps mousemove flowing to the page so hover-expand still works
-  win.setIgnoreMouseEvents(Boolean(idle && config.clickThroughIdle), { forward: true });
+  const lamp = sessionLib.lamp(sessions.values());
+  const idle = lamp === 'ready' || lamp === 'off';
+  // forward:true keeps mousemove flowing to the page so its highlights still work
+  win.setIgnoreMouseEvents(Boolean(idle && config.clickThroughIdle && !live.pinned), { forward: true });
 }
 
-function setSession(id, state, payload, patch) {
-  const now = Date.now();
-  const prev = sessions.get(id) || {};
-  const cwd = (payload && typeof payload.cwd === 'string' && payload.cwd) || prev.cwd || null;
-  let noPid = prev.noPid === true;
-  if (!prev.state && reaped.has(id)) {
-    // an id we just declared dead is still sending events: its recorded process
-    // was wrong, so never track a pid for it again (pruneHours still applies)
-    if (now - reaped.get(id) < REAP_GUARD_MS) noPid = true;
-    reaped.delete(id);
-  }
-  sessions.set(
-    id,
-    Object.assign(
-      {
-        state,
-        since: prev.state === state ? prev.since : now,
-        lastEvent: now,
-        cwd,
-        tool: prev.tool || null,
-        waitKind: state === 'permission' ? prev.waitKind || 'permission' : null,
-        detail: prev.detail || null,
-        bg: prev.bg || null,
-        bgSince: prev.bgSince || null,
-        unreadAt: prev.unreadAt || null,
-        turnStart: prev.turnStart || null,
-        name: prev.name || null,
-        nameSource: prev.nameSource || null,
-        pid: prev.pid || null,
-        pname: prev.pname || null,
-        pstart: prev.pstart || null,
-        noPid,
-      },
-      patch
-    )
-  );
-  if (!prev.pid && !noPid) identifySession(id);
-  persistSessions();
-  pushState();
+// Some of what a session is doing changes only by time passing (its subagents
+// are done and nothing has woken it): come back when the first of those is due.
+let timesTimer = null;
+function scheduleTimes() {
+  clearTimeout(timesTimer);
+  timesTimer = null;
+  const due = [...sessions.values()].map(sessionLib.nextTime).filter(Boolean);
+  if (!due.length) return;
+  timesTimer = setTimeout(() => {
+    const reg = readSessionRegistry();
+    const now = Date.now();
+    let changed = false;
+    for (const [id, s] of sessions) if (passTime(id, s, reg.byId.get(id), now)) changed = true;
+    if (changed) persistSessions();
+    pushState();
+  }, Math.max(50, Math.min(...due) - Date.now() + 50));
 }
 
-function toolName(payload) {
-  return payload && typeof payload.tool_name === 'string' ? payload.tool_name : null;
-}
-
-function nonBlank(v) {
-  return typeof v === 'string' && v.trim() ? v : null;
-}
-
-// one line, at most DETAIL_MAX characters
-function clip(s) {
-  const line = String(s).replace(/\s+/g, ' ').trim();
-  return line.length > DETAIL_MAX ? `${line.slice(0, DETAIL_MAX - 1)}…` : line;
-}
-
-// The first of these a tool's input has says what the call is about: the
-// command for Bash, the file for Read / Edit / Write, the pattern for Grep...
-const DETAIL_KEYS = ['command', 'file_path', 'notebook_path', 'pattern', 'url', 'query', 'description', 'skill', 'path', 'prompt'];
-const FILE_KEYS = new Set(['file_path', 'notebook_path', 'path']);
-
-// "Bash: npm publish", "Edit: main.js", "github: create_issue"; for a question,
-// the question itself.
-function toolDetail(payload) {
-  const tool = toolName(payload);
-  if (!tool) return null;
-  const input = payload.tool_input && typeof payload.tool_input === 'object' ? payload.tool_input : {};
-  if (tool === 'AskUserQuestion') {
-    const q = Array.isArray(input.questions) ? input.questions[0] : null;
-    return q && nonBlank(q.question) ? clip(q.question) : null;
-  }
-  if (tool === 'ExitPlanMode') return 'a plan to review';
-  const mcp = /^mcp__(.+?)__(.+)$/.exec(tool);
-  const label = mcp ? `${mcp[1]}: ${mcp[2]}` : tool;
-  for (const key of DETAIL_KEYS) {
-    let v = nonBlank(input[key]);
-    if (!v) continue;
-    if (FILE_KEYS.has(key)) v = path.basename(v) || v;
-    else if (key === 'url') {
-      try {
-        v = new URL(v).host || v;
-      } catch {}
-    }
-    return `${label}: ${clip(v)}`;
-  }
-  return label;
-}
-
-// Background tasks still in flight when a turn ends (Stop's background_tasks):
-// the session is idle, but they can wake it back up when they finish.
-const TASK_OVER = /^(completed?|done|failed|error|killed|stopped|cancell?ed)$/i;
-
-function backgroundTasks(payload) {
-  const list = payload && Array.isArray(payload.background_tasks) ? payload.background_tasks : [];
-  const tasks = [];
-  for (const t of list) {
-    if (!t || typeof t !== 'object' || TASK_OVER.test(String(t.status || ''))) continue;
-    const type = nonBlank(t.type) || 'task';
-    const what = nonBlank(t.command) || nonBlank(t.description) || nonBlank(t.name) || nonBlank(t.agent_type) || nonBlank(t.tool);
-    tasks.push(what ? `${type}: ${clip(what)}` : type);
-    if (tasks.length === 20) break;
-  }
-  return tasks.length ? tasks : null;
+function passTime(id, s, rec, now) {
+  const says = rec ? registry.stateOf(rec) : null;
+  const r = sessionLib.onTime(s, now, says === null ? null : says === 'working');
+  if (!r) return false;
+  livenessLog(`time ${String(id).slice(0, 8)} -> ${s.state}`);
+  if (r.react) react(r.react);
+  return true;
 }
 
 // pruneHours is the fallback for sessions the liveness sync can't vouch for.
@@ -442,10 +308,9 @@ function backgroundTasks(payload) {
 // would drop it every pruneHours, only for the next sync to rediscover it.
 function pruneSessions() {
   const cutoff = Date.now() - config.pruneHours * 60 * 60 * 1000;
-  const verified = pidsVerifiable();
-  let changed = false;
+  let changed = dismissLib.prune(dismissed, Date.now());
   for (const [id, s] of sessions) {
-    if (s.pid && verified) continue;
+    if (s.pid) continue;
     if (!s.lastEvent || s.lastEvent < cutoff) {
       sessions.delete(id);
       changed = true;
@@ -459,20 +324,6 @@ function pruneSessions() {
 
 // ---------------------------------------------------------------- hook events
 
-// The tool hooks run async (see HOOK_EVENTS), so their POSTs can land after a
-// newer synchronous one: a PreToolUse just after the PermissionRequest it
-// preceded, or the turn's last PostToolUse just after its Stop. Such a
-// straggler must not turn a red or green light back to yellow. A real tool
-// event this soon after either change is rare, and the registry sync corrects
-// the light if one is dropped.
-function isStraggler(current, now) {
-  return Boolean(
-    current &&
-      (current.state === 'permission' || current.state === 'ready') &&
-      now - current.since < STRAGGLER_MS
-  );
-}
-
 function handleEvent(event, payload) {
   // without a session id there is nothing to file the event under; a made-up
   // id would be a session no process backs, holding the light for pruneHours
@@ -480,78 +331,39 @@ function handleEvent(event, payload) {
   if (!id) return;
   // our own run of Claude Code (it loads no hooks; a version that did would land here)
   if (renewal.isRunDir(payload.cwd, RENEW_DIR, process.platform)) return;
-  const current = sessions.get(id);
-  const now = Date.now();
-  if (ASYNC_EVENTS.has(event) && isStraggler(current, now)) return;
-  switch (event) {
-    case 'SessionStart':
-      setSession(id, 'ready', payload, { tool: null, turnStart: null, detail: null, bg: null, bgSince: null, unreadAt: null });
-      break;
-    case 'UserPromptSubmit':
-      // a new prompt means the user has seen how the last turn ended
-      setSession(id, 'working', payload, { tool: null, turnStart: now, detail: null, unreadAt: null });
-      break;
-    case 'PreToolUse':
-      setSession(id, 'working', payload, { tool: toolName(payload), detail: toolDetail(payload) });
-      break;
-    case 'PostToolUse':
-    case 'PostToolUseFailure':
-      // the tool has run, so a permission wait for it is long over
-      setSession(id, 'working', payload);
-      break;
-    case 'PermissionDenied':
-      setSession(id, 'working', payload);
-      react('flinch');
-      break;
-    case 'PermissionRequest':
-      setSession(id, 'permission', payload, {
-        waitKind: 'permission',
-        tool: toolName(payload) || (current && current.tool) || null,
-        detail: toolDetail(payload) || (current && current.detail) || null,
-      });
-      break;
-    case 'Notification': {
-      const type = payload && payload.notification_type;
-      if (BLOCKED_NOTIFICATIONS.has(type)) {
-        // a permission prompt gets the stop sign; a question gets a shrug. For a
-        // permission prompt, or a question Claude asked with AskUserQuestion,
-        // the tool call behind it says more than the notification's generic
-        // message; any other question is best put in its own words.
-        const message = nonBlank(payload.message) ? clip(payload.message) : null;
-        const prior = (current && current.detail) || null;
-        const toolSaysMore = type === 'permission_prompt' || Boolean(current && current.tool === 'AskUserQuestion');
-        setSession(id, 'permission', payload, {
-          waitKind: type === 'permission_prompt' ? 'permission' : 'question',
-          detail: toolSaysMore ? prior || message : message || prior,
-        });
-      } else if (type === 'idle_prompt' && (!current || current.state !== 'permission')) {
-        setSession(id, 'ready', payload, { tool: null, turnStart: null, detail: null });
-      }
-      break;
+  // a session the user took off the widget stays off until it is put to use
+  if (dismissed.has(id)) {
+    if (!dismissLib.wakes(event, payload, sessionLib.BLOCKED)) {
+      if (event !== 'SessionEnd') return;
     }
-    case 'Stop': {
-      const longTurn = Boolean(
-        current && current.turnStart && now - current.turnStart >= LONG_TURN_MS
-      );
-      setSession(id, 'ready', payload, {
-        tool: null,
-        turnStart: null,
-        detail: null,
-        bg: backgroundTasks(payload),
-        bgSince: now,
-        // a turn just ended: its result waits until the user looks
-        unreadAt: !current || current.state !== 'ready' ? now : current.unreadAt || null,
-      });
-      if (longTurn) react('done');
-      refreshUsage('stop'); // the turn has moved the figures only the endpoint has
-      break;
-    }
-    case 'SessionEnd':
-      sessions.delete(id);
-      persistSessions();
-      pushState();
-      break;
+    dismissed.delete(id);
+    persistSessions();
   }
+  if (event === 'SessionEnd') {
+    if (!sessions.delete(id)) return;
+    persistSessions();
+    pushState();
+    return;
+  }
+  const now = Date.now();
+  const known = sessions.get(id) || null;
+  const r = sessionLib.onEvent(known, event, payload, now);
+  if (!r) return;
+  const s = r.session;
+  if (!known) {
+    sessions.set(id, s);
+    if (reaped.has(id)) {
+      // an id we just declared dead is still sending events: its recorded process
+      // was wrong, so never track a pid for it again (pruneHours still applies)
+      if (now - reaped.get(id) < REAP_GUARD_MS) s.noPid = true;
+      reaped.delete(id);
+    }
+  }
+  if (!s.pid && !s.noPid) identifySession(id);
+  persistSessions();
+  pushState();
+  if (r.react) react(r.react);
+  if (r.usage) refreshUsage('stop'); // the turn has moved the figures only the endpoint has
 }
 
 const MAX_BODY = 1024 * 1024;
@@ -571,7 +383,7 @@ function fromHook(req) {
 // Claude Code puts these fields at the start of every hook payload, ahead of
 // the tool input and output, so they can still be read from a payload too big
 // to keep whole (a Write of a large file, say).
-const HEAD_FIELDS = ['session_id', 'cwd', 'tool_name', 'notification_type'];
+const HEAD_FIELDS = ['session_id', 'cwd', 'agent_id', 'agent_type', 'tool_name', 'notification_type', 'source', 'error'];
 
 function salvagePayload(text) {
   const head = text.slice(0, 64 * 1024);
@@ -701,7 +513,7 @@ function readSessionRegistry() {
       pid: j.pid,
       cwd: typeof j.cwd === 'string' && j.cwd ? j.cwd : null,
       startedAt: typeof j.startedAt === 'number' ? j.startedAt : null,
-      pstart: filetimeToMs(j.procStart),
+      pstart: process.platform === 'win32' ? filetimeToMs(j.procStart) : null, // (another clock elsewhere)
       status: typeof j.status === 'string' ? j.status : null,
       statusAt: typeof j.statusUpdatedAt === 'number' ? j.statusUpdatedAt : null,
       waitingFor: typeof j.waitingFor === 'string' ? j.waitingFor : null,
@@ -714,10 +526,10 @@ function readSessionRegistry() {
   return { byId, byPid };
 }
 
-function attachProcess(id, s, rec, names) {
+function attachProcess(id, s, rec) {
   s.pid = rec.pid;
   s.pstart = rec.pstart;
-  s.pname = (names && names.get(rec.pid)) || null;
+  s.pname = names.get(rec.pid) || null;
   if (!s.cwd && rec.cwd) s.cwd = rec.cwd;
   applyRegistryName(s, rec);
   livenessLog(`attach ${String(id).slice(0, 8)} pid=${rec.pid}`);
@@ -743,7 +555,17 @@ function identifySession(id) {
     registryCache = { at: now, reg: readSessionRegistry() };
   }
   const rec = registryCache.reg.byId.get(id);
-  if (rec) attachProcess(id, s, rec, null);
+  if (rec) attachProcess(id, s, rec);
+}
+
+// Is there a process with this id? Signal 0 is only the question.
+function running(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    return err.code === 'EPERM'; // there, and not ours to signal
+  }
 }
 
 // pid -> lowercase image name for every running process, or null on failure
@@ -777,120 +599,65 @@ function listProcesses(cb) {
   });
 }
 
-let syncBusy = false;
-let syncAgain = false;
-let processListAt = 0; // when listProcesses last succeeded
-const appStartedAt = Date.now();
+let names = new Map(); // pid -> image name, when last listed
+let namesAt = 0;
+let naming = false;
+let namesFailed = false; // the last listing came to nothing: no hurry for another
 
-// True while the sync can tell a live process from a dead one: the process
-// list was read recently, or the app has only just started and is about to.
-function pidsVerifiable() {
-  if (process.platform !== 'win32') return false;
-  return Date.now() - (processListAt || appStartedAt) < PROCESS_LIST_STALE_MS;
+// The names are listed when the list has grown old, or a session's process is
+// not on it. Only Windows needs them (see NAMES_AGE_MS).
+function refreshNames() {
+  if (process.platform !== 'win32' || naming) return;
+  const age = Date.now() - namesAt;
+  const pids = [...sessions.values()].map((s) => s.pid).filter(Boolean);
+  if (!pids.length || age < NAMES_SPACING_MS || (age < NAMES_AGE_MS && (namesFailed || pids.every((pid) => names.has(pid))))) return;
+  naming = true;
+  listProcesses((list) => {
+    naming = false;
+    namesAt = Date.now();
+    namesFailed = !list;
+    if (!list) return;
+    names = list;
+    syncSessions();
+  });
 }
 
-// Reconcile our sessions with the registry and the process list:
+// Reconcile our sessions with the registry and the processes behind it:
 //  - drop a session whose process is gone (the same pid under a different image
 //    name means the pid was recycled; a process that started before the current
 //    boot cannot be alive — its pid survived in state.json across a reboot) or
 //    whose process has moved on to another session id (/clear, /resume);
 //  - add live registry sessions we have never heard from (already running, or
-//    sitting idle, when the widget started), with the registry's idle/busy state;
+//    sitting idle, when the widget started), in the state the registry gives;
 //  - attach pids to sessions that still lack one;
-//  - correct drift between working and ready when the registry's status is
-//    newer than our last hook event (a Stop or prompt we missed);
-//  - follow permission waits: Claude Code marks a session `waiting` while a
-//    dialog (permission prompt, question) is up and flips it back the moment
-//    the dialog is answered, so the light turns from red as soon as a prompt
-//    is approved instead of at the next hook event (which, for a long
-//    command, is only when it finishes).
+//  - correct what a missed hook left behind, and follow dialogs: Claude Code
+//    marks a session `waiting` while a permission prompt or a question is up
+//    and flips it back the moment it is answered, so the lamp turns from red
+//    as soon as a prompt is approved instead of at the next hook event (which,
+//    for a long command, is only when it finishes). lib/registry.js decides.
+let settleTimer = null; // a sync for records too new to judge
 function syncSessions() {
-  if (process.platform !== 'win32') return;
   try {
-    quickWaitSync();
+    reconcileSessions();
   } catch (err) {
-    livenessLog(`quick sync failed: ${err && err.message}`);
+    livenessLog(`sync failed: ${err && err.message}`);
   }
-  if (syncBusy) {
-    syncAgain = true;
-    return;
-  }
-  syncBusy = true;
-  const bootTime = Date.now() - os.uptime() * 1000;
-  listProcesses((names) => {
-    syncBusy = false;
-    if (names) {
-      processListAt = Date.now();
-      try {
-        reconcileSessions(names, bootTime);
-      } catch (err) {
-        livenessLog(`sync failed: ${err && err.message}`);
-      }
-    }
-    if (syncAgain) {
-      syncAgain = false;
-      setTimeout(syncSessions, 500);
-    }
-  });
+  refreshNames();
 }
 
-// Follow a dialog through the registry (see syncSessions): a session marked
-// `waiting` is blocked on the user; a newer non-waiting status means the
-// dialog has been answered. Returns true when the session changed.
-function applyRegistryWait(id, s, rec) {
-  if (!rec.status || !rec.statusAt) return false;
-  if (s.state === 'permission') {
-    if (rec.status === 'waiting' || rec.statusAt <= s.since + 500) return false;
-    const idle = rec.status === 'idle';
-    Object.assign(
-      s,
-      idle
-        ? { state: 'ready', since: rec.statusAt, tool: null, waitKind: null, turnStart: null, detail: null }
-        : { state: 'working', since: rec.statusAt, waitKind: null }
-    );
-    livenessLog(`drift ${String(id).slice(0, 8)} permission -> ${s.state} (registry ${rec.status})`);
-    return true;
-  }
-  // a dialog opened after our last hook event (e.g. a question, which has no
-  // hook of its own; permission prompts usually get here via their hook
-  // first). A menu the user opened themselves (e.g. /config) is not Claude
-  // waiting on them.
-  if (rec.status !== 'waiting' || rec.statusAt <= s.lastEvent || rec.waitingFor === 'dialog open') return false;
-  const question = !/permission|sandbox|worker/i.test(rec.waitingFor || '');
-  Object.assign(s, { state: 'permission', since: rec.statusAt, waitKind: question ? 'question' : 'permission' });
-  livenessLog(`drift ${String(id).slice(0, 8)} -> permission (registry waiting: ${rec.waitingFor || '?'})`);
-  return true;
-}
-
-// The cheap half of a sync: no process listing, just the registry, so a
-// prompt being answered reaches the light without waiting on tasklist.
-function quickWaitSync() {
+function reconcileSessions() {
   const reg = readSessionRegistry();
-  registryCache = { at: Date.now(), reg };
-  let changed = false;
-  for (const [id, s] of sessions) {
-    const rec = reg.byId.get(id);
-    if (!rec) continue;
-    if (applyRegistryWait(id, s, rec)) changed = true;
-    if (applyRegistryName(s, rec)) changed = true;
-  }
-  if (changed) {
-    persistSessions();
-    pushState();
-  }
-}
-
-function reconcileSessions(names, bootTime) {
-  const reg = readSessionRegistry();
-  registryCache = { at: Date.now(), reg };
   const now = Date.now();
+  registryCache = { at: now, reg };
+  const bootTime = now - os.uptime() * 1000;
   let changed = false;
   const alive = (pid, pname, pstart) =>
-    names.has(pid) && (!pname || names.get(pid) === pname) && !(pstart && pstart < bootTime - 5000);
-  for (const [id, s] of [...sessions.entries()]) {
+    running(pid) && !(pname && names.has(pid) && names.get(pid) !== pname) && !(pstart && pstart < bootTime - 5000);
+  for (const [id, s] of [...sessions]) {
     const rec = reg.byId.get(id);
+    const short = String(id).slice(0, 8);
     if (!s.pid && !s.noPid && rec) {
-      attachProcess(id, s, rec, names);
+      attachProcess(id, s, rec);
       changed = true;
     }
     if (s.pid) {
@@ -902,8 +669,7 @@ function reconcileSessions(names, bootTime) {
       const replaced = Boolean(other && other.id !== id);
       if (replaced || !alive(s.pid, s.pname, s.pstart)) {
         livenessLog(
-          `drop ${String(id).slice(0, 8)} pid=${s.pid} now=${names.get(s.pid) || 'gone'} was=${s.pname || '?'}` +
-            (replaced ? ` (process moved on to ${other.id.slice(0, 8)})` : '')
+          `drop ${short} pid=${s.pid} was=${s.pname || '?'}` + (replaced ? ` (process moved on to ${other.id.slice(0, 8)})` : '')
         );
         sessions.delete(id);
         reaped.set(id, now);
@@ -911,59 +677,53 @@ function reconcileSessions(names, bootTime) {
         continue;
       }
     }
-    if (rec && applyRegistryName(s, rec)) changed = true;
-    if (rec && applyRegistryWait(id, s, rec)) {
+    if (!rec) continue;
+    if (applyRegistryName(s, rec)) changed = true;
+    const fix = registry.dialog(s, rec) || registry.drift(s, rec, now);
+    if (fix) {
+      const was = s.state;
+      sessionLib.correct(s, fix, now);
+      livenessLog(`drift ${short} ${was} -> ${s.state} (registry ${rec.status}${rec.waitingFor ? `: ${rec.waitingFor}` : ''})`);
       changed = true;
-    } else if (rec && rec.status && rec.statusAt && rec.statusAt > s.lastEvent + 1000) {
-      if (rec.status === 'idle' && s.state === 'working') {
-        Object.assign(s, {
-          state: 'ready',
-          since: rec.statusAt,
-          tool: null,
-          waitKind: null,
-          turnStart: null,
-          detail: null,
-          unreadAt: rec.statusAt,
-        });
-        livenessLog(`drift ${String(id).slice(0, 8)} working -> ready (registry idle)`);
-        changed = true;
-      } else if (rec.status !== 'idle' && s.state === 'ready') {
-        Object.assign(s, { state: 'working', since: rec.statusAt, turnStart: rec.statusAt, detail: null });
-        livenessLog(`drift ${String(id).slice(0, 8)} ready -> working (registry ${rec.status})`);
-        changed = true;
-      }
     }
+    if (passTime(id, s, rec, now)) changed = true;
   }
+  let holdFor = 0; // until the first of the records held back below is old enough
   for (const rec of reg.byId.values()) {
     if (sessions.has(rec.id) || !alive(rec.pid, null, rec.pstart)) continue;
     if (reaped.has(rec.id) && now - reaped.get(rec.id) < REAP_GUARD_MS) continue;
+    // one the user took off the widget is not found again for being alive,
+    // only for having been put back to work
+    if (dismissed.has(rec.id)) {
+      if (!dismissLib.activeSince(rec, dismissed.get(rec.id))) continue;
+      dismissed.delete(rec.id);
+    }
     // Claude Code being run to renew its sign-in is in the registry for the
     // second it takes, like any other; it is not a session
     if (renewal.isRunDir(rec.cwd, RENEW_DIR, process.platform)) continue;
-    const idle = rec.status === 'idle';
-    const since = rec.statusAt || rec.startedAt || now;
-    sessions.set(rec.id, {
-      state: idle ? 'ready' : 'working',
-      since,
-      lastEvent: now,
-      cwd: rec.cwd,
-      tool: null,
-      waitKind: null,
-      detail: null,
-      bg: null,
-      bgSince: null,
-      unreadAt: null,
-      turnStart: idle ? null : since,
-      name: rec.name,
-      nameSource: rec.nameSource,
-      pid: rec.pid,
-      pname: names.get(rec.pid) || null,
-      pstart: rec.pstart,
-      noPid: false,
-    });
+    const found = registry.discover(rec, now);
+    if (found.hold) {
+      holdFor = holdFor ? Math.min(holdFor, found.hold) : found.hold;
+      continue;
+    }
+    sessions.set(
+      rec.id,
+      Object.assign(sessionLib.blank(now), found, {
+        cwd: rec.cwd,
+        name: rec.name,
+        nameSource: rec.nameSource,
+        pid: rec.pid,
+        pname: names.get(rec.pid) || null,
+        pstart: rec.pstart,
+      })
+    );
     livenessLog(`discover ${rec.id.slice(0, 8)} pid=${rec.pid} status=${rec.status || '?'}`);
     changed = true;
   }
+  // A record held back gets no second look from the folder watcher unless its
+  // file changes again, so come back for it instead of leaving it to the timer.
+  clearTimeout(settleTimer);
+  if (holdFor) settleTimer = setTimeout(syncSessions, holdFor);
   if (changed) {
     persistSessions();
     pushState();
@@ -1095,6 +855,7 @@ function installHooks(interactive) {
 function removeHooks(interactive) {
   const settings = readJson(CLAUDE_SETTINGS);
   if (!settings || !settings.hooks) return;
+  backupClaudeSettings();
   for (const event of Object.keys(settings.hooks)) {
     if (!Array.isArray(settings.hooks[event])) continue;
     settings.hooks[event] = settings.hooks[event].filter((g) => !isOurs(g));
@@ -1126,7 +887,7 @@ function iconImage() {
 }
 
 // The lamp sits in whichever corner of the window is nearest the screen's, and
-// the tray opens away from that corner. What is remembered is the lamp, not
+// the panel opens away from that corner. What is remembered is the lamp, not
 // the window: config.lamp is its centre on screen, config.corner is which
 // quarter of its display it is in ('br', 'bl', 'tr', 'tl': the window's corner
 // that holds it), and config.dock records which screen edges the window was
@@ -1136,9 +897,9 @@ let corner = 'br';
 
 // the lamp's centre, from the window's top-left
 function lampOffset(c) {
-  const s = winSize();
+  const { width, height } = winSize();
   const inset = Math.round(G.LAMP_INSET * scale());
-  return { x: c[1] === 'l' ? inset : s - inset, y: c[0] === 't' ? inset : s - inset };
+  return { x: c[1] === 'l' ? inset : width - inset, y: c[0] === 't' ? inset : height - inset };
 }
 
 function windowAt(lamp, c) {
@@ -1166,11 +927,13 @@ function cornerFor(lamp, dock) {
 }
 
 // keep the whole window inside a work area
-function clampTo(a, p) {
-  const s = winSize();
+function clampTo(a, p, c) {
+  const { width, height } = winSize();
+  // (on a display smaller than the window, the lamp's corner is the one kept)
+  const fit = (v, from, room, size, far) => (size > room ? (far ? from + room - size : from) : Math.min(Math.max(v, from), from + room - size));
   return {
-    x: Math.round(Math.min(Math.max(p.x, a.x), Math.max(a.x, a.x + a.width - s))),
-    y: Math.round(Math.min(Math.max(p.y, a.y), Math.max(a.y, a.y + a.height - s))),
+    x: Math.round(fit(p.x, a.x, a.width, width, c[1] === 'r')),
+    y: Math.round(fit(p.y, a.y, a.height, height, c[0] === 'b')),
   };
 }
 
@@ -1189,8 +952,7 @@ function dockOf(a, r, tol) {
 // the work area, and a dock recorded there would carry the lamp across the
 // screen the next time the window is placed.
 function dockFor(a, p, tol, c) {
-  const s = winSize();
-  return lampSide(dockOf(a, { x: p.x, y: p.y, width: s, height: s }, tol), c);
+  return lampSide(dockOf(a, Object.assign({ x: p.x, y: p.y }, winSize()), tol), c);
 }
 
 function lampSide(dock, c) {
@@ -1203,30 +965,30 @@ function lampSide(dock, c) {
 }
 
 // Snap the docked edges to the work area, then clamp.
-function applyDock(a, p, dock) {
-  const s = winSize();
+function applyDock(a, p, dock, c) {
+  const { width, height } = winSize();
   let { x, y } = p;
   if (dock) {
     if (dock.left) x = a.x;
-    if (dock.right) x = a.x + a.width - s;
+    if (dock.right) x = a.x + a.width - width;
     if (dock.top) y = a.y;
-    if (dock.bottom) y = a.y + a.height - s;
+    if (dock.bottom) y = a.y + a.height - height;
   }
-  return clampTo(a, { x, y });
+  return clampTo(a, { x, y }, c);
 }
 
 // Where the window goes for a lamp at this point.
 function place(lamp, dock) {
   const a = workAreaAt(lamp);
   const c = cornerFor(lamp, dock);
-  return { pos: applyDock(a, windowAt(lamp, c), dock), corner: c };
+  return { pos: applyDock(a, windowAt(lamp, c), dock, c), corner: c };
 }
 
 function defaultLamp() {
   const a = screen.getPrimaryDisplay().workArea;
-  const s = winSize();
+  const { width, height } = winSize();
   config.dock = { left: false, right: true, top: false, bottom: true };
-  return lampAt({ x: a.x + a.width - s, y: a.y + a.height - s }, 'br');
+  return lampAt({ x: a.x + a.width - width, y: a.y + a.height - height }, 'br');
 }
 
 // Versions up to 1.3 stored config.x/y: the top-left of a 264 x 124 widget
@@ -1243,8 +1005,8 @@ function migrateLamp() {
   if (!config.dock) config.dock = dockOf(workAreaAt(centre), old, DOCK_MIGRATE_TOL);
   const c = cornerFor(centre, config.dock);
   config.dock = lampSide(config.dock, c);
-  const s = winSize();
-  const pos = { x: c[1] === 'l' ? old.x : old.x + old.width - s, y: c[0] === 't' ? old.y : old.y + old.height - s };
+  const { width, height } = winSize();
+  const pos = { x: c[1] === 'l' ? old.x : old.x + old.width - width, y: c[0] === 't' ? old.y : old.y + old.height - height };
   delete config.x;
   delete config.y;
   return lampAt(pos, c);
@@ -1270,10 +1032,10 @@ let suppressMoveSave = false;
 function moveWindow(pos) {
   if (!win || win.isDestroyed()) return;
   const b = win.getBounds();
-  const s = winSize();
-  if (pos.x === b.x && pos.y === b.y && b.width === s && b.height === s) return;
+  const size = winSize();
+  if (pos.x === b.x && pos.y === b.y && b.width === size.width && b.height === size.height) return;
   suppressMoveSave = true;
-  win.setBounds({ x: pos.x, y: pos.y, width: s, height: s });
+  win.setBounds(Object.assign({ x: pos.x, y: pos.y }, size));
   setTimeout(() => {
     suppressMoveSave = false;
   }, 250);
@@ -1292,23 +1054,21 @@ function replaceWindow() {
   }, 150);
 }
 
-// The window has been dragged somewhere. Bring it back on screen if part of
-// it was dragged off an edge, and if the lamp has crossed into another
-// quarter of its display, turn the tray to open the other way from the same
-// spot. Then remember where the lamp is.
+// The window has been dragged somewhere. What the user moved is the lamp, so
+// where it was let go decides which quarter of the display it is in, and with
+// it which way the panel opens; then the window is brought back on screen round
+// it. (The window is much taller than the lamp: dragged to the top of the
+// screen from the bottom, most of it hangs off the top, and Windows may push it
+// back down as it is let go. `dragged` is where it was before that.)
+let dragged = null;
 function settleWindow() {
   if (!win || win.isDestroyed()) return;
-  const b = win.getBounds();
-  const a = workAreaAt(lampAt(b, corner));
-  let pos = clampTo(a, b);
-  let lamp = lampAt(pos, corner);
-  const next = cornerFor(lamp, null);
-  if (next !== corner) {
-    corner = next;
-    pos = clampTo(a, windowAt(lamp, corner));
-    lamp = lampAt(pos, corner);
-  }
-  config.lamp = lamp;
+  const lamp = lampAt(dragged || win.getBounds(), corner);
+  dragged = null;
+  const a = workAreaAt(lamp);
+  corner = cornerFor(lamp, null);
+  const pos = clampTo(a, windowAt(lamp, corner), corner);
+  config.lamp = lampAt(pos, corner);
   config.corner = corner;
   config.dock = dockFor(a, pos, DOCK_TOL, corner);
   saveConfig();
@@ -1342,8 +1102,8 @@ function applyWidgetSize() {
 function createWindow() {
   // Never-shown owner window: owned windows are excluded from Alt-Tab by
   // Windows itself, which holds even where the toolwindow style alone is
-  // ignored (as on some Windows 11 builds).
-  ownerWin = new BrowserWindow({
+  // ignored (as on some Windows 11 builds). It has no page, and so no process.
+  ownerWin = new BaseWindow({
     show: false,
     width: 1,
     height: 1,
@@ -1354,8 +1114,7 @@ function createWindow() {
   const pos = restorePosition();
   win = new BrowserWindow({
     parent: ownerWin,
-    width: winSize(),
-    height: winSize(),
+    ...winSize(),
     x: pos.x,
     y: pos.y,
     frame: false,
@@ -1365,6 +1124,7 @@ function createWindow() {
     minimizable: false,
     fullscreenable: false,
     hasShadow: false,
+    roundedCorners: false, // the corners are the page's business
     skipTaskbar: true,
     type: 'toolbar', // WS_EX_TOOLWINDOW: hidden from the taskbar and Alt-Tab
     title: 'Clawd',
@@ -1385,8 +1145,12 @@ function createWindow() {
     sendConfigToWidget();
     pushState();
     pushUsage();
+    pushActivity();
   });
   let moveTimer = null;
+  win.on('will-move', (_e, to) => {
+    dragged = { x: to.x, y: to.y };
+  });
   win.on('moved', () => {
     if (suppressMoveSave) return;
     clearTimeout(moveTimer);
@@ -1395,6 +1159,8 @@ function createWindow() {
   // The page's own right-click, and the system menu Windows would otherwise
   // show for a right-click on the parts the widget is dragged by.
   win.webContents.on('context-menu', () => {
+    // (a right-click on a session asks for its own menu, below)
+    if (Date.now() - sessionMenuAt < 500) return;
     buildMenu().popup({ window: win });
   });
   win.on('system-context-menu', (event) => {
@@ -1408,6 +1174,8 @@ function createWindow() {
 
 // ---------------------------------------------------------------- settings window
 
+const SETTINGS_W = 440;
+
 function openSettings() {
   if (settingsWin && !settingsWin.isDestroyed()) {
     settingsWin.show();
@@ -1416,11 +1184,13 @@ function openSettings() {
   }
   settingsWin = new BrowserWindow({
     parent: ownerWin,
-    width: 430,
-    height: 760,
-    // the page's own background (settings.css follows the system appearance),
-    // so the window never flashes white before the page paints
-    backgroundColor: nativeTheme.shouldUseDarkColors ? '#1b1c1f' : '#f2f2f7',
+    width: SETTINGS_W,
+    height: 640,
+    useContentSize: true,
+    show: false, // until the page has said how tall it is
+    // the page's own background (tokens.css follows the system appearance), so
+    // the window never flashes white before the page paints
+    backgroundColor: nativeTheme.shouldUseDarkColors ? '#1f1f1e' : '#e8e8e5',
     resizable: false,
     minimizable: false,
     maximizable: false,
@@ -1549,10 +1319,14 @@ function updateToasts() {
 
 function showToast(id, s) {
   const label = sessionLabels().get(id) || 'Claude';
-  const question = s.waitKind === 'question';
+  const w = sessionLib.waits(s)[0];
+  const question = w.kind === 'question';
+  const tool = sessionLib.toolLabel(w.tool);
+  const what =
+    w.kind === 'plan' ? 'A plan to review' : question ? w.subject : [tool, w.subject].filter(Boolean).join(': ');
   const toast = new Notification({
     title: question ? `${label} has a question` : `${label} needs you`,
-    body: s.detail || (question ? 'Claude is waiting for your answer.' : 'Claude is waiting for your permission.'),
+    body: what || (question ? 'Claude is waiting for your answer.' : 'Claude is waiting for your permission.'),
     icon: iconImage(),
     silent: !config.notifySound,
   });
@@ -1561,6 +1335,52 @@ function showToast(id, s) {
   // kept until the wait ends, so the click handler outlives the popup
   toasts.set(id, { since: s.since, toast });
   toast.show();
+}
+
+// ---------------------------------------------------------- recent activity
+
+// Tokens and sessions over the last day, week and 30 days, for the plate beside
+// the usage figures. lib/activity.js reads Claude Code's transcripts and keeps
+// the books; they are looked at when the widget starts and each time the plate
+// opens, and only what has been added since the last look is read.
+let activityState = activityLib.createState();
+let activityBusy = false;
+let activityAt = 0;
+
+function loadActivity() {
+  activityState = activityLib.restore(readJson(ACTIVITY_PATH), Date.now());
+}
+
+function pushActivity() {
+  if (win && !win.isDestroyed()) win.webContents.send('activity', activityLib.summary(activityState, Date.now()));
+}
+
+async function refreshActivity(reason) {
+  if (activityBusy) return;
+  // the windows move on even when nothing new was written
+  if (reason !== 'startup' && Date.now() - activityAt < ACTIVITY_SPACING_MS) {
+    pushActivity();
+    return;
+  }
+  activityBusy = true;
+  const started = Date.now();
+  try {
+    const r = await activityLib.refresh(activityState, { root: CLAUDE_PROJECTS, now: started });
+    if (reason === 'startup') {
+      livenessLog(`activity: ${r.files} transcript(s) on the books, ${Math.round(r.read / 1024)} KB read in ${Date.now() - started} ms`);
+    }
+    // (a line per reply: written as it is, not laid out for reading)
+    if (r.changed) {
+      await fs.promises.mkdir(DATA_DIR, { recursive: true });
+      await fs.promises.writeFile(ACTIVITY_PATH, JSON.stringify(activityLib.serialize(activityState)));
+    }
+  } catch (err) {
+    livenessLog(`activity: could not be read (${err && err.message})`);
+  } finally {
+    activityAt = Date.now();
+    activityBusy = false;
+    pushActivity();
+  }
 }
 
 // ---------------------------------------------------------------- plan usage
@@ -1915,65 +1735,42 @@ function removeStatusLine() {
 
 // ---------------------------------------------------------------- hover watch
 
-// Hover is decided here, geometrically, by polling the cursor against the
-// widget's shape. Renderer mouseenter/mouseleave can't be trusted: with
-// software rendering Windows hit-tests the transparent window per-pixel, so
-// parts of the window never see the mouse at all.
+// Hover is decided here, geometrically, by polling the cursor against the parts
+// of the window that are the widget right now. Renderer mouseenter/mouseleave
+// can't be trusted: with software rendering Windows hit-tests the transparent
+// window per-pixel, so parts of the window never see the mouse at all, and the
+// parts it is dragged by never do either. So the page is told where the cursor
+// is while it is on the opened widget, and works out what it is on.
 let hovered = false;
-let hoverSince = 0;
-// which part of the window is the widget right now, from the page: the opened
-// tray, or the lamp and however far the wait pill reaches beside it
-let live = { open: false, reach: 0 };
-let hoverPaused = false; // a scripted run drives the page's hover itself
-// The tile of the opened tray the cursor is on, as the page was last told.
-// Most of the tray is a drag region, which never sees the mouse, so the page
-// learns it from here and swells that tile a little.
-let hot = null;
+// from the page: whether the panel is open, whether the user opened it
+// themselves (from the tray icon) rather than by hovering, whether the plate
+// beside it shows the usage, and the rectangles to hit-test, in window px
+let live = { open: false, pinned: false, usage: false, rects: [] };
+let hoverPaused = false; // a scripted run moves the pointer itself
+let pointerAt = '';
 const HOVER_IDLE_MS = 120; // watching for the cursor to arrive
-const HOVER_LIVE_MS = 40; // following it across the tiles
-
-// The tray has been open long enough to read: every finished turn it showed
-// for at least SEEN_MS counts as seen.
-function markSeen(from, to) {
-  let changed = false;
-  for (const s of sessions.values()) {
-    if (s.unreadAt && s.state === 'ready' && Math.max(from, s.unreadAt) <= to - SEEN_MS) {
-      s.unreadAt = null;
-      changed = true;
-    }
-  }
-  if (changed) {
-    persistSessions();
-    pushState();
-  }
-}
+const HOVER_LIVE_MS = 40; // following it over the panel
 
 function pollHover() {
   if (!win || win.isDestroyed() || hoverPaused) return;
   const p = screen.getCursorScreenPoint();
-  const lamp = lampAt(win.getBounds(), corner);
-  // how far the cursor is from the lamp's centre, measured into the fan, in
-  // the units geometry.js draws in
-  const k = scale();
-  const u = (corner[1] === 'l' ? p.x - lamp.x : lamp.x - p.x) / k;
-  const v = (corner[0] === 't' ? p.y - lamp.y : lamp.y - p.y) / k;
-  const pad = 3;
-  const inside = live.open ? G.insideTray(u, v, pad) : G.insideRest(u, v, live.reach, pad);
-  if (inside !== hovered) {
-    hovered = inside;
-    if (hovered) hoverSince = Date.now();
-    else markSeen(hoverSince, Date.now());
-    win.webContents.send('hover', hovered);
-    // the tray is about to show the usage figures: worth a look at their age
-    if (hovered) refreshUsage('hover');
-  }
-  setHot(hovered && live.open ? G.tileAt(u, v) : null);
+  const b = win.getBounds();
+  pointer(p.x - b.x, p.y - b.y);
 }
 
-function setHot(tile) {
-  if (tile === hot || !win || win.isDestroyed()) return;
-  hot = tile;
-  win.webContents.send('hot', hot);
+function pointer(x, y) {
+  // opened, the gap to the plate and to the screen's edge count as the widget
+  const inside = G.hit(live.rects, x, y, live.open ? G.MARGIN * scale() : 3);
+  if (inside !== hovered) {
+    hovered = inside;
+    win.webContents.send('hover', hovered);
+    // the panel is about to show the usage figures: worth a look at their age
+    if (hovered) refreshUsage('hover');
+  }
+  const at = hovered && live.open ? `${x},${y}` : '';
+  if (at === pointerAt) return;
+  pointerAt = at;
+  if (at) win.webContents.send('pointer', { x, y });
 }
 
 // the cursor is looked for at a walk, and followed closely once it is here
@@ -1988,7 +1785,14 @@ function watchHover() {
 // ---------------------------------------------------------------- auto-update
 
 let updater = null;
-let manualCheck = false;
+let manualCheck = false; // asked for from the menu, so the answer is worth a dialog
+let updateReady = null; // the version downloaded and waiting to be installed
+
+function sayUpdate(options) {
+  if (!manualCheck) return;
+  manualCheck = false;
+  dialog.showMessageBox(Object.assign({ type: 'info', title: 'Clawd' }, options));
+}
 
 function initAutoUpdate() {
   if (!app.isPackaged) return;
@@ -1998,66 +1802,39 @@ function initAutoUpdate() {
     return;
   }
   updater.autoDownload = true;
-  updater.on('error', (err) => {
-    if (manualCheck) {
-      manualCheck = false;
-      dialog.showMessageBox({
-        type: 'error',
-        title: 'Clawd',
-        message: 'Update check failed.',
-        detail: String((err && err.message) || err),
-      });
-    }
-  });
-  updater.on('update-not-available', () => {
-    if (manualCheck) {
-      manualCheck = false;
-      dialog.showMessageBox({
-        type: 'info',
-        title: 'Clawd',
-        message: `You're up to date (v${app.getVersion()}).`,
-      });
-    }
-  });
-  updater.on('update-available', (info) => {
-    if (manualCheck) {
-      manualCheck = false;
-      dialog.showMessageBox({
-        type: 'info',
-        title: 'Clawd',
-        message: `Version ${info.version} is downloading.`,
-        detail: 'You will be asked to restart when it is ready.',
-      });
-    }
-  });
+  updater.autoInstallOnAppQuit = true;
+  updater.on('error', (err) =>
+    sayUpdate({ type: 'error', message: 'Update check failed.', detail: String((err && err.message) || err) })
+  );
+  updater.on('update-not-available', () => sayUpdate({ message: `You're up to date (v${app.getVersion()}).` }));
+  updater.on('update-available', (info) =>
+    sayUpdate({ message: `Version ${info.version} is downloading.`, detail: 'It will be offered in the tray menu when it is ready.' })
+  );
+  // A dialog here would take the keyboard from whoever is typing at the time.
+  // The tray menu offers the restart from now on, a notification says so once,
+  // and quitting installs it in any case.
   updater.on('update-downloaded', (info) => {
-    dialog
-      .showMessageBox({
-        type: 'question',
-        title: 'Clawd',
-        message: `Version ${info.version} is ready to install.`,
-        buttons: ['Restart now', 'Later'],
-        defaultId: 0,
-        cancelId: 1,
-      })
-      .then(({ response }) => {
-        if (response === 0) updater.quitAndInstall();
-      });
+    if (updateReady === info.version) return;
+    updateReady = info.version;
+    if (!Notification.isSupported()) return;
+    new Notification({
+      title: `Clawd ${info.version} is ready`,
+      body: 'Restart it from the tray menu, or it installs the next time Clawd quits.',
+      icon: iconImage(),
+      silent: true,
+    }).show();
   });
-  // one check at startup; after that only via the tray menu
-  updater.checkForUpdates().catch(() => {});
+  const check = () => updater.checkForUpdates().catch(() => {});
+  check();
+  setInterval(check, UPDATE_EVERY_MS);
 }
 
 function checkForUpdatesManually() {
+  manualCheck = true;
   if (!updater) {
-    dialog.showMessageBox({
-      type: 'info',
-      title: 'Clawd',
-      message: 'Updates are only available in the installed app.',
-    });
+    sayUpdate({ message: 'Updates are only available in the installed app.' });
     return;
   }
-  manualCheck = true;
   updater.checkForUpdates().catch(() => {});
 }
 
@@ -2076,16 +1853,48 @@ function setAutostart(enabled) {
   app.setLoginItemSettings(Object.assign({ openAtLogin: enabled }, loginItemOptions()));
 }
 
-function buildMenu() {
+// Take sessions off the widget at the user's word. They stay off until they
+// are put to use again (lib/dismiss.js).
+function removeSessions(ids) {
+  const now = Date.now();
+  let changed = false;
+  for (const id of ids) {
+    if (!sessions.delete(id)) continue;
+    dismissed.set(id, now);
+    livenessLog(`removed ${String(id).slice(0, 8)} by hand`);
+    changed = true;
+  }
+  if (!changed) return;
+  persistSessions();
+  pushState();
+}
+
+let sessionMenuAt = 0; // when a session's own menu was last asked for
+
+// The menu for a right-click anywhere on the widget and on the tray icon;
+// forSessions adds, first, a line to remove each of those sessions (the one
+// that was right-clicked).
+function buildMenu(forSessions) {
   const installed = hooksInstalled();
+  const labels = sessionLabels();
+  const removals = (forSessions || [])
+    .filter((id) => sessions.has(id))
+    .map((id) => ({
+      label: `Remove “${String(labels.get(id) || `session ${id.slice(0, 8)}`).replace(/&/g, '&&')}”`,
+      click: () => removeSessions([id]),
+    }));
   return Menu.buildFromTemplate([
     { label: `Clawd v${app.getVersion()}`, enabled: false },
     { type: 'separator' },
+    ...removals,
+    ...(removals.length ? [{ type: 'separator' }] : []),
     { label: 'Settings…', click: openSettings },
     {
+      // and bring back any that were removed by hand, if they are still running
       label: 'Reset sessions (clear the lamp)',
       click: () => {
         sessions.clear();
+        dismissed.clear();
         persistSessions();
         pushState();
       },
@@ -2123,34 +1932,68 @@ function buildMenu() {
       click: () => shell.showItemInFolder(CLAUDE_SETTINGS),
     },
     { type: 'separator' },
-    { label: 'Check for updates…', click: checkForUpdatesManually },
+    updateReady
+      ? { label: `Restart to install v${updateReady}`, click: () => updater.quitAndInstall() }
+      : { label: 'Check for updates…', click: checkForUpdatesManually },
     { label: 'Quit', click: () => app.quit() },
   ]);
+}
+
+// Opens the panel and leaves it open, with the keyboard on it, until the user
+// presses Esc or goes elsewhere; asked again, it closes. The way in for the
+// keyboard, and for a widget set to let clicks through.
+function openPanel() {
+  if (!win || win.isDestroyed()) return;
+  win.show();
+  win.focus();
+  win.webContents.send('toggle');
 }
 
 function createTray() {
   tray = new Tray(iconImage());
   tray.setToolTip('Clawd');
-  tray.on('click', () => {
-    if (win) {
-      win.show();
-      win.focus();
-    }
-  });
+  tray.on('click', openPanel);
   tray.on('right-click', () => tray.popUpContextMenu(buildMenu()));
 }
 
 // ---------------------------------------------------------------- ipc
 
 ipcMain.on('widget:live', (_e, region) => {
+  const r = region && typeof region === 'object' ? region : {};
+  const usage = Boolean(r.open && r.usage);
+  // the activity figures are about to be shown: worth bringing up to date
+  if (usage && !live.usage) refreshActivity('open');
+  const wasPinned = live.pinned;
   live = {
-    open: Boolean(region && region.open),
-    reach: clampInt(region && region.reach, 0, G.SIZE, 0),
+    open: Boolean(r.open),
+    pinned: Boolean(r.open && r.pinned),
+    usage,
+    rects: (Array.isArray(r.rects) ? r.rects : []).filter((q) => q && [q.x, q.y, q.w, q.h].every(Number.isFinite)),
   };
+  if (live.pinned !== wasPinned) applyQuietMode();
+});
+// finished turns the user has had in front of them for a moment
+ipcMain.on('widget:seen', (_e, ids) => {
+  let changed = false;
+  for (const id of Array.isArray(ids) ? ids : []) {
+    const s = sessions.get(String(id));
+    if (!s || !s.unreadAt || s.state !== 'ready') continue;
+    s.unreadAt = null;
+    changed = true;
+  }
+  if (!changed) return;
+  persistSessions();
+  pushState();
+});
+ipcMain.on('widget:session-menu', (_e, ids) => {
+  if (!win || win.isDestroyed()) return;
+  sessionMenuAt = Date.now();
+  const list = (Array.isArray(ids) ? ids : []).map(String).slice(0, 20);
+  buildMenu(list).popup({ window: win });
 });
 ipcMain.on('widget:focus-session', (_e, id) => {
   const s = sessions.get(String(id || ''));
-  if (s && s.unreadAt) {
+  if (s && s.unreadAt && s.state === 'ready') {
     s.unreadAt = null;
     persistSessions();
     pushState();
@@ -2175,6 +2018,17 @@ ipcMain.handle('settings:get', () => ({
   sizeMax: SIZE_MAX,
   version: app.getVersion(),
 }));
+// The page's own height: the window is as tall as that, or as the display
+// allows, and then the page scrolls.
+ipcMain.on('settings:height', (_e, height) => {
+  if (!settingsWin || settingsWin.isDestroyed()) return;
+  const area = screen.getDisplayMatching(settingsWin.getBounds()).workArea;
+  settingsWin.setContentSize(SETTINGS_W, clampInt(height, 200, Math.max(200, area.height - 60), 640));
+  if (!settingsWin.isVisible()) {
+    settingsWin.center();
+    settingsWin.show();
+  }
+});
 ipcMain.on('settings:save', (_e, s) => applySettings(s || {}));
 
 // ---------------------------------------------------------------- scripted run
@@ -2184,19 +2038,18 @@ function runSmoke() {
     dir: SMOKE,
     win,
     port: config.port,
-    // the page's hover, driven by the script instead of the cursor
-    setHover(on) {
+    // the pointer, moved by the script instead of the user: to a point in the
+    // window, or off the widget
+    setPointer(at) {
       hoverPaused = true;
-      hovered = Boolean(on);
-      win.webContents.send('hover', hovered);
-      if (!hovered) setHot(null); // as the cursor leaving would
+      if (at) pointer(at.x, at.y);
+      else pointer(-1000, -1000);
     },
-    // and the tile the pointer is on
-    setHot,
+    toggle: () => win.webContents.send('toggle'),
     // as if the window had been dragged there and let go
     moveTo(pos) {
       suppressMoveSave = true;
-      win.setBounds({ x: pos.x, y: pos.y, width: winSize(), height: winSize() });
+      win.setBounds(Object.assign({ x: pos.x, y: pos.y }, winSize()));
       suppressMoveSave = false;
       settleWindow();
     },
@@ -2207,9 +2060,26 @@ function runSmoke() {
       lamp: config.lamp,
       dock: config.dock,
       bounds: win.getBounds(),
-      winSize: winSize(),
+      scale: scale(),
       usage: usageLib.snapshot(usageState, Date.now()),
+      activity: activityLib.summary(activityState, Date.now()),
     }),
+    // a right-click on these sessions: what the menu would offer, and taking one off
+    menuLabels: (ids) => buildMenu(ids).items.map((item) => item.label),
+    removeSessions,
+    // where Claude Code keeps its transcripts (the run writes one)
+    projects: CLAUDE_PROJECTS,
+    // as the widget would look at them when the tile opens
+    readActivity: async () => {
+      while (activityBusy) await new Promise((resolve) => setTimeout(resolve, 50));
+      activityAt = 0;
+      await refreshActivity('open');
+    },
+    openSettings: async () => {
+      openSettings();
+      if (settingsWin.webContents.isLoading()) await new Promise((resolve) => settingsWin.webContents.once('did-finish-load', resolve));
+      return settingsWin;
+    },
     settled: () => statusLineSettled,
     extra: () => ({
       platform: process.platform,
@@ -2226,17 +2096,13 @@ function runSmoke() {
 if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
-  app.on('second-instance', () => {
-    if (win) {
-      win.show();
-      win.focus();
-    }
-  });
+  app.on('second-instance', openPanel);
 
   app.whenReady().then(() => {
     loadConfig();
     loadSessions();
     loadUsage();
+    loadActivity();
     startServer();
     createWindow();
     createTray();
@@ -2246,6 +2112,7 @@ if (!app.requestSingleInstanceLock()) {
     watchSessionsDir();
     setInterval(() => refreshUsage('timer'), USAGE_TIMER_MS);
     refreshUsage('startup');
+    setTimeout(() => refreshActivity('startup'), ACTIVITY_START_MS);
     setTimeout(watchHover, HOVER_IDLE_MS);
     // a docked widget follows its screen edge when the work area changes
     // (taskbar hidden/shown/resized, display added/removed, DPI change)
@@ -2253,6 +2120,8 @@ if (!app.requestSingleInstanceLock()) {
     screen.on('display-added', replaceWindow);
     screen.on('display-removed', replaceWindow);
     if (!SMOKE) initAutoUpdate();
+    // (asleep, its timers stand still: look again on waking)
+    powerMonitor.on('resume', syncSessions);
 
     // First-run setup: install hooks once; enable autostart on the first packaged
     // run (tracked separately so a prior dev run doesn't skip it). Both stay

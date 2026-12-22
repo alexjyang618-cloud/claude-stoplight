@@ -1,7 +1,7 @@
 {
   "name": "claude-stoplight",
   "productName": "Clawd",
-  "version": "1.4.3",
+  "version": "1.6.0",
   "description": "A lamp in the corner of your screen that shows what Claude Code is doing: green = idle, yellow = working, red = waiting on you.",
   "main": "main.js",
   "author": "Alex Yang",
@@ -14,12 +14,12 @@
     "release": "node scripts/release.js"
   },
   "dependencies": {
-    "electron-updater": "^6.8.9"
+    "electron-updater": "^6.8.11"
   },
   "devDependencies": {
     "@resvg/resvg-js": "^2.6.2",
-    "electron": "^33.2.0",
-    "electron-builder": "^25.1.8"
+    "electron": "^45.8.2",
+    "electron-builder": "^26.18.0"
   },
   "build": {
     "appId": "com.alexyang.claude-stoplight",

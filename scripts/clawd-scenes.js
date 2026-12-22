@@ -244,6 +244,9 @@ function P(o) {
   // blanket is over his lap with his arms resting on top of it.
   // closed eyes: each eye squeezed to a line along its bottom edge
   const shutEyes = () => G('class="eyes"', [R(cx(3), cy(1) + 5, U, 3, C.eye), R(cx(8), cy(1) + 5, U, 3, C.eye)]);
+  // a z, four half-cells square
+  const zee = (cls, x, y) =>
+    G(`class="${cls}"`, [R(x, y, 16, 4, C.dial), R(x + 8, y + 4, 4, 4, C.dial), R(x + 4, y + 8, 4, 4, C.dial), R(x, y + 12, 16, 4, C.dial)]);
   const floppyCap = (cls = 'prop cap') =>
     G(`class="${cls}"`, [
       R(24, 32, 56, 5, C.capTrim), // brim
@@ -261,7 +264,7 @@ function P(o) {
     ]);
   return {
     R, G, legs, leg, torso, armL, armR, eyes, hardhat, hammerUp, hammerDown, watchArm, glass, laptop, bulb,
-    bubble, stopwatch, teddy, shutEyes, floppyCap, hugTeddy, lapBlanket,
+    bubble, stopwatch, teddy, shutEyes, zee, floppyCap, hugTeddy, lapBlanket,
   };
 }
 
@@ -350,6 +353,8 @@ function scenes() {
       s.hugTeddy(),
       s.lapBlanket(),
       s.G('class="settle"', [s.armL(), s.armR()]),
+      p.zee('zee', 63, 18),
+      p.zee('zee zee-2', 77, 0),
     ])
   );
   return out.join('\n');

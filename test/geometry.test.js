@@ -1,133 +1,55 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('fs');
+const path = require('path');
 const G = require('../renderer/geometry.js');
 
-const numbers = (d) => d.match(/-?\d+(\.\d+)?/g).map(Number);
-
-test('the sizes the page and the main process both build on', () => {
-  assert.equal(G.SIZE, 291);
-  assert.equal(G.D, 263);
-  assert.equal(G.WINDOW, 300);
-  assert.equal(G.LAMP_INSET, 34);
-  assert.equal(G.trayRadius, 263);
-  // style.css sizes #root and #space with these
-  const css = require('fs').readFileSync(require('path').join(__dirname, '..', 'renderer', 'style.css'), 'utf8');
-  assert.match(css, new RegExp(`#root \\{[^}]*width: ${G.WINDOW}px;[^}]*height: ${G.WINDOW}px;`));
-  assert.match(css, new RegExp(`#space \\{[^}]*width: ${G.SIZE}px;[^}]*height: ${G.SIZE}px;`));
-});
-
-test('the tiles are closed shapes inside the tray', () => {
-  for (const d of [G.usagePath, G.cardPath]) {
-    assert.ok(d.startsWith('M') && d.endsWith('Z'));
-    assert.ok(!/NaN|Infinity|undefined/.test(d));
-    for (const n of numbers(d)) assert.ok(n >= 0 && n <= G.SIZE, `${n} lies outside the tray`);
-  }
-});
-
-test('three gauges, outer first, each ending level with its legend row', () => {
-  assert.equal(G.gauges.length, 3);
-  const radii = G.gauges.map((g) => Number(/A([\d.]+) /.exec(g.d)[1]));
-  assert.ok(radii[0] > radii[1] && radii[1] > radii[2]);
-  for (const g of G.gauges) {
-    const n = numbers(g.d);
-    assert.equal(n[n.length - 1], g.rowY); // the gauge's last point is at its row's height
-    assert.ok(!/NaN/.test(g.d));
-  }
-  // the outer gauge ends highest, so the legend reads 5-hour, week, model downwards
-  assert.ok(G.gauges[0].rowY < G.gauges[1].rowY && G.gauges[1].rowY < G.gauges[2].rowY);
-  // rows sit clear of each other and inside the legend block
-  assert.ok(G.gauges[1].rowY - G.gauges[0].rowY >= G.legend.rowH);
-  assert.ok(G.gauges[2].rowY + G.legend.rowH / 2 < G.card.top);
-});
-
-test('the card narrows as it climbs away from the lamp', () => {
-  let last = -Infinity;
-  for (let y = G.card.bottom; y >= G.card.top; y -= 5) {
-    const limit = G.cardLimit(y);
-    assert.ok(limit >= last, 'the limit must move towards the lamp');
-    assert.ok(limit < G.card.textEdge);
-    last = limit;
-  }
-  assert.equal(G.cardLimit(-1000), G.D); // far above the card there is no room at all
-});
-
-test('the pill and the lamp share a row beside the card', () => {
-  assert.equal(G.pill.top, G.D - G.LAMP_R);
-  assert.equal(G.pill.height, 2 * G.LAMP_R);
-  assert.equal(G.pill.left + G.pill.width + G.GAP, G.D - G.LAMP_R);
-  assert.equal(G.card.bottom + G.GAP, G.pill.top);
-});
-
-test('hit-testing the opened tray: a quarter-disc with the lamp\'s corner squared off', () => {
-  assert.ok(G.insideTray(0, 0, 0)); // the lamp
-  assert.ok(G.insideTray(100, 100, 0));
-  assert.ok(G.insideTray(-20, 200, 0)); // the strip beside the lamp
-  assert.ok(G.insideTray(200, -20, 0));
-  assert.ok(G.insideTray(G.trayRadius, 0, 0));
-  assert.ok(!G.insideTray(-40, 10, 3)); // past the screen-side edge
-  assert.ok(!G.insideTray(250, 250, 3)); // the corner the arc cuts off
-  assert.ok(!G.insideTray(G.trayRadius + 10, 0, 3));
-  // the pad lets the pointer stray a little
-  assert.ok(!G.insideTray(G.trayRadius + 2, 5, 0));
-  assert.ok(G.insideTray(G.trayRadius + 2, 5, 3));
-});
-
-test('which tile a point of the opened tray is on', () => {
-  const foot = G.LAMP_R + G.GAP; // the lamp's centre to the tiles beside and above it
-  assert.equal(G.tileAt(0, 0), 'lamp');
-  assert.equal(G.tileAt(15, 15), 'lamp');
-  assert.equal(G.tileAt(foot + 1, 0), 'pill');
-  assert.equal(G.tileAt(G.D - G.pill.left - 1, G.LAMP_R - 1), 'pill');
-  assert.equal(G.tileAt(0, foot + 1), 'card');
-  assert.equal(G.tileAt(100, 80), 'card');
-  assert.equal(G.tileAt(-G.LAMP_R + 1, G.D - G.card.top - 1), 'card'); // its corner over the lamp
-  assert.equal(G.tileAt(50, 200), 'usage'); // the legend
-  assert.equal(G.tileAt(-G.LAMP_R + 1, 200), 'usage');
-  assert.equal(G.tileAt(150, 150), 'usage'); // the band the gauges run in
-  assert.equal(G.tileAt(230, -10), 'usage'); // and its foot, past the pill
-  // the gaps between tiles belong to none of them
-  assert.equal(G.tileAt(G.LAMP_R + G.GAP / 2, 0), null); // lamp | pill
-  assert.equal(G.tileAt(0, G.LAMP_R + G.GAP / 2), null); // lamp | card
-  assert.equal(G.tileAt(G.D - G.pill.left + G.GAP / 2, 0), null); // pill | usage
-  assert.equal(G.tileAt(50, G.D - G.card.top + G.GAP / 2), null); // card | legend
-  assert.equal(G.tileAt(132, 132), null); // card | band, along the diagonal
-  // and so does the tray's own margin, and everything off it
-  assert.equal(G.tileAt(G.trayRadius - 1, 0), null);
-  assert.equal(G.tileAt(-G.LAMP_R - 2, 100), null);
-  assert.equal(G.tileAt(240, 240), null);
-  // every tile is on the tray
-  for (let u = -30; u <= 270; u += 7) {
-    for (let v = -30; v <= 270; v += 7) {
-      if (G.tileAt(u, v)) assert.ok(G.insideTray(u, v, 0), `${u},${v} is a tile but not the tray`);
+const css = fs.readFileSync(path.join(__dirname, '..', 'renderer', 'style.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+// a length from the rules for exactly this selector
+const px = (selector, prop) => {
+  for (const m of css.matchAll(/(?:^|\n)([^\n{}@][^{}]*)\{([^}]*)\}/g)) {
+    if (m[1].split(',').some((sel) => sel.trim() === selector)) {
+      const v = new RegExp(`(?:^|[\\s;])${prop}: (-?[\\d.]+)px`).exec(m[2]);
+      if (v) return Number(v[1]);
     }
   }
+  return assert.fail(`no ${prop} for ${selector}`);
+};
+
+test('the panel and the plate fit the window side by side', () => {
+  assert.equal(G.MARGIN + G.PANEL_W + G.GAP + G.PLATE_W + G.SLACK, G.WINDOW_W);
+  assert.equal(G.MARGIN + G.PANEL_H + G.SLACK, G.WINDOW_H);
 });
 
-test('a tile swells about the middle of its own box', () => {
-  // the middle of the box round a path's points; every command here ends in
-  // one (M x y, L x y, A rx ry rotation large sweep x y)
-  const box = (d) => {
-    const points = d
-      .split(/(?=[MLA])/)
-      .map(numbers)
-      .map((p) => p.slice(-2));
-    const mid = (i) => (Math.min(...points.map((p) => p[i])) + Math.max(...points.map((p) => p[i]))) / 2;
-    return { x: mid(0), y: mid(1) };
-  };
-  // the paths' end points reach every edge of each tile but the card's curved one
-  assert.deepEqual(G.middle.usage, box(G.usagePath));
-  assert.equal(G.middle.card.y, box(G.cardPath).y);
-  assert.equal(G.middle.card.x, (G.pill.left + G.D + G.LAMP_R) / 2);
-  // a swell of 2% moves no edge further than the gap to the next tile
-  assert.ok(0.02 * (G.SIZE / 2) < G.GAP);
+test('the style sheet is drawn to the same measurements', () => {
+  assert.equal(px('#root', 'width'), G.WINDOW_W);
+  assert.equal(px('#root', 'height'), G.WINDOW_H);
+  assert.equal(px('#panel', 'width'), G.PANEL_W);
+  assert.equal(px('#panel', 'max-height'), G.PANEL_H);
+  assert.equal(px('#plate', 'width'), G.PLATE_W);
+  assert.equal(px('#plate', 'max-height'), G.PANEL_H);
+  assert.equal(px('.r #panel', 'right'), G.MARGIN);
+  assert.equal(px('.r #plate', 'right'), G.MARGIN + G.PANEL_W + G.GAP);
+  assert.equal(px('#foot', 'height'), G.FOOT);
 });
 
-test('hit-testing at rest: the lamp, and the wait pill when there is one', () => {
-  assert.ok(G.insideRest(0, 0, 0, 3));
-  assert.ok(G.insideRest(G.DOT_R, -G.DOT_R, 0, 3));
-  assert.ok(!G.insideRest(60, 0, 0, 3));
-  assert.ok(G.insideRest(60, 0, 76, 3));
-  assert.ok(!G.insideRest(90, 0, 76, 3));
-  assert.ok(!G.insideRest(0, 40, 76, 3));
-  assert.ok(!G.insideRest(-30, 0, 76, 3));
+test('at rest and opened, the lamp has one centre, in every corner', () => {
+  for (const [side, prop] of [['.r', 'right'], ['.l', 'left'], ['.b', 'bottom'], ['.t', 'top']]) {
+    assert.equal(px(`${side} #lamp`, prop) + G.LAMP_R, G.LAMP_INSET, `${side} lamp`);
+    assert.equal(px(`${side} #rest`, prop) + G.REST_R, G.LAMP_INSET, `${side} rest`);
+  }
+  assert.equal(px('#lamp', 'width'), 2 * G.LAMP_R);
+  assert.equal(px('#rest', 'height'), 2 * G.REST_R);
+});
+
+test('a point is on the widget when it is on one of its parts, or near enough', () => {
+  const panel = { x: 100, y: 50, w: 200, h: 100 };
+  const plate = { x: 0, y: 60, w: 94, h: 40 };
+  assert.ok(G.hit([panel], 100, 50, 0));
+  assert.ok(!G.hit([panel], 300, 100, 0));
+  assert.ok(G.hit([panel], 303, 100, 4));
+  assert.ok(!G.hit([panel], 97, 100, 0));
+  assert.ok(G.hit([panel, plate], 97, 80, 8)); // crossing from one to the other
+  assert.ok(!G.hit([panel, plate], 40, 140, 8)); // but not all of what lies between
+  assert.ok(!G.hit([], 10, 10, 8));
 });

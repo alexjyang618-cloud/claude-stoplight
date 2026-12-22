@@ -1,5 +1,59 @@
 # Changelog
 
+## 1.6.0 (2026-12-22)
+
+**The lamp says what is really happening**
+
+- **Subagents are part of their session.** When Claude launched subagents and stopped to wait for them, the lamp went green, then amber at a subagent's next tool call, then green again. The session now counts as working from your prompt until the last subagent has reported back and Claude has finished with the results, and only then as finished.
+- **Point at a session to see its subagents**: each one's task, what it is doing and for how long. They leave as they finish.
+- **A turn that ends in an error says so.** A rate limit or an API error left the lamp amber and could end as *finished*. The lamp is now red with *Stopped* beside it until you have looked, and the session says why.
+- **Compacting a conversation in the middle of a turn** no longer turns the lamp green.
+- **A subagent's permission prompt** is no longer taken for answered when another subagent makes a tool call.
+- **Allowing something within two seconds** turns the lamp back at once; it used to wait for the next event.
+- **A turn you stop with Esc** is not marked finished, and is noticed even if you press Esc just after a tool call.
+- **Finished turns you have not seen stay marked.** Opening the panel used to clear them all, including those behind *+2 more*.
+- **A session already waiting on you when the widget starts** is red at once, a session Claude Code lists without a status is ready rather than working, and a menu of your own (`/config`) no longer counts as work.
+- **The wait timer counts every second.** It counted in twos.
+
+**A new design**
+
+- **One flat panel in place of the quarter-disc**, in light or dark with Windows: usage, sessions, and a foot with the state. Colour now means one thing, what Claude is doing; the usage figures are in black and white.
+- **What needs you is the thing you read.** The command or question is shown in full, up to three lines, instead of cut off in the smallest type.
+- **Rows are all the same width, and meet without overlapping.** With four or more sessions they overlapped by 2 px. Only what can be pointed at reacts, and nothing swells or springs.
+- **A plate beside the panel holds the detail** (subagents, background commands, the folder, the pace and the activity figures), so nothing is covered or moved. It replaces the tooltips and the activity tile.
+- **Every session can be reached.** The list scrolls, and always opens on the most urgent.
+- **The tray icon opens the panel**, for the keyboard too: ↑ ↓, Enter, Esc. It used to do nothing you could see.
+- **Settings take effect as you change them**, in a window as tall as its contents.
+
+**Lighter**
+
+- **About a twentieth of the processor time when idle, and a seventh while Claude works.** Clawd went on moving inside the shut tray, redrawing sixty times a second.
+- **Processes are checked without starting one.** `tasklist` ran every 20 seconds and at every change of state; now it runs every ten minutes, and when a new session appears.
+- **Claude Code's `settings.json` is replaced in one step**, so neither a crash nor Claude Code reading at the wrong moment can find half a file. A backup is now saved before the hooks are removed, too.
+- **Updates are looked for daily**, not only at launch, and no longer interrupt with a dialog.
+- **Electron 45**, from 33, which had stopped getting security fixes.
+
+## 1.5.0 (2026-11-29)
+
+**The lamp moves the widget when the tray is open too.** The tray opens the moment the pointer reaches the lamp, so pressing the lamp nearly always meant pressing the opened one, which only made Clawd wiggle: to move the widget you had to go and press a tile instead. Now the lamp is what the widget is dragged by, open or shut. Petting him (press and hold the lamp) is gone with it: a part of the window that drags it cannot also take a press.
+
+**A session can be removed from the widget.** Right-click a session and choose **Remove “its name”**; right-click the *+2 more* line for the sessions it stands for. A session in the Claude app reads *ready* for as long as the app keeps it open, however long ago you finished with it, and this takes it off the card and out of the lamp's count. It stays off until it is put to use again (a new prompt, a tool call, or Claude waiting on you). **Reset sessions** brings back any that are still running.
+
+**The status pill opens into a tile of recent activity.** Rest the pointer on the pill that reads, say, *Ready 5m*, and it opens upwards over the sessions card into three rows: the tokens Claude Code has used over the last 24 hours, 7 days and 30 days, and how many sessions used them.
+
+- **It springs open and shut.** The tile runs a little past its full height and settles; shutting, the pill lands a little small and settles. With Windows' animation effects switched off it is simply there, and then not.
+- **Easy to leave.** It opens only once the pointer has rested on the pill for a fifth of a second, so a pointer crossing the pill on its way to the gauges does not set it off. Open, it covers the lower part of the card only: there is card above it and above the lamp to move off onto, and it shuts as soon as the pointer does, with the tray still open.
+- **Where the figures come from.** Claude Code's own transcripts on this computer, which record the usage of every reply. No sign-in, no request to Anthropic, and none of a transcript's text is kept. Every token billed is counted, cache reads included, which is most of the total; each row's tooltip gives the exact count and its parts. Sessions that ran on another computer or in the cloud are not on this computer and are not counted.
+
+**Each usage gauge shows how you stand against an even pace.** An even pace is the one that would use exactly 100% of a window by the time it resets: halfway through the week, 50%.
+
+- **A pace mark on each gauge.** A short line across the gauge shows where an even pace would have it by now. A gauge that stops short of the mark has that much in reserve. What has been used past the mark is drawn a step warmer than the rest (yellow, or red on a gauge that is already yellow).
+- **The figure, on the usage tile.** Rest the pointer on the usage tile and each reset time gives way to it: **+3%** is 3% over an even pace, **−6%** is 6% under it. Move off the tile and the reset times are back.
+- **In words, in the tooltip.** A row's tooltip reads, say, *3% over an even pace: at this rate it runs out in 4d 6h*, or *6% under an even pace: at this rate it lasts until the reset*.
+- A window that has not begun (the 5-hour gauge at 0% with no reset time) has no mark.
+
+**An empty gauge no longer shows a dot at its far end.** A gauge at 0% sometimes had a small dot beside its legend row, depending on the widget's size and the display's scaling: on one gauge at one size, on another at the next. An empty gauge is now drawn with nothing on it at every size.
+
 ## 1.4.3 (2026-11-25)
 
 **A lone session's name is smaller.** With one session in the card, its name was set at 14 px, the largest text on the tray after the status pill's time. It is now 12.5 px, half a pixel above a row's among others, and the line under it is 11 px.

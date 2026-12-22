@@ -1,0 +1,68 @@
+/* What the widget and its settings window share: the type and the colours.
+
+   One material, a matte neutral grey, light or dark with Windows. Type and
+   rules are drawn on it in ink of two strengths. Colour means one thing, what
+   Claude is doing: green, amber, red. Nothing else is coloured, nothing is
+   translucent, and there are no shadows. Two sizes of type, and a third for the
+   one figure read from across the room. */
+
+* {
+  margin: 0;
+  padding: 0;
+  box-sizing: border-box;
+}
+
+/* Inter ships with the app (renderer/fonts, SIL Open Font License), so the
+   widget looks the same on every machine; the rest of the stack only covers
+   characters Inter's two subsets lack. */
+@font-face {
+  font-family: 'Inter';
+  font-style: normal;
+  font-weight: 100 900;
+  src: url('fonts/Inter-latin.woff2') format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329,
+    U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: 'Inter';
+  font-style: normal;
+  font-weight: 100 900;
+  src: url('fonts/Inter-latin-ext.woff2') format('woff2');
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329,
+    U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+
+:root {
+  color-scheme: light dark;
+  --font: 'Inter', 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif;
+
+  --shell: #e8e8e5;
+  --press: #dadad6; /* the part under the pointer */
+  --line: #cfcfcb;
+  --edge: #b2b2ad; /* the outline, against whatever is behind */
+  --track: #c6c6c1;
+  --ink: #1a1a19;
+  --ink-2: #5c5c58;
+
+  --green: #2a9247;
+  --amber: #dd9200;
+  --red: #d2301f;
+  --on-red: #ffffff;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --shell: #1f1f1e;
+    --press: #2d2d2b;
+    --line: #353533;
+    --edge: #4c4c49;
+    --track: #474744;
+    --ink: #ececea;
+    --ink-2: #a4a4a0;
+
+    --green: #3fb463;
+    --amber: #f0a81c;
+    --red: #ee4c39;
+    --on-red: #1a0502;
+  }
+}
