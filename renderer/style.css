@@ -41,6 +41,7 @@ body {
 /* figures that change stand in columns (figures only: Inter widens its hyphens
    to match, which would space out every name that has one) */
 .val,
+.pace,
 .rest,
 .time,
 .count,
@@ -119,15 +120,15 @@ td {
 
 /* --------------------------------------------------------------------- usage */
 
-/* Four columns, and the first starts where the sessions' names do. */
+/* Five columns, and the first starts where the sessions' names do. */
 #usage {
   flex: none;
   padding: 14px 16px 12px 34px;
 }
 .gauge {
   display: grid;
-  grid-template-columns: 42px 1fr 34px 52px;
-  column-gap: 9px;
+  grid-template-columns: 34px 1fr 31px 34px 50px;
+  column-gap: 8px;
   align-items: center;
   height: 20px;
   white-space: nowrap;
@@ -137,6 +138,7 @@ td {
   text-overflow: ellipsis;
 }
 .gauge .val,
+.gauge .pace,
 .gauge .rest {
   text-align: right;
 }
@@ -148,7 +150,8 @@ td {
   height: 9px;
 }
 .scale::before,
-.scale .fill {
+.scale .fill,
+.scale .over {
   content: '';
   position: absolute;
   top: 3px;
@@ -162,7 +165,8 @@ td {
 .scale .fill {
   background: var(--ink);
 }
-/* where an even pace would have it by now (pace.js) */
+/* where an even pace would have it by now (pace.js); what has been used beyond
+   that is amber */
 .scale .mark {
   position: absolute;
   top: 0;
@@ -172,19 +176,37 @@ td {
   background: var(--ink);
   outline: 1.5px solid var(--shell);
 }
+.scale .over {
+  background: var(--amber);
+}
 #usage.hot .scale .mark {
   outline-color: var(--press);
 }
-/* nearly gone: said by weight, since colour is the lamp's */
-.gauge.high .label,
-.gauge.high .val {
-  font-weight: 650;
+/* near the limit the whole of it is coloured: amber from 75% when it is over
+   its pace, and red from 90% whatever its pace */
+.near .fill {
+  background: var(--amber);
 }
+.gone-red .fill,
+.gone-red .over {
+  background: var(--red);
+}
+/* against an even pace: what is in hand, or what has been overspent. The same
+   figure in the panel and on the plate. */
+.pace {
+  font-weight: 600;
+  color: var(--ink-2);
+}
+.pace.under { color: var(--green-ink); }
+.pace.over { color: var(--amber-ink); }
+.pace.red { color: var(--red-ink); }
 /* a figure that could not be refreshed: still shown, but plainly old */
 .gauge.stale {
   color: var(--ink-2);
 }
-.gauge.stale .fill {
+.gauge.stale .fill,
+.gauge.stale .over,
+.gauge.stale .pace {
   opacity: 0.45;
 }
 #usage-none {
@@ -359,6 +381,44 @@ td {
   line-height: 18px;
 }
 
+/* The answer to it, under it. The rest of the row still goes to the session's
+   window, so these are plainly buttons, a clear step apart. */
+.acts {
+  grid-column: 2 / -1;
+  display: flex;
+  gap: 8px;
+  margin-top: 9px;
+  padding-bottom: 2px;
+}
+.act {
+  height: 26px;
+  padding: 0 14px;
+  border: 1px solid var(--edge);
+  border-radius: 3px;
+  background: transparent;
+  color: var(--ink);
+  font: 500 12px/24px var(--font);
+}
+.act.yes {
+  background: var(--ink);
+  border-color: var(--ink);
+  color: var(--shell);
+}
+.act:hover {
+  border-color: var(--ink);
+}
+.act.yes:hover {
+  background: var(--ink-2);
+  border-color: var(--ink-2);
+}
+.act:active {
+  background: var(--track);
+}
+.act:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+}
+
 /* ---------------------------------------------------------------------- foot */
 
 /* The state in a word, and how long it has held. The figure stands beside the
@@ -513,9 +573,26 @@ td {
 #plate {
   width: 238px;
   max-height: 470px;
-  overflow: hidden;
+  overflow: hidden auto;
   padding: 4px 0;
 }
+#plate::-webkit-scrollbar {
+  width: 5px;
+}
+#plate::-webkit-scrollbar-thumb {
+  background: var(--edge);
+}
+/* all of what is being asked for, as it is */
+#plate .whole {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+#plate .pace {
+  color: var(--ink-2);
+}
+#plate .pace.under { color: var(--green-ink); }
+#plate .pace.over { color: var(--amber-ink); }
+#plate .pace.red { color: var(--red-ink); }
 .r #plate { right: 326px; }
 .l #plate { left: 326px; }
 #plate section {

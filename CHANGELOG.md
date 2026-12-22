@@ -1,5 +1,25 @@
 # Changelog
 
+## 1.8.0 (2026-12-22)
+
+**Allow and deny from the panel.** When Claude asks for permission, its row has **Allow** and **Deny** under the command. Claude Code's own prompt stays up as well, and the first answer counts.
+
+- Allow is for that one request. Deny tells Claude you said no, and it carries on without it.
+- The plate beside the row has the whole command, or the lines an edit changes, before you allow it.
+- The buttons do nothing until they have been in sight for a moment, so a stray click allows nothing.
+- Questions and plans are still answered in their own window, and a `claude -p` run in a script is never held up.
+- **Settings → Sessions → Allow and deny from the panel** turns it off.
+
+**Colour is back in the usage bars.** How you stand against an even pace is on the row itself: **−18%** in green is in hand, **+18%** in amber is over. The part of a bar past the pace line is amber, the whole bar is amber from 75% if you are over, and red from 90%.
+
+**A new icon**: the widget's own lamp, with the hand going round it.
+
+**Fixed**
+
+- **The cross and the right-click menu did nothing with "Click through when idle" on.** The panel opened and showed its buttons, but clicks went to the window beneath. Now only the lamp lets clicks through; an open panel takes them.
+- **A right-click on the panel's foot could show no menu**, because it was asked for twice.
+- A prompt answered in its own window clears from the panel at once.
+
 ## 1.7.0 (2026-12-22)
 
 **Go to whoever needs you.** Press **Ctrl + Alt + J** anywhere and the window of the session that has waited longest comes to the front. Press it again for the next, then for those that stopped or finished. With nobody waiting, it opens the panel. Change the keys in Settings.

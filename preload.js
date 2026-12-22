@@ -22,6 +22,8 @@ contextBridge.exposeInMainWorld('stoplight', {
   focusSession: (id) => ipcRenderer.send('widget:focus-session', id),
   // a right-click on a session
   sessionMenu: (id) => ipcRenderer.send('widget:session-menu', id),
+  // allow or deny what a session is asking for
+  answer: (ask, allow) => ipcRenderer.send('widget:answer', ask, allow),
   // take a session off the widget, and take that back
   remove: (id) => ipcRenderer.send('widget:remove', id),
   restore: (id) => ipcRenderer.send('widget:restore', id),

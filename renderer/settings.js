@@ -19,6 +19,7 @@ const FIELDS = {
   notifySound: 'notifySound',
   statusLine: 'statusLine',
   usageRenew: 'usageRenew',
+  answer: 'answer',
   prune: 'pruneHours',
   port: 'port',
 };

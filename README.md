@@ -23,6 +23,19 @@ With several sessions running, the lamp shows the most urgent of them.
 - **On a session**: the subagents it has running, each with its task, what it is doing and for how long (they leave the plate as they finish), the model and how full its context is, any commands left running in the background, and its folder.
 - **On the usage**: how each figure stands against an even pace, when it runs out at this rate if it does, when it resets, and the tokens and sessions of the last 24 hours, 7 days and 30 days.
 
+## Allow and deny from the panel
+
+When Claude asks for permission, its row has **Allow** and **Deny** under the command. Claude Code's own prompt stays up in the session's window as well; the first answer counts, wherever it is given.
+
+- **Allow** is for that one request. Anything lasting ("always allow…") is still chosen in the session's own window.
+- **Deny** tells Claude that you said no and to carry on without it or ask you.
+- **You can always read what you are allowing.** Point at the row and the plate has all of it: the whole command, or the file and the lines an edit changes. A command too long to show has no buttons.
+- **A stray click does nothing**: the buttons work only once they have been in sight for a moment.
+- Questions and plans are answered in the session's own window, where there is room to.
+- A run in a script (`claude -p`) is never held up for an answer, and is refused as it always was.
+
+It is on by default. **Settings → Sessions → Allow and deny from the panel** turns it off.
+
 ## The sessions
 
 - **What each is doing** is under its name: *Edit: main.js*, *Waiting for 2 agents*, *Finished*, *Stopped: rate limit*. One that needs you says what for, in full: *Allow Bash?* and the command, or the question.
@@ -42,7 +55,7 @@ With several sessions running, the lamp shows the most urgent of them.
 
 The same numbers as Claude Code's `/usage`: the 5-hour window, the weekly all-models window, and the weekly window for the top model (named by the API, e.g. *Fable*). Each has its percentage and the time until it resets.
 
-The short line across each scale is an even pace: where it would stand by now if the whole window were used up exactly at its reset, so 50% halfway through the week. Short of it, you have that much in reserve; past it, you are using it faster than it lasts. A window that has not begun has no mark. See [Where the usage figures come from](#where-the-usage-figures-come-from).
+The short line across each scale is an even pace: where it would stand by now if the whole window were used up exactly at its reset, so 50% halfway through the week. The figure beside it is how you stand against that: **−18%** in green is 18% in hand, **+18%** in amber is 18% more than lasts until the reset, and the part of the bar past the line is amber too. Near the limit the whole bar is coloured: amber from 75% if you are over the pace, and red from 90% whatever the pace. A window that has not begun has no line. See [Where the usage figures come from](#where-the-usage-figures-come-from).
 
 **The tokens and sessions** on the plate come from Claude Code's own transcripts on this computer (`%USERPROFILE%\.claude\projects`), which record the usage of every reply. Every token a reply was billed for is counted, cache reads included, which is most of the total. None of a transcript's text is kept: only the counts, the times and the ids that tell one reply from the next, in `%USERPROFILE%\.claude-stoplight\activity.json`. Sessions on another computer or in the cloud are not counted.
 
@@ -60,14 +73,14 @@ Download **`Clawd-Setup-<version>.exe`** from the [latest release](https://githu
 
 On first launch it registers its status hooks and its status line command in your user-level Claude Code settings (`%USERPROFILE%\.claude\settings.json`, or under `CLAUDE_CONFIG_DIR` if you have set that), after saving a timestamped backup next to it. When an update changes them, the next launch rewrites them the same way, backup included. The file is replaced in one step, never written in place, so nothing can find it half-written. Claude Code watches that file, so sessions already running normally pick the changes up by themselves; restart one if it doesn't. Either way, every session that is already running shows up in the widget right away (see below).
 
-## How it works (and why it can't interfere with Claude)
+## How it works (and how it stays out of Claude's way)
 
 Claude Code hooks fire on session events (prompt submitted, tool use, permission prompt, response finished…). Each hook is a one-line `curl.exe` call — built into Windows 10/11, no other software needed — that POSTs the event to the widget at `http://127.0.0.1:47615` and then **always exits 0**:
 
 - output is fully suppressed, so nothing is ever injected into Claude's context,
-- it never returns a decision, so it can't approve, deny, or block anything,
-- the hooks that fire on every tool call run in the background (`async`), so Claude never waits on them; the rest fire a few times per turn or per subagent and take well under 100 ms, capped at 1 s, with a 5 s hook timeout as a second safety net,
-- if the widget isn't running, the call fails instantly and silently — Claude is unaffected.
+- it decides nothing by itself. One hook, the one for permission prompts, stays open while a prompt is up so that it can pass on your answer if you give it in the panel; without a click on **Allow** or **Deny** it returns nothing, and Claude Code's own prompt is there all along. With that setting off, no hook returns anything,
+- the hooks that fire on every tool call run in the background (`async`), so Claude never waits on them; the rest fire a few times per turn or per subagent and take well under 100 ms, capped at 1 s, with a 5 s hook timeout as a second safety net (the permission hook apart, which waits up to an hour),
+- if the widget isn't running, the call fails instantly and silently — Claude is unaffected. The same goes for one that is waiting when the widget quits.
 
 The widget just listens, tracks each session's state (what it and its subagents are doing, since when, and in which project folder), and draws the lamp. At rest it does next to nothing: no animation runs while the panel is shut. It only takes events from local programs like curl: a request that carries a browser's `Origin` header, or is addressed to any host but `127.0.0.1` or `localhost`, is refused, so a web page can't feed it fake sessions. It also reads Claude Code's own list of running processes (`%USERPROFILE%\.claude\sessions\`, one small file per process) so that sessions already running or sitting idle when the widget starts appear immediately, each session is tied to its process and its name from the first moment, and a session disappears within about 20 s of its process exiting even if it never sent SessionEnd. It stores its own data in `%USERPROFILE%\.claude-stoplight\`.
 
@@ -121,9 +134,10 @@ Every change takes effect as you make it.
 
 - **Size** (70–150%).
 - **Dim when idle** — fades the lamp when it is green or unlit.
-- **Click through when idle** — when green/unlit, clicks pass straight through the widget to whatever is beneath it (hovering still opens the panel; open it from the tray icon to click in it).
+- **Click through when idle** — when green/unlit, clicks pass straight through the lamp to whatever is beneath it. Hovering still opens the panel, and an open panel takes clicks as usual.
 - **Notifications** — for a session that is waiting on you, and how long it waits first (default 30 s); for a long turn that finishes, or any that ends in an error; and whether they play the Windows notification sound (off by default).
 - **Plan usage** — whether to read usage from Claude Code's status line, and whether to have Claude Code renew its sign-in when it lapses (both on by default; see above).
+- **Allow and deny from the panel** — see above (on by default).
 - **Go to whoever needs you** — the keys that do it. Click, then press others; Backspace for none.
 - **Forget silent sessions after** — fallback for a silent session whose process could not be identified: how long it lingers before it's forgotten (default 6 h). Normally a session disappears within about 20 s of its Claude Code process exiting.
 - **Listen port** — changing it restarts the listener and re-installs the hooks and the status line command automatically.
