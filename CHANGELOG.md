@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.8.0
+## 1.8.0 (2026-12-22)
 
 **Allow and deny from the panel.** When Claude asks for permission, its row has **Allow** and **Deny** under the command. Claude Code's own prompt stays up as well, and the first answer counts.
 

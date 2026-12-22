@@ -73,7 +73,7 @@ Download **`Clawd-Setup-<version>.exe`** from the [latest release](https://githu
 
 On first launch it registers its status hooks and its status line command in your user-level Claude Code settings (`%USERPROFILE%\.claude\settings.json`, or under `CLAUDE_CONFIG_DIR` if you have set that), after saving a timestamped backup next to it. When an update changes them, the next launch rewrites them the same way, backup included. The file is replaced in one step, never written in place, so nothing can find it half-written. Claude Code watches that file, so sessions already running normally pick the changes up by themselves; restart one if it doesn't. Either way, every session that is already running shows up in the widget right away (see below).
 
-## How it works (and why it can't interfere with Claude)
+## How it works (and how it stays out of Claude's way)
 
 Claude Code hooks fire on session events (prompt submitted, tool use, permission prompt, response finished…). Each hook is a one-line `curl.exe` call — built into Windows 10/11, no other software needed — that POSTs the event to the widget at `http://127.0.0.1:47615` and then **always exits 0**:
 
