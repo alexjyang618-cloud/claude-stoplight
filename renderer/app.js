@@ -31,7 +31,6 @@ const SETTLE_MS = 450;
 const FULL_PERCENT = 80; // a context this full is said on the session's row
 const SEEN_MS = 800; // a finished turn in view this long has been seen
 const TOGGLE_GUARD_MS = 400; // see onToggle
-const HAND_MS = 200; // the working lamp's hand moves on this often, a twelfth of a turn
 const BLINK_MS = 700;
 
 const $ = (id) => document.getElementById(id);
@@ -48,7 +47,6 @@ const plate = $('plate');
 const restEl = $('rest');
 const wordEl = $('word');
 const lampEl = $('lamp');
-const handEl = $('light-hand');
 const clawdEl = document.querySelector('.clawd');
 const scenes = Object.fromEntries(
   [...document.querySelectorAll('.scene')].map((el) => [el.id.replace('scene-', ''), el])
@@ -817,27 +815,15 @@ window.stoplight.onReact(({ type }) => {
 
 // ------------------------------------------------------------------ the lamp
 
-// At rest the lamp moves only when it has something to say, and then in steps:
-// a hand going round while Claude works, a blink once a wait is urgent. Steps
-// cost a few redraws a second; a CSS animation costs sixty, all day.
-let beat = null;
-let beatOf = '';
-let turn = 0;
+// A light that blinks once a wait is urgent. (The hand that goes round it while
+// Claude works is in style.css.)
+let blinking = null;
 
-function setBeat(kind) {
-  if (kind === beatOf) return;
-  beatOf = kind;
-  clearInterval(beat);
-  beat = null;
+function setBlink(on) {
+  if (on === Boolean(blinking)) return;
+  clearInterval(blinking);
+  blinking = on ? setInterval(() => root.classList.toggle('blink'), BLINK_MS) : null;
   root.classList.remove('blink');
-  if (kind === 'hand') {
-    beat = setInterval(() => {
-      turn = (turn + 30) % 360;
-      handEl.setAttribute('transform', `rotate(${turn} 20 20)`);
-    }, HAND_MS);
-  } else if (kind === 'blink') {
-    beat = setInterval(() => root.classList.toggle('blink'), BLINK_MS);
-  }
 }
 const stillness = window.matchMedia('(prefers-reduced-motion: reduce)');
 
@@ -863,7 +849,7 @@ function render() {
       root.classList.contains('blink') && 'blink'
     )
   );
-  setBeat(expanded || stillness.matches ? '' : urgent ? 'blink' : data.lamp === 'working' ? 'hand' : '');
+  setBlink(urgent && !expanded && !stillness.matches);
 
   // at rest: how long you have been waited for, or that something is done
   const done = data.sessions.filter((s) => s.unread).length;

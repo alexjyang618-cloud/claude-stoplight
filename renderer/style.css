@@ -421,30 +421,44 @@ td {
 
 /* ---------------------------------------------------------------------- foot */
 
-/* The state in a word, and how long it has held. The figure stands beside the
-   lamp, where it is at rest. This is what the widget is dragged by. */
+/* The state in a word, and how long it has held, set like the rows above: the
+   word where their names start, one size, the figure in the second ink. The
+   lamp ends where their times do. This is what the widget is dragged by. */
 #foot {
   flex: none;
-  height: 52px;
+  height: 60px;
   display: flex;
   align-items: center;
   justify-content: space-between;
   white-space: nowrap;
   -webkit-app-region: drag;
 }
-.r #foot { padding: 0 54px 0 34px; }
+.r #foot { padding: 0 72px 0 34px; }
 .l #foot {
-  padding: 0 16px 0 54px;
+  padding: 0 16px 0 72px;
   flex-direction: row-reverse;
 }
-#status {
+#status,
+#clock {
   font-size: 13px;
+  line-height: 18px;
+}
+#status {
   font-weight: 650;
 }
-#clock,
-#rest {
-  font-size: 15px;
-  font-weight: 500;
+#clock {
+  color: var(--ink-2);
+}
+/* The word beside the resting lamp goes first, and these come after it: the two
+   may say the same thing in two places. */
+#status,
+#clock {
+  opacity: 0;
+}
+.open #status,
+.open #clock {
+  opacity: 1;
+  transition: opacity 0.16s linear 0.1s;
 }
 
 /* ------------------------------------------------------------------ at rest */
@@ -453,6 +467,8 @@ td {
   height: 36px;
   min-width: 36px;
   border-radius: 18px;
+  font-size: 15px;
+  font-weight: 500;
   line-height: 36px;
   white-space: nowrap;
   -webkit-app-region: drag;
@@ -462,13 +478,19 @@ td {
 .l #rest { left: 16px; }
 .b #rest { bottom: 16px; }
 .t #rest { top: 16px; }
-/* (so that the word is where the foot's figure will be) */
-.r #rest.said { padding: 0 46px 0 15px; }
-.l #rest.said { padding: 0 15px 0 46px; }
+.r #rest.said { padding: 0 42px 0 15px; }
+.l #rest.said { padding: 0 15px 0 42px; }
 .open #rest {
   opacity: 0;
   pointer-events: none;
   transition: opacity 0.12s linear;
+}
+#word {
+  transition: opacity 0.08s linear;
+}
+.open #word {
+  opacity: 0;
+  transition: opacity 0.05s linear;
 }
 /* waiting for five minutes: the housing itself turns red, and the light blinks */
 .urgent #rest {
@@ -493,10 +515,23 @@ td {
   border-radius: 50%;
   -webkit-app-region: drag;
 }
+/* At rest it is close in the corner; opened, it is in line with what is above it
+   in the panel. It glides from one to the other. (By its place, not by a
+   transform, so that it always comes to rest on a whole pixel.) */
+#lamp {
+  transition: right 0.17s var(--ease), left 0.17s var(--ease), bottom 0.17s var(--ease), top 0.17s var(--ease);
+}
 .r #lamp { right: 14px; }
 .l #lamp { left: 14px; }
 .b #lamp { bottom: 14px; }
 .t #lamp { top: 14px; }
+#root.open #lamp {
+  transition: right 0.38s var(--iris), left 0.38s var(--iris), bottom 0.38s var(--iris), top 0.38s var(--iris);
+}
+.r.open #lamp { right: 24px; }
+.l.open #lamp { left: 24px; }
+.b.open #lamp { bottom: 18px; }
+.t.open #lamp { top: 18px; }
 #light,
 #window {
   position: absolute;
@@ -513,8 +548,9 @@ td {
 
    With no sessions it is a hollow ring to begin with, so unlit is never
    mistaken for a colour; while Claude works it is smaller, and a hand goes
-   round it. app.js moves the hand and the blink, a few times a second: an
-   animation here would redraw the window sixty times a second, all day. */
+   round it. That is the one thing that moves while the panel is shut, and only
+   then: an animation redraws the window sixty times a second for as long as it
+   runs. */
 #light {
   pointer-events: none;
 }
@@ -539,10 +575,24 @@ td {
 #light-hand {
   stroke-width: 2.5;
   opacity: 0;
-  transition: opacity 0.12s linear 0.1s;
+  transform-box: view-box;
+  transform-origin: 20px 20px;
+  transition: opacity 0.06s linear;
+}
+.lamp-working #light-hand {
+  animation: round 2.4s linear infinite;
+}
+/* (unseen in an open panel, which may be pinned there) */
+.open #light-hand {
+  animation-play-state: paused;
 }
 .lamp-working:not(.open) #light-hand {
   opacity: 1;
+  transition: opacity 0.12s linear 0.1s;
+}
+@keyframes round {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
 }
 .urgent:not(.open) #light-dot { stroke: var(--on-red); }
 .urgent.blink:not(.open) #light-dot { visibility: hidden; }
@@ -559,9 +609,6 @@ td {
   r: 18.75px;
   stroke-width: 2.5px;
   transition: r 0.38s var(--iris), stroke-width 0.38s var(--iris), stroke 0.15s linear;
-}
-.open #light-hand {
-  transition: opacity 0.08s linear;
 }
 .open #window {
   clip-path: circle(19px at center);
@@ -667,8 +714,15 @@ td {
   #root.open #panel,
   #rest,
   #window,
+  #word,
+  #status,
+  #clock,
+  #lamp,
   #light-dot,
   #light-hand {
     transition: none !important;
+  }
+  .lamp-working #light-hand {
+    animation: none;
   }
 }

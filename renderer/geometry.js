@@ -17,9 +17,11 @@
   const PANEL_W = 312;
   const GAP = 6; // between the panel and the plate
   const PLATE_W = 238;
-  const FOOT = 52; // the panel's foot; the lamp sits in its end, as far from each edge
+  const EDGE = 16; // from the panel's sides to whatever is in it
+  const FOOT = 60; // the panel's foot; the opened lamp ends on the same edge as the times above it
   const LAMP_R = 20; // the lamp, opened
   const REST_R = 18; // and at rest
+  const LAMP_INSET = 34; // the resting lamp's centre from the window's two near edges
   const WINDOW_H = 480;
   const PANEL_H = WINDOW_H - MARGIN - SLACK; // the most the panel, or the plate, can be
 
@@ -34,13 +36,14 @@
     PANEL_W,
     GAP,
     PLATE_W,
+    EDGE,
     FOOT,
     LAMP_R,
     REST_R,
     PANEL_H,
     WINDOW_W: MARGIN + PANEL_W + GAP + PLATE_W + SLACK,
     WINDOW_H,
-    LAMP_INSET: MARGIN + FOOT / 2, // the lamp's centre from the window's two near edges
+    LAMP_INSET,
     hit,
   };
 });
