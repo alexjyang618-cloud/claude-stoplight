@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.6.0
+## 1.6.0 (2026-12-22)
 
 **The lamp says what is really happening**
 
