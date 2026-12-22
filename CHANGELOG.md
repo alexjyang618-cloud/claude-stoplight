@@ -1,10 +1,10 @@
 # Changelog
 
-## 1.7.0
+## 1.7.0 (2026-12-22)
 
 **Go to whoever needs you.** Press **Ctrl + Alt + J** anywhere and the window of the session that has waited longest comes to the front. Press it again for the next, then for those that stopped or finished. With nobody waiting, it opens the panel. Change the keys in Settings.
 
-- **The right window is found.** Clawd used to look for the folder's name in window titles, so a session in `app` could bring up WhatsApp. It now follows the session's own process to the console, editor or app it is running in. In the Claude app it brings the app forward; it cannot pick the session.
+- **The right window is found.** Clawd used to look for the folder's name in window titles, so a session in `app` could bring up WhatsApp. It now follows the session's own process to the terminal window, editor or app it is running in, and tells one Windows Terminal window from another. In the Claude app it brings the app forward; it cannot pick the session.
 - **It is instant.** Each click used to start PowerShell and compile a small program. Windows is now asked directly.
 - **It says when it cannot.** With no window to be found, the row says so, where nothing used to happen.
 
