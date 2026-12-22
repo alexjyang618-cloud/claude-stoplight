@@ -33,11 +33,15 @@ test('the style sheet is drawn to the same measurements', () => {
   assert.equal(px('#foot', 'height'), G.FOOT);
 });
 
-test('at rest and opened, the lamp has one centre, in every corner', () => {
+test('at rest the lamp is in the middle of its housing; opened, it is in line with the panel', () => {
   for (const [side, prop] of [['.r', 'right'], ['.l', 'left'], ['.b', 'bottom'], ['.t', 'top']]) {
     assert.equal(px(`${side} #lamp`, prop) + G.LAMP_R, G.LAMP_INSET, `${side} lamp`);
     assert.equal(px(`${side} #rest`, prop) + G.REST_R, G.LAMP_INSET, `${side} rest`);
   }
+  // across, its edge is on the panel's margin, as the times' are; and down, it
+  // is in the middle of the foot
+  for (const [side, prop] of [['.r.open', 'right'], ['.l.open', 'left']]) assert.equal(px(`${side} #lamp`, prop), G.MARGIN + G.EDGE, side);
+  for (const [side, prop] of [['.b.open', 'bottom'], ['.t.open', 'top']]) assert.equal(px(`${side} #lamp`, prop) + G.LAMP_R, G.MARGIN + G.FOOT / 2, side);
   assert.equal(px('#lamp', 'width'), 2 * G.LAMP_R);
   assert.equal(px('#rest', 'height'), 2 * G.REST_R);
 });
