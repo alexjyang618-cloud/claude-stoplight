@@ -1,7 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { spawn } = require('child_process');
 const W = require('../lib/windows');
+const { openConsole } = require('../lib/console-window');
 
 const SELF = 900;
 const procs = (list) => new Map(list.map(([pid, ppid, name]) => [pid, { ppid, name }]));
@@ -72,24 +72,26 @@ test('on Windows, a real console window is found from the process in it', { skip
   const all = desk.processes();
   assert.ok(all.has(process.pid), 'this process is in the list');
   assert.match(all.get(process.pid).name, /^node/);
-  // a console of its own, with a program in it that starts another
   const title = `clawd-test-${process.pid}`;
-  const host = spawn('conhost.exe', ['cmd.exe', '/k', `title ${title}& ping -n 60 127.0.0.1 >nul`], { detached: true, stdio: 'ignore' });
+  const console = await openConsole(title);
   try {
-    let ping = null;
-    let hwnd = null;
-    for (let i = 0; i < 50 && !hwnd; i++) {
-      await new Promise((resolve) => setTimeout(resolve, 200));
-      const list = desk.processes();
-      ping = [...list].find(([pid, p]) => p.name === 'ping.exe' && W.lineage(pid, list).includes(host.pid));
-      hwnd = ping && desk.find({ pid: ping[0], folder: 'no-such-folder' });
+    const list = desk.processes();
+    assert.ok(list.has(console.pid), 'the program in it is in the list');
+    // its window may be a moment behind it
+    let found = null;
+    for (let i = 0; i < 30 && !found; i++) {
+      const hwnd = desk.find({ pid: console.pid, folder: 'no-such-folder' });
+      found = hwnd && desk.windows().find((w) => w.hwnd === hwnd);
+      if (!found) await new Promise((resolve) => setTimeout(resolve, 200));
     }
-    assert.ok(ping, 'the program in the console is running');
-    assert.ok(hwnd, 'its window is found');
-    const found = desk.windows().find((w) => w.hwnd === hwnd);
-    assert.ok(found.title.includes(title), found.title);
-    assert.equal(desk.focus({ pid: ping[0] }), true);
+    const near = () => {
+      const line = W.lineage(console.pid, list);
+      return JSON.stringify({ line: line.map((p) => list.get(p).name), windows: desk.windows().filter((w) => line.includes(w.pid) || w.title.includes(title)) });
+    };
+    assert.ok(found, `its window is found: ${near()}`);
+    assert.ok(found.title.includes(title), `${found.title}: ${near()}`);
+    assert.equal(desk.focus({ pid: console.pid }), true);
   } finally {
-    spawn('taskkill.exe', ['/PID', String(host.pid), '/T', '/F'], { stdio: 'ignore' });
+    console.close();
   }
 });
