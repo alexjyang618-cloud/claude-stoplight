@@ -1,8 +1,10 @@
 // Builds the app icon (pixel-art Clawd) from the cell grid below:
 //   build/icon.ico – multi-size icon used by electron-builder for the exe and
-//                    installer, and at runtime for the tray and window icons
+//                    installer, and at runtime for the windows' icons
 //   build/icon.png – 256px raster of the same art (README / release page)
 //   build/icon.svg – vector version, for reference
+//   build/tray-<state>.ico – the lamp as it shows on the system tray, one for
+//                    each state (lib/sessions.js: lamp)
 // Each ICO frame is drawn at an integer number of pixels per cell, so the art
 // stays crisp at every size instead of being resampled from one big bitmap.
 const fs = require('fs');
@@ -60,6 +62,21 @@ function svgFor(size) {
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${size} ${size}" shape-rendering="crispEdges">\n  ${rects.join('\n  ')}\n</svg>\n`;
 }
 
+// The lamp on the tray, on a grid of 16. A shape for each state as well as a
+// colour, and colours that hold on a light taskbar and a dark one.
+const TRAY_SIZES = [16, 20, 24, 32, 40, 48];
+const TRAY = {
+  off: '<circle cx="8" cy="8" r="5.25" fill="none" stroke="#8c8c88" stroke-width="2.5"/>',
+  ready: '<circle cx="8" cy="8" r="6.5" fill="#33a855"/>',
+  working: '<circle cx="8" cy="8" r="6" fill="none" stroke="#eb9f0a" stroke-width="2"/><circle cx="8" cy="8" r="2.5" fill="#eb9f0a"/>',
+  permission:
+    '<circle cx="8" cy="8" r="7.5" fill="#e0402e"/><rect x="7" y="3.5" width="2" height="5.5" fill="#fff"/><rect x="7" y="10.5" width="2" height="2" fill="#fff"/>',
+  failed:
+    '<circle cx="8" cy="8" r="7.5" fill="#e0402e"/><path d="M5.25 5.25 10.75 10.75 M10.75 5.25 5.25 10.75" stroke="#fff" stroke-width="2"/>',
+};
+
+const traySvg = (state) => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16">${TRAY[state]}</svg>`;
+
 function render(svg, size) {
   return new Resvg(svg, { fitTo: { mode: 'width', value: size } }).render();
 }
@@ -86,9 +103,13 @@ function dibFrame(rendered) {
     for (let x = 0; x < w; x++) {
       const s = (srcRow * w + x) * 4;
       const d = (y * w + x) * 4;
-      xor[d] = rgba[s + 2]; // B
-      xor[d + 1] = rgba[s + 1]; // G
-      xor[d + 2] = rgba[s]; // R
+      // (the renderer's colours are already multiplied by their alpha, and an
+      // icon's are not: left so, a soft edge comes out dark)
+      const a = rgba[s + 3] || 255;
+      const plain = (v) => Math.min(255, Math.round((v * 255) / a));
+      xor[d] = plain(rgba[s + 2]); // B
+      xor[d + 1] = plain(rgba[s + 1]); // G
+      xor[d + 2] = plain(rgba[s]); // R
       xor[d + 3] = rgba[s + 3]; // A
       if (rgba[s + 3] === 0) and[y * maskStride + (x >> 3)] |= 0x80 >> (x & 7);
     }
@@ -135,8 +156,11 @@ function main() {
   write('icon.ico', ico(frames));
   write('icon.png', render(svgFor(256), 256).asPng());
   write('icon.svg', svgFor(256));
+  for (const state of Object.keys(TRAY)) {
+    write(`tray-${state}.ico`, ico(TRAY_SIZES.map((size) => ({ size, data: dibFrame(render(traySvg(state), size)) }))));
+  }
 }
 
 if (require.main === module) main();
 
-module.exports = { svgFor, render, SIZES };
+module.exports = { svgFor, traySvg, TRAY, render, SIZES };

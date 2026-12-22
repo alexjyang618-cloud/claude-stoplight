@@ -41,6 +41,7 @@ for (const step of report.steps) {
   const p = step.page;
   console.log(`${step.name}: ${p.classes.join(' ')} | ${p.status || p.word || ''} | rows ${p.rows.length} | usage ${p.gauges.length} | corner ${step.main.corner}`);
 }
+for (const remark of report.remarks || []) console.log(remark);
 console.log(`platform ${extra.platform}, status line ${extra.statusLineState || 'none'}`);
 if (failures.length) {
   console.error(`smoke: ${failures.length} check(s) failed`);

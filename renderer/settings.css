@@ -124,9 +124,30 @@ input[type='number']:invalid {
   border-color: var(--red);
 }
 
-input:focus-visible {
+input:focus-visible,
+button:focus-visible {
   outline: 2px solid var(--ink);
   outline-offset: 2px;
+}
+
+/* the keys of a shortcut, as they are; pressed, it waits for others */
+#shortcut {
+  flex: none;
+  min-width: 118px;
+  height: 26px;
+  padding: 0 10px;
+  font: inherit;
+  color: var(--ink);
+  background: transparent;
+  border: 1px solid var(--edge);
+  border-radius: 3px;
+}
+#shortcut:hover {
+  border-color: var(--ink-2);
+}
+#shortcut.waiting {
+  border-color: var(--ink);
+  color: var(--ink-2);
 }
 
 #version {
