@@ -47,8 +47,8 @@ const SMOKE = process.env.CLAWD_SMOKE || '';
 const MARKER = 'claude-stoplight/event'; // identifies our hook entries inside settings.json
 // The window has room for the opened panel and the plate beside it, and never
 // resizes: resizes can't animate smoothly on Windows. At rest all of it but the
-// lamp is fully transparent, and transparent pixels pass mouse events through,
-// so it obstructs nothing.
+// lamp is fully transparent, and it lets the mouse through wherever the widget
+// is not (letClicksPass), so it obstructs nothing.
 const SIZE_MIN = 70; // widget scale, % (below this the panel's text is too small to read)
 const SIZE_MAX = 150;
 
@@ -291,34 +291,38 @@ function pushState() {
     tray.setToolTip(`Clawd — ${LAMP_LABELS[lamp]}${suffix}${quiet}`);
     showOnTray(lamp);
   }
-  applyQuietMode();
+  letClicksPass();
   sweepAsks();
   updateToasts();
   scheduleTimes();
 }
 
-// Clicks pass through an idle widget if the user wants that, but only while it
-// is a lamp: an open panel takes them, or its buttons would be dead.
+// The window takes the mouse only while the pointer is on the widget. The rest
+// of it is unseen and far larger, and lies over whatever the user is working
+// in, which is to have its clicks and its wheel. Windows cannot be left to see
+// to that by the window being transparent there: from Windows 11 22H2 Chromium
+// draws a window in a way that has all of it take the mouse, and before that
+// setIgnoreMouseEvents(false) has the same effect until it is next drawn.
 //
-// The window is told only when that changes, and drawn again when it is taken
-// back. Taking it back also strips the window of the style by which Windows
-// lets the mouse through its transparent parts (WS_EX_LAYERED), and only
-// drawing it puts that back: until then all of the window, most of it unseen,
-// would keep clicks and the wheel from whatever is beneath. The mouse's moves
-// are not asked to be forwarded meanwhile: hover is worked out here (see
-// watchHover), and forwarding would have every move of the mouse, anywhere on
-// the computer, wait for this process.
+// Clicks pass through an idle widget as well if the user wants that, but only
+// while it is a lamp: an open panel takes them, or its buttons would be dead.
+//
+// (The mouse's moves are not asked to be forwarded meanwhile. watchHover does
+// without, and it would have every move, anywhere on the computer, wait for
+// this process.)
 let clicksPass = false; // as the window was last told
 
-function applyQuietMode() {
+function letClicksPass() {
   if (!win || win.isDestroyed()) return;
   const lamp = sessionLib.lamp(sessions.values());
   const idle = lamp === 'ready' || lamp === 'off';
-  const pass = Boolean(idle && config.clickThroughIdle && !live.open);
+  const pass = !hovered || Boolean(idle && config.clickThroughIdle && !live.open);
   if (pass === clicksPass) return;
   clicksPass = pass;
   win.setIgnoreMouseEvents(pass);
-  if (!pass) win.webContents.invalidate();
+  // Either way it changes a style that, before 22H2, takes what is drawn with
+  // it until the window is drawn again.
+  win.webContents.invalidate();
 }
 
 // Some of what a session is doing changes only by time passing (its subagents
@@ -1359,6 +1363,8 @@ function createWindow() {
   win.on('closed', () => {
     win = null;
   });
+  clicksPass = false;
+  letClicksPass();
 }
 
 // ---------------------------------------------------------------- settings window
@@ -1956,10 +1962,10 @@ function removeStatusLine() {
 
 // Hover is decided here, geometrically, by polling the cursor against the parts
 // of the window that are the widget right now. Renderer mouseenter/mouseleave
-// can't be trusted: with software rendering Windows hit-tests the transparent
-// window per-pixel, so parts of the window never see the mouse at all, and the
-// parts it is dragged by never do either. So the page is told where the cursor
-// is while it is on the opened widget, and works out what it is on.
+// can't be trusted: the window lets the mouse through until the cursor is known
+// to be on the widget (letClicksPass), and the parts it is dragged by never see
+// it at all. So the page is told where the cursor is while it is on the opened
+// widget, and works out what it is on.
 let hovered = false;
 // from the page: whether the panel is open, whether the user opened it
 // themselves (from the tray icon) rather than by hovering, whether the plate
@@ -1968,7 +1974,7 @@ let live = { open: false, pinned: false, usage: false, rects: [] };
 let hoverPaused = false; // a scripted run moves the pointer itself
 let pointerAt = '';
 const HOVER_IDLE_MS = 120; // watching for the cursor to arrive
-const HOVER_LIVE_MS = 40; // following it over the panel
+const HOVER_LIVE_MS = 40; // following it over the panel, or on its way to an open one
 
 function pollHover() {
   if (!win || win.isDestroyed() || hoverPaused) return;
@@ -1983,6 +1989,7 @@ function pointer(x, y) {
   const inside = G.hit(live.rects, x, y, live.open ? G.MARGIN * scale() : 3);
   if (inside !== hovered) {
     hovered = inside;
+    letClicksPass();
     win.webContents.send('hover', hovered);
     // the panel is about to show the usage figures: worth a look at their age
     if (hovered) refreshUsage('hover');
@@ -1998,7 +2005,7 @@ function watchHover() {
   try {
     pollHover();
   } finally {
-    setTimeout(watchHover, hovered ? HOVER_LIVE_MS : HOVER_IDLE_MS);
+    setTimeout(watchHover, hovered || live.open ? HOVER_LIVE_MS : HOVER_IDLE_MS);
   }
 }
 
@@ -2227,7 +2234,7 @@ ipcMain.on('widget:live', (_e, region) => {
     usage,
     rects: (Array.isArray(r.rects) ? r.rects : []).filter((q) => q && [q.x, q.y, q.w, q.h].every(Number.isFinite)),
   };
-  if (live.open !== wasOpen) applyQuietMode();
+  if (live.open !== wasOpen) letClicksPass();
 });
 // finished turns the user has had in front of them for a moment
 ipcMain.on('widget:seen', (_e, ids) => markSeen(Array.isArray(ids) ? ids : []));
@@ -2339,7 +2346,7 @@ function runSmoke() {
     },
     clickThrough: (on) => {
       config.clickThroughIdle = on;
-      applyQuietMode();
+      letClicksPass();
     },
     jump,
     desk,

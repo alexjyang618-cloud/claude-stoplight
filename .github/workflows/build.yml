@@ -50,7 +50,8 @@ jobs:
 
       # A status line already configured must be kept: wrapped, tried, and
       # only then pointed at. The folders have a space in their names, as a
-      # user profile may.
+      # user profile may. This run is also drawn the way Chromium draws on
+      # Windows before 11 22H2, where the mouse finds the window differently.
       - name: Scripted run from source, with a status line of the user's own
         shell: pwsh
         run: |
@@ -64,7 +65,7 @@ jobs:
           $env:CLAWD_SMOKE = Join-Path $base 'out'
           $env:CLAWD_DATA_DIR = Join-Path $base 'data'
           $env:CLAUDE_CONFIG_DIR = $claude
-          npx electron . "--user-data-dir=$(Join-Path $base 'profile')"
+          npx electron . --disable-direct-composition "--user-data-dir=$(Join-Path $base 'profile')"
           Get-Content (Join-Path $env:CLAWD_DATA_DIR 'liveness.log') -ErrorAction SilentlyContinue | Select-String 'status line'
           node scripts/check-smoke.js $env:CLAWD_SMOKE wrap
 

@@ -2,7 +2,7 @@
 
 ## 1.8.2
 
-- **Clicks and scrolling beside the lamp could stop working** in whatever was beneath, over an area the size of the open panel and the plate beside it, until the widget was next redrawn or closed. It came and went with news from Claude Code that changed nothing you could see, on any computer and with any settings. The empty part of the window now always lets the mouse through.
+- **Clicks and scrolling near the lamp work again.** The widget's window is as large as the open panel and the plate beside it, and nearly all of it is invisible. Since 1.6.0 that invisible part could keep clicks and the wheel from whatever was beneath: always on Windows 11 22H2 and later, and now and then on earlier ones. It now takes the mouse only while the pointer is on the lamp or the open panel.
 - **"Click through when idle" no longer listens to every move of the mouse** on the computer, which could hold the pointer up while Clawd was busy.
 
 ## 1.8.1 (2026-12-22)

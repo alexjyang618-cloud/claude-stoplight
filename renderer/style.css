@@ -13,8 +13,8 @@
 
 html,
 body {
-  /* fully transparent: with software rendering, Windows hit-tests per-pixel,
-     so empty areas pass clicks straight through to windows beneath */
+  /* fully transparent; main.js lets the mouse through to the windows beneath
+     wherever the widget is not */
   background: transparent;
   overflow: hidden;
   width: 100%;
