@@ -299,12 +299,26 @@ function pushState() {
 
 // Clicks pass through an idle widget if the user wants that, but only while it
 // is a lamp: an open panel takes them, or its buttons would be dead.
+//
+// The window is told only when that changes, and drawn again when it is taken
+// back. Taking it back also strips the window of the style by which Windows
+// lets the mouse through its transparent parts (WS_EX_LAYERED), and only
+// drawing it puts that back: until then all of the window, most of it unseen,
+// would keep clicks and the wheel from whatever is beneath. The mouse's moves
+// are not asked to be forwarded meanwhile: hover is worked out here (see
+// watchHover), and forwarding would have every move of the mouse, anywhere on
+// the computer, wait for this process.
+let clicksPass = false; // as the window was last told
+
 function applyQuietMode() {
   if (!win || win.isDestroyed()) return;
   const lamp = sessionLib.lamp(sessions.values());
   const idle = lamp === 'ready' || lamp === 'off';
-  // forward:true keeps mousemove flowing to the page so its highlights still work
-  win.setIgnoreMouseEvents(Boolean(idle && config.clickThroughIdle && !live.open), { forward: true });
+  const pass = Boolean(idle && config.clickThroughIdle && !live.open);
+  if (pass === clicksPass) return;
+  clicksPass = pass;
+  win.setIgnoreMouseEvents(pass);
+  if (!pass) win.webContents.invalidate();
 }
 
 // Some of what a session is doing changes only by time passing (its subagents

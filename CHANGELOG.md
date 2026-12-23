@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.8.2
+
+- **Clicks and scrolling beside the lamp could stop working** in whatever was beneath, over an area the size of the open panel and the plate beside it, until the widget was next redrawn or closed. It came and went with news from Claude Code that changed nothing you could see, on any computer and with any settings. The empty part of the window now always lets the mouse through.
+- **"Click through when idle" no longer listens to every move of the mouse** on the computer, which could hold the pointer up while Clawd was busy.
+
 ## 1.8.1 (2026-12-22)
 
 - **The bottom bar is in line with the list above it.** The lamp now ends where the times do, the state and the time are one size, and there is room between the time and the lamp. The resting lamp stays where it was, and glides into place as the panel opens.
