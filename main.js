@@ -1292,6 +1292,16 @@ function applyWidgetSize() {
   moveWindow(p.pos);
 }
 
+// A page is always drawn at its own size. Electron gives an app that sets no
+// menu one of its own, and its shortcuts work with the menu out of sight: Ctrl
+// and minus zoomed the widget's page out, and Chromium keeps a page's zoom in
+// the profile, through restarts and new installs. The lamp was then drawn away
+// from its corner, and the pointer looked for where it should have been. There
+// is no such menu now (see whenReady), and this undoes a zoom already kept.
+function neverZoomed(w) {
+  w.webContents.on('did-finish-load', () => w.webContents.setZoomLevel(0));
+}
+
 function createWindow() {
   // Never-shown owner window: owned windows are excluded from Alt-Tab by
   // Windows itself, which holds even where the toolwindow style alone is
@@ -1333,6 +1343,7 @@ function createWindow() {
   win.setMenuBarVisibility(false);
   win.setSkipTaskbar(true);
   win.on('show', () => win.setSkipTaskbar(true)); // skipTaskbar can reset on show
+  neverZoomed(win);
   win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
   win.webContents.on('did-finish-load', () => {
     sendConfigToWidget();
@@ -1405,6 +1416,7 @@ function openSettings() {
   });
   settingsWin.setMenuBarVisibility(false);
   settingsWin.setSkipTaskbar(true);
+  neverZoomed(settingsWin);
   settingsWin.loadFile(path.join(__dirname, 'renderer', 'settings.html'));
   settingsWin.on('closed', () => {
     settingsWin = null;
@@ -2383,6 +2395,9 @@ if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
   app.on('second-instance', openPanel);
+
+  // (nor Ctrl+R, Ctrl+W and the rest: neverZoomed)
+  Menu.setApplicationMenu(null);
 
   app.whenReady().then(() => {
     loadConfig();
