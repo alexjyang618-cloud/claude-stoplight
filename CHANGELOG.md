@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.8.3
+## 1.8.3 (2026-12-26)
 
 - **The lamp can no longer come away from its corner and stop answering the pointer.** Ctrl and − (or +), pressed while the panel had the keyboard, zoomed the widget's page, as in a browser. The lamp was then drawn towards the middle of the screen, while the pointer was looked for where it had been. The zoom was kept through restarts and reinstalling. Those keys no longer do anything to Clawd, and a zoom left from before is undone when it starts.
 
