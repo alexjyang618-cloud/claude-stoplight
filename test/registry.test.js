@@ -36,12 +36,31 @@ test('an idle record is discovered as ready, since it went idle', () => {
 });
 
 test('only a status that says so is discovered as working', () => {
-  for (const status of ['busy', 'shell', 'something-new']) {
+  for (const status of ['busy', 'something-new']) {
     const s = found(record({ status, statusAt: T0 - 20 * SEC }), T0);
     assert.deepEqual([status, ...state(s), s.turnStart], [status, 'working', T0 - 20 * SEC, T0 - 20 * SEC]);
   }
   // a status with no time of its own counts from when the session started
   assert.deepEqual(state(found(record({ status: 'busy' }), T0)), ['working', T0 - 10 * MIN]);
+});
+
+test('a background command left running is not work: the session is ready', () => {
+  const shell = (at) => record({ status: 'shell', statusAt: at });
+  assert.equal(registry.stateOf(shell(T0)), 'ready');
+  // the widget has just started
+  assert.deepEqual(state(found(shell(T0 - 20 * MIN), T0)), ['ready', T0 - 20 * MIN]);
+  // the status comes a while after the Stop, held up by another hook
+  assert.equal(registry.drift(heard('ready', T0), shell(T0 + 3 * SEC), T0 + 4 * SEC), null);
+  // cut short with Esc, with the command still running
+  const s = heard('working', T0);
+  sessions.correct(s, registry.drift(s, shell(T0 + 30 * SEC), T0 + 31 * SEC), T0 + 31 * SEC);
+  assert.deepEqual(state(s), ['ready', T0 + 30 * SEC]);
+  // and at a permission prompt
+  const b = blocked(T0);
+  const fix = registry.dialog(b, shell(T0 + 5 * SEC));
+  assert.deepEqual(fix, { answered: true, main: 'ready', since: T0 + 5 * SEC });
+  sessions.correct(b, fix, T0 + 6 * SEC);
+  assert.deepEqual(state(b), ['ready', T0 + 5 * SEC]);
 });
 
 test('a record with no status is left alone until it is a few seconds old', () => {

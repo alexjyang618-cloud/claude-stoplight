@@ -7,100 +7,203 @@
   <link rel="stylesheet" href="settings.css">
 </head>
 <body>
-  <!-- every change takes effect as it is made, so there is nothing to save -->
+  <!-- Every change takes effect as it is made, so there is nothing to save.
+
+       A row's name is its control's label, and the note under it is its
+       description, so the two are read out as what they are. A note that a
+       button can answer in has a second, empty place (.said) over the first. -->
   <main>
-    <h2 id="g-widget">Widget</h2>
-    <section aria-labelledby="g-widget">
-      <label class="row">
-        <span class="text">Size</span>
-        <span class="control">
-          <input type="range" id="size" min="70" max="150" step="5">
-          <output id="sizeVal" for="size">100%</output>
-        </span>
-      </label>
-      <label class="row">
-        <span class="text">Dim when idle
-          <small>Fades the lamp while it is green or unlit.</small>
-        </span>
-        <input type="checkbox" id="dim">
-      </label>
-      <label class="row">
-        <span class="text">Click through when idle
-          <small>Clicks pass through the lamp. An open panel still takes them.</small>
-        </span>
-        <input type="checkbox" id="ghost">
-      </label>
-    </section>
+    <div id="nav" role="tablist" aria-label="Settings" aria-orientation="vertical">
+      <button type="button" role="tab" id="tab-widget" aria-controls="widget" aria-selected="true">Widget</button>
+      <button type="button" role="tab" id="tab-notifications" aria-controls="notifications" aria-selected="false" tabindex="-1">Notifications</button>
+      <button type="button" role="tab" id="tab-usage" aria-controls="usage" aria-selected="false" tabindex="-1">Plan usage</button>
+      <button type="button" role="tab" id="tab-sessions" aria-controls="sessions" aria-selected="false" tabindex="-1">Sessions</button>
+      <button type="button" role="tab" id="tab-about" aria-controls="about" aria-selected="false" tabindex="-1">About</button>
+    </div>
 
-    <h2 id="g-notify">Notifications</h2>
-    <section aria-labelledby="g-notify">
-      <label class="row">
-        <span class="text">Notify when a session is waiting
-          <small>Click one to bring that session's window to the front.</small>
-        </span>
-        <input type="checkbox" id="notify">
-      </label>
-      <label class="row">
-        <span class="text">Notify after</span>
-        <span class="control"><input type="number" id="notifyAfter" min="0" max="3600"> seconds</span>
-      </label>
-      <label class="row">
-        <span class="text">Notify when a long turn finishes
-          <small>Two minutes or more, or any turn that ends in an error.</small>
-        </span>
-        <input type="checkbox" id="notifyDone">
-      </label>
-      <label class="row">
-        <span class="text">Play the notification sound</span>
-        <input type="checkbox" id="notifySound">
-      </label>
-    </section>
+    <div id="pane">
+      <div id="groups">
+        <section class="shown" id="widget" role="tabpanel" aria-labelledby="tab-widget">
+          <label class="row">
+            <span class="text" id="size-name">Size</span>
+            <span class="control">
+              <input type="range" id="size" min="70" max="150" step="5" aria-labelledby="size-name">
+              <output id="sizeVal" for="size">100%</output>
+            </span>
+          </label>
+          <div class="row">
+            <span class="text" id="theme-name">Appearance</span>
+            <span class="control" id="theme" role="radiogroup" aria-labelledby="theme-name">
+              <button type="button" role="radio" value="system" aria-checked="true">System</button>
+              <button type="button" role="radio" value="light" aria-checked="false" tabindex="-1">Light</button>
+              <button type="button" role="radio" value="dark" aria-checked="false" tabindex="-1">Dark</button>
+            </span>
+          </div>
+          <label class="row">
+            <span class="text"><span id="dim-name">Dim when idle</span>
+              <small id="dim-note">Fades the lamp while it is green or unlit.</small>
+            </span>
+            <input type="checkbox" id="dim" aria-labelledby="dim-name" aria-describedby="dim-note">
+          </label>
+          <label class="row">
+            <span class="text"><span id="ghost-name">Click through when idle</span>
+              <small id="ghost-note">Clicks pass through the lamp. An open panel still takes them.</small>
+            </span>
+            <input type="checkbox" id="ghost" aria-labelledby="ghost-name" aria-describedby="ghost-note">
+          </label>
+          <label class="row">
+            <span class="text"><span id="hideFull-name">Hide over full-screen apps</span>
+              <small id="hideFull-note">The lamp stays out of the way of a film or a game. It comes back when Claude needs you.</small>
+            </span>
+            <input type="checkbox" id="hideFull" aria-labelledby="hideFull-name" aria-describedby="hideFull-note">
+          </label>
+          <label class="row">
+            <span class="text" id="autostart-name">Start with Windows</span>
+            <input type="checkbox" id="autostart" aria-labelledby="autostart-name">
+          </label>
+        </section>
 
-    <h2 id="g-usage">Plan usage</h2>
-    <section aria-labelledby="g-usage">
-      <label class="row">
-        <span class="text">Read usage from the status line
-          <small id="statusLineNote"></small>
-        </span>
-        <input type="checkbox" id="statusLine" aria-describedby="statusLineNote">
-      </label>
-      <label class="row">
-        <span class="text">Keep Claude Code signed in
-          <small>Runs its /usage command when the sign-in lapses, so usage also works if you only use the Claude app.</small>
-        </span>
-        <input type="checkbox" id="usageRenew">
-      </label>
-    </section>
+        <section id="notifications" role="tabpanel" aria-labelledby="tab-notifications">
+          <label class="row">
+            <span class="text"><span id="notify-name">Notify when a session is waiting</span>
+              <small id="notify-note">Click one to bring that session's window to the front.</small>
+            </span>
+            <input type="checkbox" id="notify" aria-labelledby="notify-name" aria-describedby="notify-note">
+          </label>
+          <label class="row">
+            <span class="text" id="notifyAfter-name">Notify after</span>
+            <span class="control"><input type="number" id="notifyAfter" min="0" max="3600" aria-labelledby="notifyAfter-name notifyAfter-unit"> <span id="notifyAfter-unit">seconds</span></span>
+          </label>
+          <label class="row">
+            <span class="text"><span id="notifyDone-name">Notify when a long turn finishes</span>
+              <small id="notifyDone-note">Two minutes or more, or any turn that ends in an error.</small>
+            </span>
+            <input type="checkbox" id="notifyDone" aria-labelledby="notifyDone-name" aria-describedby="notifyDone-note">
+          </label>
+          <label class="row">
+            <span class="text"><span id="notifyUsage-name">Notify about plan usage</span>
+              <small id="notifyUsage-note">When a limit is at 80% and 95%, and when one you had used up resets.</small>
+            </span>
+            <input type="checkbox" id="notifyUsage" aria-labelledby="notifyUsage-name" aria-describedby="notifyUsage-note">
+          </label>
+          <label class="row">
+            <span class="text" id="notifySound-name">Play the notification sound</span>
+            <input type="checkbox" id="notifySound" aria-labelledby="notifySound-name">
+          </label>
+          <div class="row under">
+            <label class="text" for="push"><span id="push-name">Send them to your phone too</span>
+              <small class="note">
+                <span id="push-note">Each notification is also posted to this ntfy address, with the session's name and what it is asking. Leave it empty for none.</span>
+                <span class="said" id="push-said" role="status"></span>
+              </small>
+            </label>
+            <span class="control">
+              <input type="text" inputmode="url" id="push" placeholder="https://ntfy.sh/your-topic" autocomplete="off" aria-labelledby="push-name" aria-describedby="push-note push-said">
+              <button type="button" class="act" id="pushTest" data-does="test-push" data-says="push-said">Send a test</button>
+            </span>
+          </div>
+        </section>
 
-    <h2 id="g-sessions">Sessions</h2>
-    <section aria-labelledby="g-sessions">
-      <div class="row">
-        <label class="text" for="shortcut">Go to whoever needs you
-          <small id="shortcutNote"></small>
-        </label>
-        <button type="button" id="shortcut" aria-describedby="shortcutNote"></button>
+        <section id="usage" role="tabpanel" aria-labelledby="tab-usage">
+          <label class="row">
+            <span class="text"><span id="statusLine-name">Read usage from the status line</span>
+              <small id="statusLine-note"></small>
+            </span>
+            <input type="checkbox" id="statusLine" aria-labelledby="statusLine-name" aria-describedby="statusLine-note">
+          </label>
+          <label class="row">
+            <span class="text"><span id="statusLineShow-name">Show usage in Claude Code's status line</span>
+              <small id="statusLineShow-note">A line under the prompt with the limits and how full the context is. Only when you have no status line of your own.</small>
+            </span>
+            <input type="checkbox" id="statusLineShow" aria-labelledby="statusLineShow-name" aria-describedby="statusLineShow-note">
+          </label>
+          <label class="row">
+            <span class="text"><span id="usageRenew-name">Keep Claude Code signed in</span>
+              <small id="usageRenew-note">Runs its /usage command when the sign-in lapses, so usage also works if you only use the Claude app.</small>
+            </span>
+            <input type="checkbox" id="usageRenew" aria-labelledby="usageRenew-name" aria-describedby="usageRenew-note">
+          </label>
+        </section>
+
+        <section id="sessions" role="tabpanel" aria-labelledby="tab-sessions">
+          <div class="row">
+            <label class="text" for="shortcut"><span id="shortcut-name">Go to whoever needs you</span>
+              <small id="shortcut-note"></small>
+            </label>
+            <button type="button" id="shortcut" aria-labelledby="shortcut-name shortcut" aria-describedby="shortcut-note"></button>
+          </div>
+          <label class="row">
+            <span class="text"><span id="answer-name">Allow and deny from the panel</span>
+              <small id="answer-note">Claude Code's own prompt stays up too. The first answer counts.</small>
+            </span>
+            <input type="checkbox" id="answer" aria-labelledby="answer-name" aria-describedby="answer-note">
+          </label>
+          <label class="row">
+            <span class="text"><span id="idle-name">Put away idle sessions after</span>
+              <small id="idle-note">One nobody has used for this long leaves the list until it is used again. 0 for never.</small>
+            </span>
+            <span class="control"><input type="number" id="idle" min="0" max="168" aria-labelledby="idle-name idle-unit" aria-describedby="idle-note"> <span id="idle-unit">hours</span></span>
+          </label>
+          <label class="row">
+            <span class="text"><span id="prune-name">Forget silent sessions after</span>
+              <small id="prune-note">Only if its process cannot be found.</small>
+            </span>
+            <span class="control"><input type="number" id="prune" min="1" max="168" aria-labelledby="prune-name prune-unit" aria-describedby="prune-note"> <span id="prune-unit">hours</span></span>
+          </label>
+          <label class="row">
+            <span class="text"><span id="port-name">Port</span>
+              <small id="port-note">Changing it reinstalls the Claude Code hooks.</small>
+            </span>
+            <span class="control"><input type="number" id="port" min="1024" max="65535" aria-labelledby="port-name" aria-describedby="port-note"></span>
+          </label>
+        </section>
+
+        <section id="about" role="tabpanel" aria-labelledby="tab-about">
+          <div class="row">
+            <span class="text"><strong>Clawd</strong>
+              <small>Version <span id="version"></span></small>
+            </span>
+          </div>
+          <div class="row">
+            <span class="text"><span id="update-name">Updates</span>
+              <small class="note">
+                <span id="update-note"></span>
+                <span class="said" id="update-said" role="status"></span>
+              </small>
+            </span>
+            <button type="button" class="act" id="update" data-does="check-updates" data-says="update-said" aria-describedby="update-note"></button>
+          </div>
+          <div class="row">
+            <span class="text"><span id="hooks-name">Claude Code hooks</span>
+              <small class="note">
+                <span id="hooks-note"></span>
+                <span class="said" id="hooks-said" role="status"></span>
+              </small>
+            </span>
+            <button type="button" class="act" id="hooks" data-does="toggle-hooks" data-says="hooks-said" aria-labelledby="hooks hooks-name" aria-describedby="hooks-note"></button>
+          </div>
+          <div class="row">
+            <span class="text"><span id="reset-name">Sessions</span>
+              <small class="note">
+                <span id="reset-note">Clears the list. Sessions still running come back by themselves.</span>
+                <span class="said" id="reset-said" role="status"></span>
+              </small>
+            </span>
+            <button type="button" class="act" id="reset" data-does="reset-sessions" data-says="reset-said" aria-labelledby="reset reset-name" aria-describedby="reset-note">Reset</button>
+          </div>
+          <div class="row">
+            <span class="text"><span id="files-name">Files</span>
+              <small class="note"><span class="said" id="files-said" role="status"></span></small>
+            </span>
+            <span class="control" role="group" aria-labelledby="files-name">
+              <button type="button" class="act" data-does="open-data" data-says="files-said">Data folder</button>
+              <button type="button" class="act" data-does="open-log" data-says="files-said">Log</button>
+              <button type="button" class="act" data-does="open-claude" data-says="files-said">Claude settings</button>
+            </span>
+          </div>
+        </section>
       </div>
-      <label class="row">
-        <span class="text">Allow and deny from the panel
-          <small>Claude Code's own prompt stays up too. The first answer counts.</small>
-        </span>
-        <input type="checkbox" id="answer">
-      </label>
-      <label class="row">
-        <span class="text">Forget silent sessions after
-          <small>Only if its process cannot be found.</small>
-        </span>
-        <span class="control"><input type="number" id="prune" min="1" max="168"> hours</span>
-      </label>
-      <label class="row">
-        <span class="text">Port
-          <small>Changing it reinstalls the Claude Code hooks.</small>
-        </span>
-        <span class="control"><input type="number" id="port" min="1024" max="65535"></span>
-      </label>
-    </section>
-
-    <p id="version">Clawd <span id="ver"></span></p>
+    </div>
   </main>
   <script src="settings.js"></script>
 </body>

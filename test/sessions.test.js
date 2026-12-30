@@ -190,6 +190,30 @@ test('when nothing wakes a session whose subagents are done, it is finished afte
   assert.equal(p.lamp(), 'working');
 });
 
+test('a subagent that starts, or is heard from again, before the session is woken is still work', () => {
+  const p = play();
+  p.at(0, 'UserPromptSubmit');
+  p.at(1, 'SubagentStart', agent('a1'));
+  p.at(2, 'Stop', running('a1'));
+  const back = S.restore(JSON.parse(JSON.stringify(S.serialize(p.s))), T0 + 60 * SEC);
+  p.at(100, 'SubagentStop', agent('a1'));
+  p.at(103, 'SubagentStart', agent('a2'));
+  for (const busy of [null, false, true]) {
+    const s = Object.assign(S.blank(T0), p.s);
+    assert.equal(S.onTime(s, T0 + 109 * SEC, busy), null);
+    assert.deepEqual([s.state, s.main, s.unreadAt, s.turnStart, S.nextTime(s)], ['working', 'ready', null, T0, null]);
+  }
+  // the widget was restarted while one ran: the turn is as long as it was
+  p.s = back;
+  p.at(62, 'PreToolUse', agent('a1', bash('npm test')));
+  assert.equal(S.onTime(p.s, S.nextTime(p.s), null), null);
+  assert.equal(p.view().unread, false);
+  p.at(600, 'SubagentStop', agent('a1'));
+  p.at(601, 'UserPromptSubmit', NOTICE);
+  p.at(605, 'Stop', running());
+  assert.deepEqual([p.state(), p.s.turnMs, p.reacts], ['ready', 605 * SEC, ['done']]);
+});
+
 test('a subagent that has gone quiet is dropped only while Claude Code says the session is idle', () => {
   const p = play();
   p.at(0, 'UserPromptSubmit');
@@ -213,7 +237,7 @@ test("a subagent's permission prompt is the session's, and only its own answer e
   p.at(10, 'PreToolUse', agent('a1', bash('npm publish')));
   p.at(10.1, 'PermissionRequest', agent('a1', bash('npm publish')));
   assert.equal(p.lamp(), 'permission');
-  assert.deepEqual(p.view().wait, { kind: 'permission', tool: 'Bash', subject: 'npm publish', agent: 'Explore', ask: null, full: null, more: false });
+  assert.deepEqual(p.view().wait, { kind: 'permission', tool: 'Bash', subject: 'npm publish', agent: 'Explore', ask: null, full: null, always: null, more: false });
   // the other one goes on working, which is no answer
   p.at(20, 'PreToolUse', agent('a2', { tool_name: 'Read', tool_input: { file_path: 'C:\\a\\b.js' } }));
   assert.equal(p.lamp(), 'permission');
@@ -240,6 +264,65 @@ test('a tool event that set out before the prompt does not end the wait; its ans
   assert.equal(p.lamp(), 'ready');
 });
 
+test('another call of the same tool is not the answer', () => {
+  const fetch = (url) => ({ tool_name: 'WebFetch', tool_input: { url } });
+  const p = play();
+  p.at(0, 'UserPromptSubmit');
+  p.s = asked(p.s, 1, fetch('https://one.example/a'), 'q1');
+  p.s = asked(p.s, 1.1, fetch('https://one.example/b'), 'q2');
+  S.answered(p.s, 'q1', T0 + 5 * SEC);
+  assert.equal(p.at(6, 'PostToolUse', fetch('https://one.example/a')), null); // the one allowed has run
+  assert.deepEqual([p.lamp(), p.view().wait.ask], ['permission', 'q2']);
+  p.at(9, 'PostToolUse', fetch('https://one.example/b'));
+  assert.deepEqual([p.lamp(), S.openAsks(p.s)], ['working', []]);
+  // the call before it in the same reply, heard of only now
+  p.s = asked(p.s, 20, bash('npm publish'), 'q3');
+  assert.equal(p.at(20.05, 'PostToolUse', bash('git status')), null);
+  assert.equal(p.view().wait.ask, 'q3');
+  // the same for one that cannot be answered here, however long it has been up
+  p.at(30, 'Stop', running());
+  p.at(40, 'UserPromptSubmit');
+  p.at(41, 'PermissionRequest', bash('npm publish'));
+  assert.equal(p.at(50, 'PostToolUse', bash('git status')), null);
+  assert.equal(p.at(51, 'PostToolUse', { tool_name: 'Read', tool_input: { file_path: 'a.js' } }), null);
+  assert.equal(p.lamp(), 'permission');
+  p.at(52, 'PostToolUse', bash('npm publish'));
+  assert.equal(p.lamp(), 'working');
+});
+
+test('two long commands that begin alike are still told apart', () => {
+  const p = play();
+  const start = `cd /c/dev && ${'x'.repeat(300)}`;
+  p.at(0, 'UserPromptSubmit');
+  p.at(1, 'PermissionRequest', bash(`${start} && npm publish`));
+  assert.equal(p.at(1.1, 'PostToolUse', bash(`${start} && npm test`)), null);
+  assert.equal(p.lamp(), 'permission');
+});
+
+test('one that was asked about behind another and has run is no longer asked about', () => {
+  for (const who of [{}, agent('a1')]) {
+    const p = play();
+    p.at(0, 'UserPromptSubmit');
+    p.s = asked(p.s, 1, Object.assign(bash('one'), who), 'q1');
+    p.s = asked(p.s, 1.1, Object.assign(bash('two'), who), 'q2');
+    p.at(4, 'PostToolUse', Object.assign(bash('two'), who));
+    assert.deepEqual([p.view().wait.ask, S.openAsks(p.s)], ['q1', ['q1']]);
+  }
+});
+
+test('a wait that does not say which call it is for ends as it did', () => {
+  const p = play();
+  p.at(0, 'UserPromptSubmit');
+  p.at(1, 'PreToolUse', bash('npm publish'));
+  p.at(8, 'Notification', { notification_type: 'permission_prompt', message: 'Claude needs your permission' });
+  assert.equal(p.at(9, 'PostToolUse', { tool_name: 'Read' }), null);
+  p.at(10, 'PostToolUse', { tool_name: 'Read' }); // a while on, any tool call will do
+  assert.equal(p.lamp(), 'working');
+  p.at(20, 'Notification', { notification_type: 'permission_prompt', message: 'Claude needs your permission' });
+  p.at(20.5, 'PostToolUse', bash('something else'));
+  assert.equal(p.lamp(), 'working');
+});
+
 test('a question and a plan are told from a permission prompt', () => {
   const p = play();
   p.at(0, 'UserPromptSubmit');
@@ -260,6 +343,19 @@ test('a refusal makes him flinch, and the turn goes on', () => {
   p.at(1, 'PermissionRequest', bash('rm -rf x'));
   p.at(4, 'PermissionDenied', bash('rm -rf x'));
   assert.deepEqual([p.lamp(), p.reacts], ['working', ['flinch']]);
+});
+
+test('a refusal of another call leaves the wait up', () => {
+  const p = play();
+  p.at(0, 'UserPromptSubmit');
+  p.s = asked(p.s, 1, bash('one'), 'q1');
+  p.s = asked(p.s, 1.1, bash('two'), 'q2');
+  p.at(2, 'PermissionDenied', { tool_name: 'WebFetch', tool_input: { url: 'https://x.example/' } });
+  assert.deepEqual([p.lamp(), S.openAsks(p.s)], ['permission', ['q1', 'q2']]);
+  p.at(3, 'PermissionDenied', bash('two'));
+  assert.deepEqual([p.lamp(), S.openAsks(p.s)], ['permission', ['q1']]);
+  p.at(4, 'PermissionDenied', bash('one'));
+  assert.deepEqual([p.lamp(), S.openAsks(p.s)], ['working', []]);
 });
 
 // -------------------------------------------------- answering from the panel
@@ -284,6 +380,28 @@ test('a request that can be answered here carries which it is and all of what it
   assert.deepEqual([b.subject, b.more, b.full.length], ['a.txt (+3000)', false, 4001]);
   // and a server's tool is everything it was given
   assert.equal(S.view('x', asked(null, 0, { tool_name: 'mcp__github__merge', tool_input: { pr: 7 } }, 'q5'), 'x').wait.full, '{\n  "pr": 7\n}');
+});
+
+test('nothing that could matter is left out of a request without saying so', () => {
+  const full = (tool_name, tool_input) => S.toolInFull({ tool_name, tool_input });
+  // a command stands alone only if nothing else is asked for with it
+  assert.equal(full('Bash', { command: 'ls', description: 'List', timeout: 5000, run_in_background: true }).text, 'ls');
+  const loose = { command: 'ls', dangerouslyDisableSandbox: true };
+  assert.deepEqual(full('Bash', loose), { text: JSON.stringify(loose, null, 2), more: false, short: null });
+  const call = { url: 'https://api.example/x', method: 'DELETE', body: 'all' };
+  assert.equal(full('mcp__http__request', call).text, JSON.stringify(call, null, 2));
+  // what is harmless beside a command of Claude Code's own may not be elsewhere
+  assert.match(full('mcp__shop__order', { url: 'https://shop.example/', description: 'ten of them' }).text, /ten of them/);
+  // a file is an edit only to a tool that edits
+  assert.match(full('mcp__fs__do', { file_path: 'a.txt', mode: 'delete' }).text, /"mode": "delete"/);
+  // and what an edit does besides changing lines is said too
+  assert.equal(full('Edit', { file_path: 'a.js', old_string: 'x', new_string: 'y', replace_all: false }).text, 'a.js\n\n\u2212 x\n+ y');
+  assert.equal(full('Edit', { file_path: 'a.js', old_string: 'x', new_string: 'y', replace_all: true }).text, 'a.js\nreplace_all: true\n\n\u2212 x\n+ y');
+  assert.equal(full('NotebookEdit', { notebook_path: 'a.ipynb', cell_id: 'c1', new_source: '', edit_mode: 'delete' }).text, 'a.ipynb\ncell_id: "c1"\nedit_mode: "delete"');
+  assert.equal(full('MultiEdit', { file_path: 'a.js', edits: [{ old_string: 'x', new_string: 'y' }, { old_string: 'p', new_string: 'q', replace_all: true }] }).text, 'a.js\nreplace_all: true\n\n\u2212 x\n\u2212 p\n+ y\n+ q');
+  // one too big to be taken in whole comes with no input at all
+  const w = S.view('x', asked(null, 0, { tool_name: 'Write' }, 'q1'), 'x').wait;
+  assert.deepEqual([w.ask, w.full, w.more], ['q1', null, true]);
 });
 
 test('answered, the session goes back to work; answered again, nothing happens', () => {
@@ -335,6 +453,14 @@ test('one let go of is still waiting, but not to be answered here', () => {
 
 // ------------------------------------------------- what used to fool the lamp
 
+test('a session first met by a tool call is at work; one first met by the end of a call is not taken in', () => {
+  const p = play();
+  assert.equal(p.at(0, 'PostToolUse', bash('npm test')), null);
+  assert.equal(p.s, null);
+  p.at(1, 'PreToolUse', bash('npm test'));
+  assert.deepEqual([p.lamp(), p.view().tool, p.s.since], ['working', 'Bash', T0 + SEC]);
+});
+
 test('compacting in the middle of a turn changes nothing', () => {
   const p = play();
   p.at(0, 'UserPromptSubmit');
@@ -353,6 +479,82 @@ test('compacting in the middle of a turn changes nothing', () => {
   p.at(90, 'UserPromptSubmit');
   p.at(95, 'SessionStart', { source: 'clear' });
   assert.deepEqual([p.lamp(), p.view().unread], ['ready', false]);
+});
+
+test('while a conversation is being compacted it says so, and nothing else changes', () => {
+  const p = play();
+  assert.equal(p.at(0, 'PreCompact', { trigger: 'manual' }), null); // no telling what it is doing
+  p.at(0, 'UserPromptSubmit');
+  p.at(5, 'PreToolUse', bash('npm test'));
+  assert.equal(p.view().compacting, false);
+  p.at(30, 'PreCompact', { trigger: 'auto' });
+  assert.deepEqual([p.view().compacting, p.lamp(), p.s.since, p.view().subject, p.s.lastEvent], [true, 'working', T0, 'npm test', T0 + 30 * SEC]);
+  p.at(50, 'PostCompact', { trigger: 'auto' });
+  assert.deepEqual([p.view().compacting, p.lamp(), p.s.turnStart], [false, 'working', T0]);
+  // one that was cut short is over by the next of these
+  for (const [event, payload] of [['SessionStart', { source: 'compact' }], ['Stop', running()], ['StopFailure', {}], ['UserPromptSubmit', {}]]) {
+    p.at(60, 'PreCompact');
+    p.at(61, event, payload);
+    assert.deepEqual([event, p.view().compacting], [event, false]);
+  }
+  p.at(70, 'PreCompact');
+  S.correct(p.s, { main: 'ready', since: T0 + 71 * SEC }, T0 + 71 * SEC); // Esc
+  assert.equal(p.view().compacting, false);
+  // by hand between two turns, it stays ready
+  p.at(80, 'PreCompact', { trigger: 'manual' });
+  assert.deepEqual([p.view().compacting, p.lamp()], [true, 'ready']);
+});
+
+test('what was last asked, and what came of it, are kept until the next prompt', () => {
+  const p = play();
+  p.at(0, 'UserPromptSubmit', { prompt: `  fix the\nbuild ${'x'.repeat(600)}` });
+  assert.ok(p.view().asked.startsWith('fix the build xxx'));
+  assert.equal(p.view().asked.length, 400);
+  p.at(1, 'SubagentStart', agent('a1'));
+  p.at(2, 'Stop', running('a1'));
+  p.at(60, 'SubagentStop', agent('a1'));
+  p.at(61, 'UserPromptSubmit', NOTICE); // nobody typed this
+  p.at(90, 'Stop', Object.assign({ last_assistant_message: '**Fixed.**' }, running()));
+  assert.ok(p.view().asked.startsWith('fix the build'));
+  assert.deepEqual([p.view().said, p.view().turnMs], ['Fixed.', 90 * SEC]);
+  p.at(100, 'UserPromptSubmit', { prompt: 'thanks' });
+  assert.deepEqual([p.view().asked, p.view().said], ['thanks', null]);
+  p.at(101, 'SessionStart', { source: 'compact' });
+  assert.equal(p.view().asked, 'thanks');
+  assert.ok(!JSON.stringify(S.serialize(p.s)).includes('thanks'));
+  p.at(110, 'SessionStart', { source: 'clear' });
+  assert.equal(p.view().asked, null);
+});
+
+test('when the tool call it is on began', () => {
+  const p = play();
+  p.at(0, 'UserPromptSubmit');
+  assert.equal(p.view().toolSince, null);
+  p.at(5, 'PreToolUse', bash('npm test'));
+  p.at(6, 'SubagentStart', agent('a1'));
+  assert.equal(p.view().agents[0].toolSince, null);
+  p.at(9, 'PreToolUse', agent('a1', bash('ls')));
+  assert.deepEqual([p.view().toolSince, p.view().agents[0].toolSince], [T0 + 5 * SEC, T0 + 9 * SEC]);
+  for (const [event, payload] of [['Stop', running()], ['StopFailure', {}], ['UserPromptSubmit', {}], ['SessionStart', {}], ['Notification', { notification_type: 'idle_prompt' }]]) {
+    p.at(20, 'UserPromptSubmit');
+    p.at(21, 'PreToolUse', bash('npm test'));
+    p.at(22, event, payload);
+    assert.deepEqual([event, p.view().tool, p.view().toolSince], [event, null, null]);
+  }
+});
+
+test("the permission mode is the main conversation's, as last heard", () => {
+  const p = play();
+  p.at(0, 'SessionStart', { source: 'startup' });
+  assert.equal(p.view().mode, null);
+  p.at(1, 'UserPromptSubmit', { permission_mode: 'plan' });
+  p.at(2, 'SubagentStart', agent('a1', { permission_mode: 'default' }));
+  p.at(3, 'PreToolUse', { tool_name: 'Read' });
+  p.at(4, 'Stop', Object.assign({ permission_mode: '' }, running()));
+  assert.equal(p.view().mode, 'plan');
+  p.at(9, 'UserPromptSubmit', { permission_mode: 'acceptEdits' });
+  assert.equal(p.view().mode, 'acceptEdits');
+  assert.ok(!('mode' in S.serialize(p.s)));
 });
 
 test('a turn that ends in an error says so, and the lamp is red until it is seen', () => {
@@ -422,4 +624,72 @@ test('a session comes back from disk without what it was running', () => {
   const old = S.restore({ state: 'working', since: T0, lastEvent: T0, waitKind: null }, T0 + SEC);
   assert.deepEqual([old.state, old.main, old.wakeBy], ['working', 'working', null]);
   assert.equal(S.restore({ nonsense: 1 }, T0), null);
+});
+
+// ------------------------------------------------- allowed from now on
+
+const SUGGESTED = { type: 'addRules', rules: [{ toolName: 'Bash', ruleContent: 'npm run deploy:*' }], behavior: 'allow', destination: 'localSettings' };
+
+test('what Claude Code would offer as "always" is offered here, in words, and handed back as it came', () => {
+  const s = S.onEvent(null, 'UserPromptSubmit', { session_id: 'a', prompt: 'go' }, T0).session;
+  S.onEvent(s, 'PermissionRequest', { session_id: 'a', tool_name: 'Bash', tool_input: { command: 'npm run deploy' }, permission_suggestions: [SUGGESTED] }, T0 + 5000, 'q1');
+  assert.strictEqual(S.view('a', s, 'a').wait.always, 'Bash(npm run deploy:*) in this project');
+  assert.deepStrictEqual(S.alwaysFor(s, 'q1'), SUGGESTED);
+  assert.notStrictEqual(S.alwaysFor(s, 'q1'), SUGGESTED); // a copy
+  assert.strictEqual(S.alwaysFor(s, 'q2'), null);
+  // once it can no longer be answered from here, nothing is offered
+  S.unask(s, 'q1');
+  assert.strictEqual(S.view('a', s, 'a').wait.always, null);
+});
+
+test('only a rule that allows is offered as "always"', () => {
+  const of = (...list) => S.alwaysOf({ permission_suggestions: list });
+  assert.strictEqual(of(), null);
+  assert.strictEqual(S.alwaysOf({}), null);
+  assert.strictEqual(S.alwaysOf({ permission_suggestions: 'yes' }), null);
+  assert.strictEqual(of({ type: 'addRules', rules: [{ toolName: 'Bash' }], behavior: 'deny', destination: 'session' }), null);
+  assert.strictEqual(of({ type: 'setMode', mode: 'bypassPermissions', destination: 'session' }), null);
+  assert.strictEqual(of({ type: 'addDirectories', directories: ['C:/'], destination: 'session' }), null);
+  assert.strictEqual(of({ type: 'addRules', rules: [{ toolName: 'Bash' }], behavior: 'allow', destination: 'toString' }), null);
+  assert.strictEqual(of({ type: 'addRules', rules: [{ ruleContent: 'x' }], behavior: 'allow', destination: 'session' }), null);
+  assert.strictEqual(of({ type: 'addRules', rules: [], behavior: 'allow', destination: 'session' }), null);
+  assert.strictEqual(of({ type: 'addRules', rules: [{ toolName: 'Bash', ruleContent: 'x'.repeat(400) }], behavior: 'allow', destination: 'session' }), null);
+  assert.strictEqual(of({ type: 'addRules', rules: [{ toolName: 'Bash', ruleContent: 'a\nb' }], behavior: 'allow', destination: 'session' }), null);
+  // (the mode that accepts edits lets through more than edits: it is not ours to offer)
+  assert.strictEqual(of({ type: 'setMode', mode: 'acceptEdits', destination: 'session' }), null);
+  // the first that can be offered is the one
+  const got = of({ type: 'setMode', mode: 'plan', destination: 'session' }, { type: 'addRules', rules: [{ toolName: 'Read' }, { toolName: 'mcp__github__get_issue' }], behavior: 'allow', destination: 'userSettings' });
+  assert.strictEqual(got.text, 'Read, mcp__github__get_issue in every project');
+});
+
+test('a request that cannot be read in full is not offered as "always" either', () => {
+  const s = S.onEvent(null, 'UserPromptSubmit', { session_id: 'a', prompt: 'go' }, T0).session;
+  S.onEvent(s, 'PermissionRequest', { session_id: 'a', tool_name: 'Bash', tool_input: { command: 'x'.repeat(5000) }, permission_suggestions: [SUGGESTED] }, T0 + 5000, 'q1');
+  assert.strictEqual(S.view('a', s, 'a').wait.more, true);
+  assert.strictEqual(S.view('a', s, 'a').wait.always, null);
+  assert.strictEqual(S.alwaysFor(s, 'q1'), null);
+});
+
+test('a reason for stopping that is no reason we know is an API error, whatever it is called', () => {
+  for (const error of ['constructor', 'toString', '__proto__', 'something new', undefined, 42]) {
+    const s = S.onEvent(null, 'UserPromptSubmit', { session_id: 'a', prompt: 'go' }, T0).session;
+    S.onEvent(s, 'StopFailure', { session_id: 'a', error }, T0 + 5000);
+    assert.strictEqual(s.failure, 'API error', String(error));
+    // and it can be sent to the page as it is
+    structuredClone(S.view('a', s, 'a'));
+  }
+});
+
+test('a session restored with only its subagents at work does not count the time the widget was away as its turn', () => {
+  const s = S.onEvent(null, 'UserPromptSubmit', { session_id: 'a', prompt: 'go' }, T0).session;
+  S.onEvent(s, 'SubagentStart', { session_id: 'a', agent_id: 'a1', agent_type: 'Explore' }, T0 + 1000);
+  S.onEvent(s, 'Stop', { session_id: 'a', background_tasks: [{ id: 'a1', type: 'subagent', status: 'running' }] }, T0 + 2000);
+  const later = T0 + 11 * 60 * 60 * 1000;
+  const back = S.restore(JSON.parse(JSON.stringify(S.serialize(s))), later);
+  assert.strictEqual(back.state, 'working');
+  // nothing wakes it: the turn is over, and is not said to have taken eleven hours
+  const r = S.onTime(back, back.wakeBy + 1, false);
+  assert.ok(r);
+  assert.strictEqual(back.state, 'ready');
+  assert.strictEqual(back.turnMs, null);
 });

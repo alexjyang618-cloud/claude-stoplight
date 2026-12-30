@@ -7,7 +7,8 @@ contextBridge.exposeInMainWorld('stoplight', {
   onState: on('state'),
   onConfig: on('config'),
   onUsage: on('usage'),
-  // tokens and sessions over the last day, week and 30 days (lib/activity.js)
+  // tokens and sessions over the last day, week and 30 days (lib/activity.js),
+  // and the day's work (lib/stats.js)
   onActivity: on('activity'),
   onReact: on('react'),
   // whether the pointer is on the widget, and while the panel is open, where
@@ -22,8 +23,9 @@ contextBridge.exposeInMainWorld('stoplight', {
   focusSession: (id) => ipcRenderer.send('widget:focus-session', id),
   // a right-click on a session
   sessionMenu: (id) => ipcRenderer.send('widget:session-menu', id),
-  // allow or deny what a session is asking for
-  answer: (ask, allow) => ipcRenderer.send('widget:answer', ask, allow),
+  // allow or deny what a session is asking for; `always`: a yes that holds
+  // from now on, by the rule Claude Code suggested for it
+  answer: (ask, allow, always) => ipcRenderer.send('widget:answer', ask, allow, always === true),
   // take a session off the widget, and take that back
   remove: (id) => ipcRenderer.send('widget:remove', id),
   restore: (id) => ipcRenderer.send('widget:restore', id),
@@ -33,9 +35,15 @@ contextBridge.exposeInMainWorld('stoplight', {
   onNote: on('note'),
   // a menu is up over the panel, which stays as it is until it has gone
   onHold: on('hold'),
+  // the panel is to shut (Alt+F4 with the keyboard on it)
+  onShut: on('shut'),
   // settings page
   getSettings: () => ipcRenderer.invoke('settings:get'),
   saveSettings: (s) => ipcRenderer.invoke('settings:save', s),
+  // they have changed behind the page's back (a status line install has settled, an update is ready)
+  onSettings: on('settings'),
+  // one of the page's buttons: resolves to { note }
+  settingsAction: (name) => ipcRenderer.invoke('settings:action', name),
   choosingShortcut: (on) => ipcRenderer.send('settings:choosing', on),
   settingsHeight: (px) => ipcRenderer.send('settings:height', px),
 });

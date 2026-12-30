@@ -8,57 +8,311 @@ const STATUS_LINE_NOTE = {
   off: 'Claude Code sends it with every reply. A status line of your own is kept.',
 };
 
-// each control: the setting it is, and what kind of value it holds
+// each control, and the setting it is
 const FIELDS = {
   size: 'sizePct',
   dim: 'dimIdle',
   ghost: 'clickThroughIdle',
+  hideFull: 'hideFullscreen',
+  autostart: 'autostart',
   notify: 'notify',
   notifyAfter: 'notifyAfterSec',
   notifyDone: 'notifyDone',
+  notifyUsage: 'notifyUsage',
   notifySound: 'notifySound',
+  push: 'pushUrl',
   statusLine: 'statusLine',
+  statusLineShow: 'statusLineShow',
   usageRenew: 'usageRenew',
   answer: 'answer',
+  idle: 'idleHours',
   prune: 'pruneHours',
   port: 'port',
 };
 
+const SAID_MS = 4000; // how long a button's answer stays up
+
 let settings = null;
+
+// ------------------------------------------------------------------ the groups
+
+const tabs = [...document.querySelectorAll('[role=tab]')];
+
+function choose(tab) {
+  for (const t of tabs) {
+    t.setAttribute('aria-selected', t === tab);
+    t.tabIndex = t === tab ? 0 : -1;
+    $(t.getAttribute('aria-controls')).classList.toggle('shown', t === tab);
+  }
+  $('pane').scrollTop = 0;
+  sessionStorage.setItem('group', tab.id);
+}
+
+// Where a key goes in a row of choices, of which only the chosen one is a stop
+// for Tab; null for a key that goes nowhere.
+function step(list, from, key) {
+  const n = list.length;
+  const i = list.indexOf(from);
+  if (key === 'ArrowDown' || key === 'ArrowRight') return list[(i + 1) % n];
+  if (key === 'ArrowUp' || key === 'ArrowLeft') return list[(i + n - 1) % n];
+  if (key === 'Home') return list[0];
+  if (key === 'End') return list[n - 1];
+  return null;
+}
+function choices(list, pick) {
+  for (const b of list) {
+    b.addEventListener('click', () => pick(b));
+    b.addEventListener('keydown', (e) => {
+      if (e.ctrlKey || e.altKey || e.metaKey || e.shiftKey) return;
+      const to = step(list, b, e.key);
+      if (!to) return;
+      e.preventDefault();
+      pick(to);
+      to.focus();
+    });
+  }
+}
+
+choices(tabs, choose);
+choose(tabs.find((t) => t.id === sessionStorage.getItem('group')) || tabs[0]);
+
+// --------------------------------------------------------------- what is shown
+
+const written = {}; // what was last put in each field to be typed in
+
+// A field being typed in is left alone, whatever has changed behind it, and so
+// are an address that is still to be put right and a slider being moved.
+function busy(id) {
+  if (id === 'size') return moving || Boolean(sizing);
+  return $(id) === document.activeElement || $(id).getAttribute('aria-invalid') === 'true';
+}
+function write(id) {
+  const value = settings[FIELDS[id]];
+  written[id] = $(id).value = value === undefined ? '' : value;
+}
 
 function show(s) {
   settings = s;
   $('size').min = s.sizeMin;
   $('size').max = s.sizeMax;
   for (const [id, key] of Object.entries(FIELDS)) {
-    if ($(id).type === 'checkbox') $(id).checked = s[key];
-    else $(id).value = s[key];
+    if ($(id).type === 'checkbox') $(id).checked = Boolean(s[key]);
+    else if (!busy(id)) write(id);
   }
-  $('sizeVal').textContent = `${s.sizePct}%`;
-  $('statusLineNote').textContent = STATUS_LINE_NOTE[s.statusLine ? s.statusLineState : 'off'] || STATUS_LINE_NOTE.off;
-  $('ver').textContent = s.version;
+  $('sizeVal').textContent = `${$('size').value}%`;
+  for (const b of themes) {
+    const on = b.value === (s.theme || 'system');
+    b.setAttribute('aria-checked', on);
+    b.tabIndex = on ? 0 : -1;
+  }
+
+  // the delay means something only with the notification it delays, and the
+  // sound only with one of the three
+  $('notifyAfter').disabled = !s.notify;
+  $('notifySound').disabled = !s.notify && !s.notifyDone && !s.notifyUsage;
+  $('pushTest').disabled = !canAct || !addressIn();
+
+  $('statusLine-note').textContent = STATUS_LINE_NOTE[s.statusLine ? s.statusLineState : 'off'] || STATUS_LINE_NOTE.off;
+  $('statusLineShow').disabled = !s.statusLine || s.statusLineState === 'wrap' || s.statusLineState === 'kept';
+
+  $('version').textContent = s.version;
+  $('update').textContent = s.updateReady ? `Restart to install ${s.updateReady}` : 'Check for updates';
+  $('update').dataset.does = s.updateReady ? 'install-update' : 'check-updates';
+  $('update-note').textContent = s.updateReady ? 'It is downloaded. Otherwise it installs when Clawd quits.' : 'Clawd also looks by itself, once a day.';
+  $('hooks').textContent = s.hooksInstalled ? 'Remove' : 'Install';
+  $('hooks-note').textContent = s.hooksInstalled ? 'Installed. Claude Code reports to the widget.' : 'Not installed. The widget hears nothing from Claude Code.';
+  $('hooks-note').classList.toggle('warn', !s.hooksInstalled);
+
   showShortcut();
-  syncNotify();
+  measure();
 }
 
-// the delay means something only with the notification it delays, and the sound
-// only with either
-function syncNotify() {
-  $('notifyAfter').disabled = !$('notify').checked;
-  $('notifySound').disabled = !$('notify').checked && !$('notifyDone').checked;
+// The window is as tall as the tallest group, or as the display allows. It is
+// first shown when it has been told, so not before the type is there to measure.
+let ready = false;
+let told = 0;
+function measure() {
+  if (!ready) return;
+  const height = Math.ceil($('groups').getBoundingClientRect().height);
+  if (height === told) return;
+  told = height;
+  window.stoplight.settingsHeight(height);
 }
 
-// --- the shortcut: click it, then press the keys
+// -------------------------------------------------------------------- changing
+
+// A change is kept as it is made, and what is shown is then what the main
+// process made of it: a note may say something else now. Only the answer to the
+// last change counts, and something it sent of its own accord while one was on
+// its way may be older than the change, so that is asked for again.
+let changes = 0;
+let saving = null;
+let missed = false;
+
+function save(change) {
+  show(Object.assign({}, settings, change));
+  const mine = ++changes;
+  const done = (async () => {
+    let s = await window.stoplight.saveSettings(settings).catch(() => null);
+    if (mine === changes && (!s || missed)) {
+      missed = false;
+      s = await window.stoplight.getSettings().catch(() => null);
+    }
+    if (mine !== changes) return;
+    saving = null;
+    show(Object.assign({}, settings, s));
+  })();
+  saving = done;
+  return done;
+}
+
+async function refresh() {
+  if (saving) {
+    missed = true;
+    return;
+  }
+  const at = changes;
+  const s = await window.stoplight.getSettings().catch(() => null);
+  if (s && at === changes) show(Object.assign({}, settings, s));
+}
+
+// A number out of range is put back to what it was rather than bent into one
+// nobody chose. An address that is not one stays, marked, to be put right.
+function keep(id) {
+  const e = $(id);
+  const key = FIELDS[id];
+  if (e.type === 'checkbox') {
+    save({ [key]: e.checked });
+    return;
+  }
+  if (e.value === String(written[id])) {
+    if (id === 'push') mark(false); // typed back to what it was
+    return;
+  }
+  let value;
+  if (id === 'push') {
+    value = e.value.trim();
+    mark(Boolean(value) && !addressIn());
+    if (wrong()) return;
+  } else {
+    if (e.value === '' || !e.validity.valid) {
+      write(id);
+      return;
+    }
+    value = Number(e.value);
+  }
+  written[id] = value;
+  if (e.type !== 'range') e.value = value;
+  if (value !== settings[key]) save({ [key]: value });
+}
+
+for (const id of Object.keys(FIELDS)) {
+  $(id).addEventListener('change', () => keep(id));
+  // (what was held back while it was being typed in)
+  if ($(id).type === 'number' || $(id).type === 'text') {
+    $(id).addEventListener('blur', () => {
+      if (settings && !(id === 'push' && wrong())) write(id);
+    });
+  }
+}
+
+// the widget follows the slider as it moves, a few times a second
+let sizing = null;
+let moving = false;
+$('size').addEventListener('input', () => {
+  $('sizeVal').textContent = `${$('size').value}%`;
+  moving = true;
+  if (sizing) return;
+  sizing = setTimeout(() => {
+    sizing = null;
+    keep('size');
+  }, 80);
+});
+$('size').addEventListener('change', () => (moving = false));
+document.addEventListener('pointerup', () => (moving = false)); // (let go where it began, it has not changed)
+
+const themes = [...$('theme').children];
+choices(themes, (b) => {
+  if (b.value !== (settings.theme || 'system')) save({ theme: b.value });
+});
+
+// ---------------------------------------------------------- the phone's address
+
+// The address in the field, or '' if there is none that would do: a server and
+// the name of a topic on it, as main.js will judge it (lib/push.js), so that
+// nothing is typed here, taken for kept, and quietly not kept.
+function addressIn() {
+  const text = $('push').value.trim();
+  if (/\s/.test(text) || text.length > 500 || !/^https?:\/\//i.test(text)) return '';
+  try {
+    const url = new URL(text);
+    const topic = url.pathname.split('/').filter(Boolean).pop();
+    if (!topic || !/^[-_A-Za-z0-9]{1,64}$/.test(topic)) return '';
+    // (a name or password with a stray % in it cannot be read)
+    decodeURIComponent(url.username);
+    decodeURIComponent(url.password);
+    return text;
+  } catch {
+    return '';
+  }
+}
+const wrong = () => $('push').getAttribute('aria-invalid') === 'true';
+function mark(isWrong) {
+  if (isWrong === wrong()) return;
+  $('push').setAttribute('aria-invalid', isWrong);
+  say('push-said', isWrong ? 'This is not an ntfy address, so it was not kept. One looks like https://ntfy.sh/your-topic' : '');
+}
+// It is judged once it has been typed, but put right as soon as it is right.
+$('push').addEventListener('input', () => {
+  $('pushTest').disabled = !canAct || !addressIn();
+  if (wrong() && (addressIn() || !$('push').value.trim())) mark(false);
+});
+
+// ----------------------------------------------------------------- the buttons
+
+const canAct = Boolean(window.stoplight.settingsAction);
+const saidTimers = {};
+
+function say(id, text, ms) {
+  clearTimeout(saidTimers[id]);
+  $(id).textContent = text;
+  if (text && ms) saidTimers[id] = setTimeout(() => say(id, ''), ms);
+  measure();
+}
+
+for (const b of document.querySelectorAll('[data-does]')) {
+  b.disabled = !canAct;
+  let running = false;
+  b.addEventListener('click', async () => {
+    if (running) return;
+    running = true;
+    let note;
+    try {
+      await saving; // it is to work with what has just been typed
+      const answer = await window.stoplight.settingsAction(b.dataset.does);
+      note = answer && answer.note;
+    } catch {
+      note = 'That did not work.';
+    }
+    running = false;
+    say(b.dataset.says, note || '', SAID_MS);
+    refresh();
+  });
+}
+
+// --------------------------------------- the shortcut: click it, then press the keys
 
 const KEY_NAMES = { Control: 'Ctrl', Super: 'Win' };
 let waiting = false;
 
 function showShortcut() {
+  const taken = !waiting && Boolean(settings.shortcutTaken);
   $('shortcut').classList.toggle('waiting', waiting);
   $('shortcut').textContent = waiting ? 'Press the keys' : settings.shortcut ? settings.shortcut.split('+').map((k) => KEY_NAMES[k] || k).join(' + ') : 'None';
-  $('shortcutNote').textContent = waiting
+  $('shortcut-note').classList.toggle('warn', taken);
+  $('shortcut-note').textContent = waiting
     ? 'With Ctrl, Alt or Win. Backspace for none, Esc to leave it.'
-    : settings.shortcutTaken
+    : taken
       ? 'Another program is using these keys. Choose others.'
       : 'Press it again for the next one.';
 }
@@ -82,7 +336,7 @@ function waitForKeys(on) {
 
 $('shortcut').addEventListener('click', () => waitForKeys(!waiting));
 $('shortcut').addEventListener('blur', () => waitForKeys(false));
-$('shortcut').addEventListener('keydown', async (e) => {
+$('shortcut').addEventListener('keydown', (e) => {
   if (!waiting) return;
   e.preventDefault();
   e.stopPropagation();
@@ -94,54 +348,34 @@ $('shortcut').addEventListener('keydown', async (e) => {
   const key = keyOf(e);
   const held = [e.ctrlKey && 'Control', e.altKey && 'Alt', e.shiftKey && 'Shift', e.metaKey && 'Super'].filter(Boolean);
   if (!none && (!key || !(e.ctrlKey || e.altKey || e.metaKey))) return; // not all of it yet
-  settings = Object.assign({}, settings, { shortcut: none ? '' : [...held, key].join('+') });
   waitForKeys(false);
-  settings = Object.assign(settings, await window.stoplight.saveSettings(settings));
-  showShortcut();
+  save({ shortcut: none ? '' : [...held, key].join('+') });
 });
 
-// A change is kept as it is made. A number out of range is put back to what it
-// was rather than bent into one nobody chose.
-function keep(id) {
-  const e = $(id);
-  const key = FIELDS[id];
-  if (e.type === 'number' && (e.value === '' || !e.validity.valid)) {
-    e.value = settings[key];
-    return;
-  }
-  const value = e.type === 'checkbox' ? e.checked : Number(e.value);
-  if (value === settings[key]) return;
-  settings = Object.assign({}, settings, { [key]: value });
-  window.stoplight.saveSettings(settings);
-}
+// -------------------------------------------------------------------- the keys
 
-for (const id of Object.keys(FIELDS)) $(id).addEventListener('change', () => keep(id));
-$('notify').addEventListener('change', syncNotify);
-$('notifyDone').addEventListener('change', syncNotify);
-
-// the widget follows the slider as it moves, a few times a second
-let sizing = null;
-$('size').addEventListener('input', () => {
-  $('sizeVal').textContent = `${$('size').value}%`;
-  if (sizing) return;
-  sizing = setTimeout(() => {
-    sizing = null;
-    keep('size');
-  }, 80);
-});
-
-// Return keeps what has been typed, and Esc closes the window: a number still
+// Return keeps what has been typed, and Esc closes the window: what is still
 // being typed is kept too, as it would be on leaving the field any other way.
 document.addEventListener('keydown', (e) => {
   if (e.isComposing) return;
-  if (e.key === 'Enter' && e.target.type === 'number') keep(e.target.id);
-  if (e.key === 'Escape') {
-    if (e.target.type === 'number') keep(e.target.id);
-    window.close();
-  }
+  const typed = ['number', 'text', 'range'].includes(e.target.type);
+  if (settings && (e.key === 'Enter' || e.key === 'Escape') && typed) keep(e.target.id);
+  if (e.key === 'Escape') window.close();
 });
 
-window.stoplight.getSettings().then((s) => {
+// ------------------------------------------------------------------- beginning
+
+if (window.stoplight.onSettings) {
+  window.stoplight.onSettings((s) => {
+    if (saving) missed = true;
+    else if (settings) show(Object.assign({}, settings, s));
+  });
+}
+
+window.stoplight.getSettings().then(async (s) => {
   show(s);
-  window.stoplight.settingsHeight(Math.ceil(document.querySelector('main').getBoundingClientRect().height));
+  await document.fonts.load('13px Inter').catch(() => {});
+  ready = true;
+  measure();
+  new ResizeObserver(measure).observe($('groups'));
 });

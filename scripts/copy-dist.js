@@ -9,6 +9,7 @@ const os = require('os');
 const path = require('path');
 
 const { version } = require('../package.json');
+const { NAME: HASH_NAME, sourcesHash } = require('./sources-hash');
 const src = path.join(os.homedir(), '.claude-stoplight', 'build');
 const dest = path.join(__dirname, '..', 'dist');
 
@@ -26,6 +27,9 @@ for (const name of fs.readdirSync(src)) {
     console.log(`copied ${name} -> dist/`);
   }
 }
+// which sources this build is of, for the release to check (sources-hash.js)
+fs.writeFileSync(path.join(dest, HASH_NAME), `${sourcesHash()}\n`);
+console.log(`wrote dist/${HASH_NAME}`);
 for (const dir of [dest, src]) {
   for (const name of fs.readdirSync(dir)) {
     if (isInstaller(name) && !isCurrent(name)) {

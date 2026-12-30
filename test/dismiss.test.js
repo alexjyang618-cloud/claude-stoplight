@@ -59,3 +59,26 @@ test('a removed session stays off while its subagents finish, unless one needs t
   assert.equal(dismiss.wakes('PermissionRequest', from, blocked), true);
   assert.equal(dismiss.wakes('UserPromptSubmit', { prompt: 'go on' }, blocked), true);
 });
+
+test('a session that has sat unused long enough is put away; one with something to show never is', () => {
+  const HOUR = 60 * 60 * 1000;
+  const now = Date.UTC(2026, 11, 30, 12, 0, 0);
+  const s = (extra) => Object.assign({ state: 'ready', since: now - 5 * HOUR, lastEvent: now - 5 * HOUR, unreadAt: null, bg: null, registryOnly: false }, extra);
+  const all = new Map([
+    ['idle', s()],
+    ['used lately', s({ lastEvent: now - 10 * 60 * 1000 })],
+    ['working', s({ state: 'working' })],
+    ['waiting', s({ state: 'permission' })],
+    ['not looked at', s({ unreadAt: now - 5 * HOUR })],
+    ['a server running', s({ bg: ['npm run dev'] })],
+    // found a minute ago, in Claude Code's list as idle since yesterday
+    ['found idle', s({ registryOnly: true, since: now - 30 * HOUR, lastEvent: now - 60 * 1000 })],
+    ['found fresh', s({ registryOnly: true, since: now - 60 * 1000, lastEvent: now - 60 * 1000 })],
+  ]);
+  assert.deepEqual(dismiss.idle(all, 4, now), ['idle', 'found idle']);
+  assert.deepEqual(dismiss.idle(all, 6, now), ['found idle']);
+  // never, unless asked
+  assert.deepEqual(dismiss.idle(all, 0, now), []);
+  assert.deepEqual(dismiss.idle(all, undefined, now), []);
+  assert.deepEqual(dismiss.idle(new Map(), 4, now), []);
+});
