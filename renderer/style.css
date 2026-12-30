@@ -705,6 +705,10 @@ td {
   height: 20px;
 }
 
+/* (why a request has no buttons, and then the request) */
+#plate .note + .whole {
+  margin-top: 6px;
+}
 /* a line that says what the lines under it are */
 #plate .head {
   display: flex;

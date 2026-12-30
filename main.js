@@ -2617,14 +2617,13 @@ function toggleHooks(interactive) {
 function buildMenu() {
   const list = sessionList();
   const running = list.slice(0, MENU_SESSIONS).map((v) => ({
-    // (after a tab, Windows sets the rest at the far side, as it does a menu's keys)
-    label: `${menuText(v.label)}\t${stateWord(v)}`,
+    label: `${menuText(v.label)} · ${stateWord(v)}`,
     click: () => goToSession(v.id),
   }));
   if (list.length > MENU_SESSIONS) running.push({ label: `and ${list.length - MENU_SESSIONS} more`, enabled: false });
   const recent = ended
     .filter((e) => !sessions.has(e.id))
-    .map((e) => ({ label: `${menuText(e.label)}\t${ago(e.at)}`, click: () => resumeSession(e.id, e.cwd) }));
+    .map((e) => ({ label: `${menuText(e.label)} · ${ago(e.at)}`, click: () => resumeSession(e.id, e.cwd) }));
   return Menu.buildFromTemplate([
     { label: `Clawd v${app.getVersion()}`, enabled: false },
     { type: 'separator' },

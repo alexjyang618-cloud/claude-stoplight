@@ -550,7 +550,8 @@ function sessionPlate(s, now) {
   if (s.wait && r && r.doing.scrollWidth > r.doing.clientWidth) out.push(section(el('div', 'full', w.doing)));
   const full = s.wait && (s.wait.full || s.wait.subject);
   if (s.wait && r && (s.wait.more || (full && (full !== s.wait.subject || r.ask.scrollHeight > r.ask.clientHeight + 1)))) {
-    out.push(section(full && el('div', 'whole', unbroken(full)), s.wait.more && el('div', 'note', 'Too long to show in full. Answer it in its own window.')));
+    // (why it has no buttons comes first: the rest may run to pages)
+    out.push(section(s.wait.more && el('div', 'note', 'Too long to show in full. Answer it in its own window.'), full && el('div', 'whole', unbroken(full))));
   }
   // what the yes that holds from now on would add
   if (s.wait && s.wait.always && !s.wait.more) out.push(section(head('Always allow'), el('div', 'full', unbroken(s.wait.always))));
