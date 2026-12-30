@@ -131,3 +131,46 @@ test('the trial payload carries its nonce and no usage', () => {
   assert.equal(p.rate_limits, undefined);
   assert.equal(p.workspace.current_dir, 'C:\\Users\\x');
 });
+
+test('asked to show the figures, ours prints what the widget answers; turning that on or off rewrites it', () => {
+  const shown = sl.plan({}, ctx({ show: true }));
+  assert.equal(shown.kind, 'plain');
+  assert.equal(shown.statusLine.command, 'curl.exe -s -m 1 -X POST --data-binary "@-" http://127.0.0.1:47615/claude-stoplight/statusline/shown ; exit 0');
+  assert.ok(sl.isOurs(shown.statusLine));
+  assert.equal(sl.plan({ statusLine: shown.statusLine }, ctx({ show: true })).current, true);
+  const back = sl.plan({ statusLine: shown.statusLine }, ctx());
+  assert.equal(back.kind, 'plain');
+  assert.equal(back.current, false);
+  assert.doesNotMatch(back.statusLine.command, /shown/);
+  // a status line of the user's own is theirs to show: nothing of ours is added to it
+  const theirs = { statusLine: { type: 'command', command: 'node status.js' } };
+  assert.equal(sl.plan(theirs, ctx({ show: true })).kind, 'wrap');
+  // and removing ours takes this one out like the other
+  const settings = { statusLine: shown.statusLine };
+  assert.equal(sl.remove(settings, null), true);
+  assert.equal('statusLine' in settings, false);
+});
+
+test('the line shown: each limit and the context, plainly while there is room', () => {
+  const now = Date.UTC(2026, 11, 30, 12, 0, 0);
+  const bars = [
+    { key: 'session', label: '5h', percent: 42, resetsAt: now + 2 * 3600e3 },
+    { key: 'weekly', label: 'Week', percent: 61, resetsAt: now + 3 * 86400e3 },
+  ];
+  assert.equal(sl.line({ bars, context: 37, now }), '5h 42% \u00b7 Week 61% \u00b7 context 37%');
+  assert.equal(sl.line({ bars, context: null, now }), '5h 42% \u00b7 Week 61%');
+  assert.equal(sl.line({ bars: [], context: null, now }), '');
+  assert.equal(sl.line({ bars: null, context: 5, now }), 'context 5%');
+});
+
+test('a limit nearly used up is coloured and says when it resets; one that has reset reads zero', () => {
+  const now = Date.UTC(2026, 11, 30, 12, 0, 0);
+  const near = [{ key: 'session', label: '5h', percent: 83, resetsAt: now + 40 * 60e3 }];
+  assert.equal(sl.line({ bars: near, context: null, now }), '\x1b[33m5h 83% (resets in 40m)\x1b[0m');
+  assert.equal(sl.line({ bars: near, context: null, now, colour: false }), '5h 83% (resets in 40m)');
+  const out = [{ key: 'weekly', label: 'Week', percent: 99, resetsAt: now + 26 * 3600e3 }];
+  assert.equal(sl.line({ bars: out, context: 96, now }), '\x1b[31mWeek 99% (resets in 1d 2h)\x1b[0m \u00b7 \x1b[31mcontext 96%\x1b[0m');
+  assert.equal(sl.line({ bars: [{ key: 'session', label: '5h', percent: 99, resetsAt: now - 1 }], context: null, now }), '5h 0%');
+  // with no reset time there is none to give
+  assert.equal(sl.line({ bars: [{ key: 'session', label: '5h', percent: 90, resetsAt: null }], context: null, now, colour: false }), '5h 90%');
+});

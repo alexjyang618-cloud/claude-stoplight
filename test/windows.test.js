@@ -107,3 +107,23 @@ test('on Windows, a real console window is found from the process in it', { skip
     console.close();
   }
 });
+
+test('a full-screen window covers its display exactly; the desktop, our own and an overhanging one are not', () => {
+  const display = { left: 0, top: 0, right: 1920, bottom: 1200 };
+  const front = (extra) => Object.assign({ pid: 500, cls: 'Chrome_WidgetWin_1', visible: true, rect: { ...display }, display }, extra);
+  assert.equal(W.isFullscreen(front(), 9), true);
+  // on a second display, to the left of the first
+  const left = { left: -1920, top: 0, right: 0, bottom: 1080 };
+  assert.equal(W.isFullscreen(front({ rect: { ...left }, display: left }), 9), true);
+  // as large as it can be, the taskbar hidden: it overhangs by its border
+  assert.equal(W.isFullscreen(front({ rect: { left: -8, top: -8, right: 1928, bottom: 1208 } }), 9), false);
+  // an ordinary window, and one that leaves the taskbar showing
+  assert.equal(W.isFullscreen(front({ rect: { left: 100, top: 100, right: 900, bottom: 700 } }), 9), false);
+  assert.equal(W.isFullscreen(front({ rect: { left: 0, top: 0, right: 1920, bottom: 1152 } }), 9), false);
+  assert.equal(W.isFullscreen(front({ cls: 'Progman' }), 9), false);
+  assert.equal(W.isFullscreen(front({ cls: 'WorkerW' }), 9), false);
+  assert.equal(W.isFullscreen(front({ pid: 9 }), 9), false);
+  assert.equal(W.isFullscreen(front({ visible: false }), 9), false);
+  assert.equal(W.isFullscreen(null, 9), false);
+  assert.equal(W.isFullscreen(front({ rect: { left: 0, top: 0, right: 0, bottom: 0 }, display: { left: 0, top: 0, right: 0, bottom: 0 } }), 9), false);
+});

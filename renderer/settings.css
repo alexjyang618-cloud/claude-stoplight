@@ -1,6 +1,6 @@
-/* The settings window: the widget's own material and type (tokens.css), laid
-   out as a list. What a setting is stands on the left, its control on the
-   right, and all the controls end on one line. */
+/* The settings window: the widget's own material and type (tokens.css), in two
+   parts. The groups are listed on the left, and the chosen one is on the right:
+   what a setting is, then its control, and all the controls end on one line. */
 
 body {
   background: var(--shell);
@@ -8,40 +8,123 @@ body {
   font: 400 13px/18px var(--font);
   user-select: none;
   cursor: default;
+  overflow: hidden;
 }
 
 main {
-  padding: 20px 24px 18px;
+  display: grid;
+  grid-template-columns: 150px minmax(0, 1fr);
+  height: 100vh;
 }
 
-h2 {
-  font-size: 13px;
+button {
+  font: inherit;
+  color: var(--ink);
+  background: transparent;
+  border: 0;
+  cursor: default;
+}
+
+/* ---------------------------------------------------------------- the groups */
+
+/* Each name is the full width of its side and touches the next, and the chosen
+   one is marked as the widget marks the row under the pointer. The first stands
+   level with the first setting beside it. */
+#nav {
+  padding: 12px 0;
+  border-right: 1px solid var(--line);
+}
+#nav button {
+  display: block;
+  width: 100%;
+  height: 34px;
+  padding: 0 16px 0 20px;
+  text-align: left;
+}
+#nav button:hover {
+  background: var(--press);
+}
+#nav button[aria-selected='true'] {
+  background: var(--press);
   font-weight: 650;
-  line-height: 18px;
-  padding-bottom: 7px;
-  border-bottom: 1px solid var(--ink);
+}
+#nav button:focus-visible {
+  outline-offset: -2px;
+}
+
+/* On a display too short for the window this side scrolls. The bar's width is
+   always kept for it, so that nothing moves aside when it comes. */
+#pane {
+  overflow: hidden auto;
+  scrollbar-gutter: stable;
+  overscroll-behavior: contain;
+}
+#pane::-webkit-scrollbar {
+  width: 5px;
+}
+#pane::-webkit-scrollbar-thumb {
+  background: var(--edge);
+}
+
+/* All the groups lie in one place, and only the chosen one is seen (and only
+   that one can be reached from the keyboard). So the place is always as large
+   as the largest of them, and the window keeps its size from one to the next. */
+#groups {
+  display: grid;
+  padding: 10px 19px 10px 24px;
 }
 section {
-  margin-bottom: 22px;
+  grid-area: 1 / 1;
+  min-width: 0;
+  visibility: hidden;
 }
+section.shown {
+  visibility: visible;
+}
+
+/* --------------------------------------------------------------------- a row */
 
 .row {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 24px;
-  min-height: 39px;
-  padding: 8px 0;
-  border-bottom: 1px solid var(--line);
+  min-height: 42px;
+  padding: 10px 0;
+}
+.row + .row {
+  border-top: 1px solid var(--line);
 }
 .text {
   min-width: 0;
+}
+strong {
+  font-weight: 650;
 }
 small {
   display: block;
   color: var(--ink-2);
   font-size: 12px;
   line-height: 16px;
+  text-wrap: balance; /* no last word left on a line of its own */
+}
+/* something to be put right; the words say so too */
+.warn {
+  color: var(--amber-ink);
+}
+/* What a button has to say takes the place of the note for a moment. The note
+   keeps its room meanwhile, so nothing below it moves. */
+.note {
+  display: grid;
+}
+.note > * {
+  grid-area: 1 / 1;
+}
+.note:has(.said:not(:empty)) > :not(.said) {
+  visibility: hidden;
+}
+.said {
+  color: var(--ink);
 }
 .control {
   flex: none;
@@ -50,9 +133,24 @@ small {
   gap: 8px;
   color: var(--ink-2);
 }
-.row:has(input:disabled) {
+/* (a control is taller than a line of text: a row with one is not) */
+.row > .control,
+.row > button {
+  margin-block: -2px;
+}
+/* (what is in the row, and not the rule above it) */
+.row:has(input:disabled) > * {
   opacity: 0.45;
 }
+/* a control as wide as the row goes under its name */
+.row.under {
+  display: block;
+}
+.row.under > .control {
+  margin: 8px 0 0;
+}
+
+/* -------------------------------------------------------------- the controls */
 
 input {
   accent-color: var(--ink);
@@ -104,24 +202,44 @@ output {
   font-variant-numeric: tabular-nums;
 }
 
-input[type='number'] {
-  width: 68px;
+input[type='number'],
+input[type='text'] {
   height: 26px;
   padding: 0 8px;
-  text-align: right;
-  font-variant-numeric: tabular-nums;
   background: transparent;
   border: 1px solid var(--edge);
   border-radius: 3px;
 }
+input[type='number'] {
+  width: 68px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
 input[type='number']::-webkit-inner-spin-button {
   display: none;
 }
-input[type='number']:hover {
+input[type='text'] {
+  flex: 1;
+  min-width: 0;
+  user-select: text;
+}
+input[type='number'],
+input[type='text'] {
+  cursor: text;
+}
+input::placeholder {
+  color: var(--ink-2);
+  opacity: 1;
+}
+input[type='number']:enabled:hover,
+input[type='text']:hover {
   border-color: var(--ink-2);
 }
-input[type='number']:invalid {
-  border-color: var(--red);
+/* wrong: red, and a heavier line for whoever cannot see that it is */
+input[type='number']:enabled:invalid,
+input[type='text'][aria-invalid='true'] {
+  border: 2px solid var(--red);
+  padding: 0 7px;
 }
 
 input:focus-visible,
@@ -130,15 +248,64 @@ button:focus-visible {
   outline-offset: 2px;
 }
 
+/* the widget's own buttons: this is its Deny */
+.act,
+#theme button {
+  flex: none;
+  height: 26px;
+  padding: 0 14px;
+  border: 1px solid var(--edge);
+  border-radius: 3px;
+  font: 500 12px/24px var(--font);
+  white-space: nowrap;
+}
+.act:hover {
+  border-color: var(--ink);
+}
+.act:active {
+  background: var(--track);
+}
+.act:disabled {
+  opacity: 0.45;
+  border-color: var(--edge);
+  background: transparent;
+}
+
+/* one choice of three: the buttons share their edges, and the chosen one is
+   filled, as the widget's Allow is */
+#theme {
+  gap: 0;
+}
+#theme button {
+  position: relative;
+  border-radius: 0;
+}
+#theme button + button {
+  margin-left: -1px;
+}
+#theme button:first-child {
+  border-radius: 3px 0 0 3px;
+}
+#theme button:last-child {
+  border-radius: 0 3px 3px 0;
+}
+#theme button:hover {
+  z-index: 1;
+  border-color: var(--ink);
+}
+#theme button[aria-checked='true'] {
+  z-index: 2;
+  background: var(--ink);
+  border-color: var(--ink);
+  color: var(--shell);
+}
+
 /* the keys of a shortcut, as they are; pressed, it waits for others */
 #shortcut {
   flex: none;
   min-width: 118px;
   height: 26px;
   padding: 0 10px;
-  font: inherit;
-  color: var(--ink);
-  background: transparent;
   border: 1px solid var(--edge);
   border-radius: 3px;
 }
@@ -150,15 +317,66 @@ button:focus-visible {
   color: var(--ink-2);
 }
 
-#version {
-  color: var(--ink-2);
-  font-size: 12px;
-}
+/* ------------------------------------------------------------- high contrast */
 
 @media (prefers-contrast: more) {
   small,
+  .warn,
   .control,
-  #version {
+  #shortcut.waiting,
+  input::placeholder {
     color: var(--ink);
+  }
+}
+
+/* Under a Windows contrast theme the colours are the user's own, and fills made
+   of ours are taken away: what is on or chosen is filled with theirs. */
+@media (forced-colors: active) {
+  #nav button[aria-selected='true'],
+  #theme button[aria-checked='true'] {
+    forced-color-adjust: none;
+    background: Highlight;
+    border-color: Highlight;
+    color: HighlightText;
+  }
+  #nav button[aria-selected='true']:focus-visible {
+    outline-color: HighlightText;
+    outline-offset: -4px;
+  }
+  input[type='checkbox'],
+  input[type='range'] {
+    forced-color-adjust: none;
+    border-color: CanvasText;
+    outline-color: Highlight;
+  }
+  input[type='checkbox']:checked,
+  .row:hover input[type='checkbox']:not(:disabled) {
+    border-color: Highlight;
+  }
+  input[type='checkbox']:checked::before {
+    background: Highlight;
+  }
+  input[type='range'] {
+    background-image: linear-gradient(CanvasText, CanvasText);
+  }
+  input[type='range']::-webkit-slider-thumb {
+    background: Highlight;
+  }
+  #pane::-webkit-scrollbar-thumb {
+    background: CanvasText;
+  }
+  /* what cannot be used has a colour of its own there */
+  .row:has(input:disabled) > *,
+  .act:disabled {
+    opacity: 1;
+    color: GrayText;
+  }
+  .row:has(input:disabled) :is(small, .control, input),
+  .act:disabled {
+    color: GrayText;
+    border-color: GrayText;
+  }
+  .row input[type='checkbox']:disabled:checked::before {
+    background: GrayText;
   }
 }

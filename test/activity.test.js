@@ -210,3 +210,204 @@ test('the books survive a restart, and bad ones are read again', async (t) => {
   await activity.refresh(partial, { root, now: NOW });
   assert.equal(windows(partial)['24h'].tokens, 4123);
 });
+
+// days that start at midnight UTC, so these do not depend on where the tests run
+const utcDay = (ms) => Math.floor(ms / DAY) * DAY;
+const model = (id) => ({ message: { id: `msg_${Math.random()}`, model: id, usage: { input_tokens: 1 } } });
+// a reply that names its model, with all its tokens sent
+function by(id, modelId, tokens, { ago = HOUR, session = 'sess-a', extra = {} } = {}) {
+  const line = JSON.parse(reply(id, ago, [tokens, 0, 0, 0], session, extra));
+  line.message.model = modelId;
+  return JSON.stringify(line);
+}
+const read = async (root, state = activity.createState()) => {
+  await activity.refresh(state, { root, now: NOW });
+  return state;
+};
+const sum = (state, dayStart = utcDay) => activity.summary(state, NOW, { dayStart });
+
+test('books written by the old version are thrown away and every transcript read again', async (t) => {
+  const root = scratch(t);
+  const file = put(root, 'p/a.jsonl', [reply('1', HOUR, [100, 0, 0, 0])]);
+  const st = fs.statSync(file);
+  const old = {
+    version: 1,
+    scannedAt: NOW - HOUR,
+    files: { [file]: { size: st.size, mtimeMs: st.mtimeMs, offset: st.size, sessions: ['sess-a'], entries: [['k', 1, 1, 1, 1, 1, 0]] } },
+  };
+  const state = activity.restore(old, NOW);
+  assert.deepEqual(state, activity.createState());
+  const r = await activity.refresh(state, { root, now: NOW });
+  assert.equal(r.read, st.size);
+  assert.equal(activity.serialize(state).version, 2);
+});
+
+test('the model and the folder of a reply are taken down', async (t) => {
+  const e = activity.entryOf(JSON.parse(by('1', 'claude-opus-5-6', 1, { extra: { cwd: 'C:\\dev\\alpha' } })));
+  assert.equal(e.model, 'claude-opus-5-6');
+  assert.equal(e.cwd, 'C:\\dev\\alpha');
+  const bare = activity.entryOf(JSON.parse(reply('2', HOUR, [1, 0, 0, 0])));
+  assert.deepEqual([bare.model, bare.cwd], ['', '']);
+  assert.equal(activity.entryOf({ type: 'assistant', timestamp: new Date(NOW).toISOString(), ...model('<synthetic>') }).model, '');
+  assert.equal(activity.entryOf({ type: 'assistant', timestamp: new Date(NOW).toISOString(), cwd: 7, ...model(7) }).model, '');
+
+  const root = scratch(t);
+  const file = put(root, 'p/a.jsonl', [
+    by('a', 'claude-opus-5-6', 1, { extra: { cwd: 'C:\\dev\\alpha' } }),
+    by('b', '<synthetic>', 1, { extra: { cwd: 'C:\\dev\\alpha\\deeper' } }),
+  ]);
+  const rec = (await read(root)).files[file];
+  assert.deepEqual(rec.models, ['claude-opus-5-6', '']);
+  assert.equal(rec.cwd, 'C:\\dev\\alpha'); // the first one seen, and kept
+  assert.deepEqual(rec.entries.map((row) => [row.length, row[7]]), [[8, 0], [8, 1]]);
+});
+
+test('a sidechain does not say which folder a transcript is in', async (t) => {
+  const root = scratch(t);
+  const file = put(root, 'p/a.jsonl', [
+    by('s', 'claude-opus-5-6', 1, { extra: { isSidechain: true, cwd: 'C:\\dev\\elsewhere' } }),
+    by('m', 'claude-opus-5-6', 1, { extra: { cwd: 'C:\\dev\\alpha' } }),
+  ]);
+  assert.equal((await read(root)).files[file].cwd, 'C:\\dev\\alpha');
+});
+
+test('the last 14 days one by one, and today', async (t) => {
+  const root = scratch(t);
+  const midnight = 12 * HOUR; // how long ago today began
+  put(root, 'p/a.jsonl', [
+    reply('now', HOUR, [1, 0, 0, 0]),
+    reply('start', midnight, [10, 0, 0, 0]), // exactly at today's start
+    reply('before', midnight + MIN, [100, 0, 0, 0], 'sess-b'),
+    reply('far', midnight + 13 * DAY, [1000, 0, 0, 0]), // the first of the 14
+    reply('gone', midnight + 13 * DAY + MIN, [5000, 0, 0, 0]),
+  ]);
+  put(root, 'p/b.jsonl', [reply('now', HOUR, [1, 0, 0, 0]), reply('more', HOUR, [2, 0, 0, 0], 'sess-c')]);
+  const state = await read(root);
+  const s = sum(state);
+  assert.equal(s.days.length, 14);
+  assert.deepEqual(s.days.map((d) => d.at), Array.from({ length: 14 }, (_, i) => utcDay(NOW) - (13 - i) * DAY));
+  assert.deepEqual(s.days.map((d) => d.tokens), [1000, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 100, 13]);
+  assert.deepEqual(s.today, { tokens: 13, sessions: 2 });
+
+  // days that begin at six in the morning, one of them 23 hours long
+  const six = utcDay(NOW) + 6 * HOUR;
+  const starts = [six, six - 23 * HOUR];
+  while (starts.length < 15) starts.push(starts[starts.length - 1] - DAY);
+  const custom = sum(state, (ms) => starts.find((at) => at <= ms));
+  assert.deepEqual(custom.days.map((d) => d.at), starts.slice(0, 14).reverse());
+  assert.deepEqual(custom.today, { tokens: 3, sessions: 2 }); // the reply at midnight was yesterday's
+  assert.equal(custom.days[12].tokens, 10 + 100);
+});
+
+test('days start at local midnight unless told otherwise', () => {
+  const days = activity.summary(activity.createState(), NOW).days;
+  const today = new Date(NOW);
+  days.forEach((d, i) => {
+    assert.equal(d.at, new Date(today.getFullYear(), today.getMonth(), today.getDate() - 13 + i).getTime());
+    assert.equal(d.tokens, 0);
+  });
+});
+
+test('models over the last 7 days, by the name they go by', async (t) => {
+  const root = scratch(t);
+  put(root, 'p/a.jsonl', [
+    by('1', 'claude-opus-5-6', 50),
+    by('2', 'claude-opus-5-6-20261001', 25), // the same model by name
+    by('3', 'claude-sonnet-5-6', 100),
+    by('4', '<synthetic>', 5),
+    by('5', 'claude-haiku-5-5', 900, { ago: 8 * DAY }),
+  ]);
+  put(root, 'p/b.jsonl', [by('3', 'claude-sonnet-5-6', 100)]);
+  const state = await read(root);
+  assert.deepEqual(sum(state).models, [
+    { name: 'Sonnet 5.6', tokens: 100 },
+    { name: 'Opus 5.6', tokens: 75 },
+    { name: 'Unknown', tokens: 5 },
+  ]);
+
+  // a fourth still has its own line; a fifth folds the smallest together
+  put(root, 'p/c.jsonl', [by('6', 'claude-haiku-5-5', 60)]);
+  await read(root, state);
+  assert.deepEqual(sum(state).models.map((m) => m.name), ['Sonnet 5.6', 'Opus 5.6', 'Haiku 5.5', 'Unknown']);
+  put(root, 'p/d.jsonl', [by('7', 'claude-fable-5-2', 1)]);
+  await read(root, state);
+  assert.deepEqual(sum(state).models, [
+    { name: 'Sonnet 5.6', tokens: 100 },
+    { name: 'Opus 5.6', tokens: 75 },
+    { name: 'Haiku 5.5', tokens: 60 },
+    { name: 'Other', tokens: 6 },
+  ]);
+});
+
+test('the folders that used most over the last 7 days', async (t) => {
+  const root = scratch(t);
+  const at = (cwd, extra = {}) => ({ extra: { cwd, ...extra } });
+  put(root, 'projects/C--dev-alpha/a.jsonl', [by('a', 'm', 100, at('C:\\dev\\Alpha'))]);
+  put(root, 'projects/C--dev-alpha/b.jsonl', [by('b', 'm', 50, { session: 'sess-b', ...at('c:\\dev\\alpha') })]);
+  put(root, 'projects/-home-beta/c.jsonl', [by('c', 'm', 120, { session: 'sess-c', ...at('/home/beta') })]);
+  put(root, 'projects/C--dev-gamma/d.jsonl', [by('d', 'm', 80, { session: 'sess-d' })]); // names no folder
+  put(root, 'projects/C--dev-delta/e.jsonl', [by('e', 'm', 70, at('C:\\dev\\delta'))]);
+  put(root, 'projects/C--dev-small/f.jsonl', [by('f', 'm', 1, at('C:\\dev\\small'))]);
+  put(root, 'projects/C--dev-old/g.jsonl', [by('g', 'm', 9000, { ago: 8 * DAY, ...at('C:\\dev\\old') })]);
+  const state = await read(root);
+  assert.deepEqual(sum(state).projects, [
+    { name: 'Alpha', cwd: 'C:\\dev\\Alpha', tokens: 150, sessions: 2 },
+    { name: 'beta', cwd: '/home/beta', tokens: 120, sessions: 1 },
+    { name: 'C--dev-gamma', cwd: '', tokens: 80, sessions: 1 },
+    { name: 'delta', cwd: 'C:\\dev\\delta', tokens: 70, sessions: 1 },
+  ]);
+});
+
+test("a subagent's replies belong to the folder of the session that started it", async (t) => {
+  const root = scratch(t);
+  const side = { extra: { isSidechain: true, cwd: 'C:\\dev\\alpha\\worktree' } };
+  put(root, 'projects/C--dev-alpha/s1.jsonl', [by('m', 'm', 10, { extra: { cwd: 'C:\\dev\\alpha' } })]);
+  put(root, 'projects/C--dev-alpha/s1/subagents/agent-1.jsonl', [by('s', 'm', 5, side)]);
+  put(root, 'projects/C--dev-alpha/s1/subagents/workflows/wf_1/agent-2.jsonl', [by('w', 'm', 2, side)]);
+  // with its session's transcript not on the books, the name it was filed under
+  put(root, 'projects/C--dev-beta/s2/subagents/agent-3.jsonl', [by('o', 'm', 1, side)]);
+  assert.deepEqual(sum(await read(path.join(root, 'projects'))).projects, [
+    { name: 'alpha', cwd: 'C:\\dev\\alpha', tokens: 17, sessions: 1 },
+    { name: 'C--dev-beta', cwd: '', tokens: 1, sessions: 1 },
+  ]);
+});
+
+test('what each session has used, a reply counted once', async (t) => {
+  const root = scratch(t);
+  put(root, 'p/a.jsonl', [reply('1', 20 * DAY, [1, 2, 3, 4]), reply('2', HOUR, [100, 0, 0, 0])]);
+  // resumed: the first session's reply is written down again
+  put(root, 'p/b.jsonl', [reply('2', HOUR, [100, 0, 0, 0]), reply('3', 2 * HOUR, [7, 0, 0, 0], 'sess-b')]);
+  put(root, 'p/c.jsonl', [reply('4', HOUR, [9, 0, 0, 0], 'sess-c')]);
+  const state = await read(root);
+  const totals = activity.sessionTotals(state, new Set(['sess-a', 'sess-b', 'sess-none']).values());
+  assert.deepEqual([...totals], [
+    ['sess-a', { tokens: 110, replies: 2, firstAt: NOW - 20 * DAY }],
+    ['sess-b', { tokens: 7, replies: 1, firstAt: NOW - 2 * HOUR }],
+  ]);
+  assert.equal(activity.sessionTotals(state, []).size, 0);
+});
+
+test('saved books of the new shape are taken back, and malformed ones are not', async (t) => {
+  const root = scratch(t);
+  const file = put(root, 'p/a.jsonl', [by('1', 'claude-opus-5-6', 5, { extra: { cwd: 'C:\\dev\\alpha' } })]);
+  const state = await read(root);
+  const saved = JSON.stringify(activity.serialize(state));
+  const good = activity.restore(JSON.parse(saved), NOW);
+  assert.deepEqual(good.files, state.files);
+  assert.deepEqual(sum(good), sum(state));
+  const spoils = [
+    (r) => r.entries[0].pop(),
+    (r) => r.entries[0].push(0),
+    (r) => (r.entries[0][7] = 1),
+    (r) => (r.entries[0][7] = -1),
+    (r) => delete r.models,
+    (r) => (r.models = [5]),
+    (r) => delete r.cwd,
+    (r) => (r.cwd = null),
+  ];
+  for (const spoil of spoils) {
+    const bad = JSON.parse(saved);
+    spoil(bad.files[file]);
+    assert.deepEqual(activity.restore(bad, NOW).files, {}, String(spoil));
+  }
+});

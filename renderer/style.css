@@ -120,15 +120,16 @@ td {
 
 /* --------------------------------------------------------------------- usage */
 
-/* Five columns, and the first starts where the sessions' names do. */
+/* Five columns, and the first starts where the sessions' names do. Each is as
+   wide as the most it can hold: a model's name, 100%, +99%, 23h 59m. */
 #usage {
   flex: none;
   padding: 14px 16px 12px 34px;
 }
 .gauge {
   display: grid;
-  grid-template-columns: 34px 1fr 31px 34px 50px;
-  column-gap: 8px;
+  grid-template-columns: 42px 1fr 36px 38px 50px;
+  column-gap: 6px;
   align-items: center;
   height: 20px;
   white-space: nowrap;
@@ -227,7 +228,6 @@ td {
   flex-direction: column;
   overflow-y: auto;
   overscroll-behavior: contain;
-  scroll-snap-type: y mandatory; /* always whole rows: app.js sets its height to so many */
 }
 /* the most urgent is always the one nearest the lamp */
 .b #list {
@@ -260,16 +260,13 @@ td {
   padding: 8px 16px 9px;
   white-space: nowrap;
   outline: none;
-  scroll-snap-align: end;
-}
-.t .row {
-  scroll-snap-align: start;
 }
 .row,
 .row * {
   cursor: pointer;
 }
 #usage.hot,
+#foot.hot,
 .row.hot {
   background: var(--press);
 }
@@ -708,7 +705,97 @@ td {
   height: 20px;
 }
 
-/* Reduce Motion: the panel is there or it is not */
+/* a line that says what the lines under it are */
+#plate .head {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  color: var(--ink-2);
+  white-space: nowrap;
+}
+#plate .head > :first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#plate .head > :last-child:not(:first-child) {
+  flex: none;
+  font-variant-numeric: tabular-nums;
+}
+#plate .head + .full,
+#plate .head + table {
+  margin-top: 2px;
+}
+/* what was asked and what was said: the start of each */
+#plate .few {
+  -webkit-line-clamp: 4;
+}
+#plate .full.sub {
+  color: var(--ink-2);
+}
+/* figures in two columns or three; a name that is too long gives way, a figure
+   never does (the name's column takes what the figures leave) */
+#plate .figures th {
+  width: 100%;
+  max-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#plate .figures td {
+  padding-left: 12px;
+  white-space: nowrap;
+}
+#plate .figures td + td {
+  color: var(--ink-2);
+}
+
+/* The tokens of each day as a bar, drawn in ink like everything else that is
+   not a call for attention: the days gone by in the second ink, today in the
+   first. */
+.bars {
+  display: flex;
+  align-items: flex-end;
+  gap: 3px;
+  height: 36px;
+  margin-top: 6px;
+  border-bottom: 1px solid var(--line);
+}
+.bars span {
+  flex: 1;
+  background: var(--ink-2);
+}
+.bars .now {
+  background: var(--ink);
+}
+.axis {
+  display: flex;
+  justify-content: space-between;
+  margin-top: 3px;
+  color: var(--ink-2);
+}
+
+/* A Windows contrast theme draws its own colours over backgrounds, and what is
+   drawn with nothing but a background (the bars, the dots) would be gone. */
+@media (forced-colors: active) {
+  .dot,
+  .scale::before,
+  .scale .fill,
+  .scale .over,
+  .scale .mark,
+  .bars span,
+  #thumb,
+  #light-dot,
+  #light-hand {
+    forced-color-adjust: none;
+  }
+  #usage.hot,
+  #foot.hot,
+  .row.hot {
+    outline: 1px solid Highlight;
+    outline-offset: -1px;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   #panel,
   #root.open #panel,

@@ -399,3 +399,62 @@ test('saved figures fill in what is older, and stand for an answer from the endp
   assert.equal(usage.applyCached(newer, saved), false);
   assert.equal(usage.applyCached(newer, null), false);
 });
+
+test('an account with a spend limit: the status line says how much of it is spent', () => {
+  const got = usage.fromStatusLine(
+    { rate_limits: { spend_limit: { used_percentage: 62.8, resets_at: 1740787200, used_usd: 314.123, limit_usd: 500, period: 'monthly' } } },
+    T0
+  );
+  assert.deepEqual(got.map((r) => [r.key, r.label, r.percent, r.usedUsd, r.limitUsd]), [['spend', 'Spend', 63, 314.12, 500]]);
+  const s = usage.createState();
+  usage.applyStatusLine(s, got, { now: T0, fresh: true, activeAt: T0 });
+  assert.deepEqual(usage.snapshot(s, T0).bars, [{ key: 'spend', label: 'Spend', percent: 63, resetsAt: 1740787200000, asOf: T0, usedUsd: 314.12, limitUsd: 500 }]);
+  // and it is kept through a restart
+  const back = usage.restore(JSON.parse(JSON.stringify(usage.serialize(s))), T0 + MIN);
+  assert.deepEqual(usage.snapshot(back, T0 + MIN).bars[0].usedUsd, 314.12);
+  // the others carry no such figures
+  assert.equal('usedUsd' in usage.snapshot(fresh(T0), T0).bars[0], false);
+});
+
+test('a model limit the endpoint no longer reports is let go of', () => {
+  const s = fresh(T0);
+  usage.onSuccess(s, T0, [{ key: 'model', label: 'Fable', percent: 91, resetsAt: T0 + 60 * MIN, asOf: T0, source: 'api' }]);
+  assert.equal(usage.snapshot(s, T0).bars.length, 3);
+  usage.onSuccess(s, T0 + 20 * MIN, [{ key: 'session', label: '5h', percent: 12, resetsAt: null, asOf: T0 + 20 * MIN, source: 'api' }]);
+  assert.deepEqual(usage.snapshot(s, T0 + 20 * MIN).bars.map((b) => b.key), ['session', 'weekly']);
+  // the same from the answer Claude Code saved, when that is the newer
+  const t = fresh(T0);
+  usage.onSuccess(t, T0, [{ key: 'model', label: 'Fable', percent: 91, resetsAt: null, asOf: T0, source: 'api' }]);
+  usage.applyCached(t, { at: T0 - MIN, readings: [] });
+  assert.equal(Boolean(t.readings.model), true);
+  usage.applyCached(t, { at: T0 + MIN, readings: [{ key: 'weekly', label: 'Week', percent: 30, resetsAt: null, asOf: T0 + MIN, source: 'api' }] });
+  assert.equal(Boolean(t.readings.model), false);
+});
+
+test('an account with no weekly window is not asked after it at every turn of the timer', () => {
+  const s = usage.createState();
+  usage.onSuccess(s, T0, [{ key: 'session', label: '5h', percent: 10, resetsAt: null, asOf: T0, source: 'api' }]);
+  usage.onAttempt(s, T0);
+  const ask = (at) => usage.decide(s, { now: at, reason: 'timer', token: 'tok', expired: false, active: true });
+  assert.equal(ask(T0 + 10 * MIN).fetch, false);
+  assert.equal(ask(T0 + usage.TIMER_AGE_MS + MIN).fetch, true);
+  // with nothing ever answered, the first request still goes out
+  assert.equal(usage.decide(usage.createState(), { now: T0, reason: 'startup', token: 'tok', expired: false, active: false }).fetch, true);
+});
+
+test('times from a clock that has since been put back hold nothing up', () => {
+  const ahead = T0 + 8 * 60 * MIN;
+  const s = fresh(ahead, { lastAttemptAt: ahead, retryAt: ahead + 100 * 60 * MIN, renewAt: ahead + 100 * 60 * MIN });
+  assert.equal(usage.decide(s, { now: T0, reason: 'hover', token: 'tok', expired: false, active: true }).fetch, false);
+  assert.equal(usage.settleClock(s, T0), true);
+  assert.equal(s.lastAttemptAt, 0);
+  assert.equal(s.lastOkAt, 0);
+  assert.equal(s.readings.session.asOf, T0);
+  assert.ok(s.retryAt <= T0 + 2 * 60 * MIN);
+  assert.ok(s.renewAt <= T0 + 6 * 60 * MIN);
+  // a wait that long is still a wait; with it over, the request goes out
+  s.retryAt = 0;
+  assert.equal(usage.decide(s, { now: T0, reason: 'hover', token: 'tok', expired: false, active: true }).fetch, true);
+  // nothing to do when the clock is as it was
+  assert.equal(usage.settleClock(fresh(T0), T0 + MIN), false);
+});

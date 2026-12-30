@@ -1,0 +1,104 @@
+const { test } = require('node:test');
+const assert = require('node:assert');
+
+const stats = require('../lib/stats');
+const sessions = require('../lib/sessions');
+
+const MIN = 60 * 1000;
+// (in the computer's own time, as the days are)
+const at = (day, hour, minute = 0) => new Date(2026, 11, day, hour, minute, 0).getTime();
+
+// a session taken through some hook events, noting each change as main.js does
+function play(state, events, s = null) {
+  for (const [when, event, payload] of events) {
+    const before = stats.mark(s);
+    const r = sessions.onEvent(s, event, Object.assign({ session_id: 'a' }, payload), when);
+    if (!r) continue;
+    s = r.session;
+    stats.note(state, before, s, when);
+  }
+  return s;
+}
+
+test('a finished turn is one more turn, and as long as it ran', () => {
+  const state = stats.createState();
+  play(state, [
+    [at(30, 9), 'UserPromptSubmit', { prompt: 'go' }],
+    [at(30, 9, 1), 'PreToolUse', { tool_name: 'Bash', tool_input: { command: 'npm test' } }],
+    [at(30, 9, 4), 'Stop', { background_tasks: [] }],
+  ]);
+  assert.deepStrictEqual(stats.summary(state, at(30, 10)).today, { turns: 1, workMs: 4 * MIN, waits: 0, waitMs: 0, errors: 0 });
+});
+
+test('a turn that ends in an error is an error, not a turn', () => {
+  const state = stats.createState();
+  play(state, [
+    [at(30, 9), 'UserPromptSubmit', { prompt: 'go' }],
+    [at(30, 9, 2), 'StopFailure', { error: 'rate_limit' }],
+  ]);
+  assert.deepStrictEqual(stats.summary(state, at(30, 10)).today, { turns: 0, workMs: 0, waits: 0, waitMs: 0, errors: 1 });
+});
+
+test('a wait is counted when it is over, with how long it was', () => {
+  const state = stats.createState();
+  const s = play(state, [
+    [at(30, 9), 'UserPromptSubmit', { prompt: 'go' }],
+    [at(30, 9, 1), 'PermissionRequest', { tool_name: 'Bash', tool_input: { command: 'npm publish' } }],
+  ]);
+  assert.strictEqual(stats.summary(state, at(30, 9, 2)).today.waits, 0);
+  play(state, [[at(30, 9, 3), 'PostToolUse', { tool_name: 'Bash', tool_input: { command: 'npm publish' } }]], s);
+  const today = stats.summary(state, at(30, 10)).today;
+  assert.strictEqual(today.waits, 1);
+  assert.strictEqual(today.waitMs, 2 * MIN);
+});
+
+test('nothing is counted for a change that is neither', () => {
+  const state = stats.createState();
+  const s = sessions.blank(at(30, 9));
+  assert.strictEqual(stats.note(state, stats.mark(s), s, at(30, 9)), false);
+  assert.strictEqual(stats.note(state, null, s, at(30, 9)), false);
+  // a result from before a restart is not a turn that has just ended
+  const old = Object.assign(sessions.blank(at(30, 9)), { unreadAt: at(30, 8) });
+  assert.strictEqual(stats.note(state, null, old, at(30, 9)), false);
+  assert.deepStrictEqual(state.days, {});
+});
+
+test('each day has its own figures, and the week is the seven that end today', () => {
+  const state = stats.createState();
+  for (const day of [22, 23, 24, 29, 30]) {
+    play(state, [
+      [at(day, 9), 'UserPromptSubmit', { prompt: 'go' }],
+      [at(day, 9, 10), 'Stop', { background_tasks: [] }],
+    ]);
+  }
+  const sum = stats.summary(state, at(30, 23));
+  assert.strictEqual(sum.today.turns, 1);
+  assert.strictEqual(sum.week.turns, 3); // the 24th, 29th and 30th
+  assert.strictEqual(sum.week.workMs, 30 * MIN);
+  assert.strictEqual(stats.summary(state, at(31, 1)).today.turns, 0);
+});
+
+test('a span no clock could mean is cut to a day', () => {
+  const state = stats.createState();
+  const s = Object.assign(sessions.blank(at(30, 9)), { unreadAt: at(30, 9), turnMs: 400 * 24 * 60 * MIN });
+  stats.note(state, null, s, at(30, 9));
+  assert.strictEqual(stats.summary(state, at(30, 9)).today.workMs, 24 * 60 * MIN);
+});
+
+test('the figures survive a restart; old days and nonsense do not', () => {
+  const state = stats.createState();
+  play(state, [
+    [at(30, 9), 'UserPromptSubmit', { prompt: 'go' }],
+    [at(30, 9, 4), 'Stop', { background_tasks: [] }],
+  ]);
+  state.days['2020-01-01'] = { turns: 9, workMs: 1, waits: 0, waitMs: 0, errors: 0 };
+  const saved = JSON.parse(JSON.stringify(stats.serialize(state)));
+  saved.days.nonsense = { turns: 1 };
+  saved.days['2026-12-29'] = { turns: 'many', workMs: -5, waits: 2.4 };
+  const back = stats.restore(saved, at(30, 12));
+  assert.deepStrictEqual(Object.keys(back.days).sort(), ['2026-12-29', '2026-12-30']);
+  assert.deepStrictEqual(back.days['2026-12-29'], { turns: 0, workMs: 0, waits: 2, waitMs: 0, errors: 0 });
+  assert.strictEqual(back.days['2026-12-30'].turns, 1);
+  assert.deepStrictEqual(stats.restore({ version: 99, days: saved.days }, at(30, 12)).days, {});
+  assert.deepStrictEqual(stats.restore(null, at(30, 12)).days, {});
+});
