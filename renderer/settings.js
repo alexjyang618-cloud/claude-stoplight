@@ -25,6 +25,7 @@ const FIELDS = {
   statusLineShow: 'statusLineShow',
   usageRenew: 'usageRenew',
   answer: 'answer',
+  idle: 'idleHours',
   prune: 'pruneHours',
   port: 'port',
 };

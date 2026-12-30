@@ -19,7 +19,9 @@
 
 **Notifications on your phone.** Give Clawd the address of an ntfy topic and each notification is posted there too. Off until you do. Snoozing is now for half an hour, an hour, four hours, or until tomorrow morning.
 
-**Resume a session that has ended**, from the tray menu: a terminal opens in its folder with Claude Code resuming it. A session's right-click menu opens its folder, copies its path, or copies the command that resumes it. The tray menu lists the sessions, with what each is doing.
+**Resume a session that has ended**, from the tray menu: a terminal opens in its folder with Claude Code resuming it. A session's right-click menu opens its folder, copies its path, or copies the command that resumes it. The tray menu lists the sessions, with what each is doing, and **Start a session in** opens a new one in a folder Claude Code has lately been used in.
+
+**Idle sessions can put themselves away.** Set a number of hours in **Settings → Sessions**, and a session nobody has used for that long leaves the list until it is used again. For the sessions the Claude app keeps open long after you are done with them. Off by default.
 
 **The usage figures in Claude Code's own status line**, if you want them there (*5h 42% · Week 61% · context 37%*). Off by default, and only when you have no status line of your own.
 

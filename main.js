@@ -77,6 +77,7 @@ const DEFAULTS = {
   pushUrl: '', // an ntfy address the notifications are posted to as well; '' for none (lib/push.js)
   theme: 'system', // light or dark with Windows, or one of them always
   hideFullscreen: false, // keep out of the way of a full-screen app, unless Claude needs the user
+  idleHours: 0, // put a session away once it has sat unused this long; 0 for never
 };
 const THEMES = ['system', 'light', 'dark'];
 
@@ -189,6 +190,7 @@ function loadConfig() {
   config.notifyUsage = config.notifyUsage !== false;
   config.statusLineShow = config.statusLineShow === true;
   config.hideFullscreen = config.hideFullscreen === true;
+  config.idleHours = clampInt(config.idleHours, 0, 168, DEFAULTS.idleHours);
   config.pushUrl = pushLib.addressOf(config.pushUrl) ? String(config.pushUrl).trim() : '';
   config.theme = THEMES.includes(config.theme) ? config.theme : DEFAULTS.theme;
   config.shortcut = shortcutOf(config.shortcut, DEFAULTS.shortcut);
@@ -445,6 +447,18 @@ function pruneSessions() {
     persistSessions();
     pushState();
   }
+  putAwayIdle();
+}
+
+// A session in the Claude app goes on reading Ready for as long as the app
+// keeps it open, however long ago its user was done with it. If they have said
+// how long is long enough, one that has sat unused that long is taken off the
+// widget as if by hand: it is back the moment it is put to use (lib/dismiss.js).
+// Never one with something still to show: a result not looked at, commands in
+// the background.
+function putAwayIdle() {
+  const idle = dismissLib.idle(sessions, config.idleHours, Date.now());
+  if (idle.length) removeSessions(idle);
 }
 
 // ---------------------------------------------------------------- hook events
@@ -1044,6 +1058,8 @@ function reconcileSessions() {
   if (changed) {
     persistSessions();
     pushState();
+    // (one found that has been idle too long already is not left up for a minute)
+    putAwayIdle();
   }
 }
 
@@ -1549,6 +1565,7 @@ function applySettings(next) {
   config.port = clampInt(next.port, 1024, 65535, was.port);
   config.sizePct = clampInt(next.sizePct, SIZE_MIN, SIZE_MAX, was.sizePct);
   config.pruneHours = clampInt(next.pruneHours, 1, 168, was.pruneHours);
+  config.idleHours = clampInt(next.idleHours, 0, 168, was.idleHours);
   config.notifyAfterSec = clampInt(next.notifyAfterSec, 0, 3600, was.notifyAfterSec);
   for (const key of ['statusLine', 'statusLineShow', 'usageRenew', 'dimIdle', 'clickThroughIdle', 'hideFullscreen', 'notify', 'notifySound', 'notifyDone', 'notifyUsage', 'answer']) {
     config[key] = flag(key, Boolean(was[key]));
@@ -1583,6 +1600,7 @@ function settingsForPage() {
     port: config.port,
     sizePct: config.sizePct,
     pruneHours: config.pruneHours,
+    idleHours: config.idleHours,
     dimIdle: !!config.dimIdle,
     clickThroughIdle: !!config.clickThroughIdle,
     hideFullscreen: !!config.hideFullscreen,
@@ -2565,15 +2583,16 @@ function popUp(menu) {
 let sessionMenuAt = 0; // when a session's own menu was last asked for
 
 // Take up a session that has ended where it left off: a terminal in its folder,
-// with Claude Code resuming it (lib/terminal.js).
+// with Claude Code resuming it (lib/terminal.js). With no id, a new session in
+// that folder.
 async function resumeSession(id, cwd) {
   let where = os.homedir();
   try {
     if (cwd && fs.statSync(cwd).isDirectory()) where = cwd;
   } catch {}
   const how = await terminalLib.open(id, where, spawn);
-  livenessLog(`resume ${String(id).slice(0, 8)}: ${how ? `opened with ${how}` : 'no terminal could be opened'}`);
-  if (!how) dialog.showErrorBox('Clawd', `No terminal could be opened. To resume the session yourself, run:\n\n${terminalLib.resumeCommand(id) || 'claude --resume'}`);
+  livenessLog(`${id === null ? 'start' : `resume ${String(id).slice(0, 8)}`}: ${how ? `opened with ${how}` : 'no terminal could be opened'}`);
+  if (!how) dialog.showErrorBox('Clawd', `No terminal could be opened. To do it yourself, open one in ${where} and run:\n\n${id === null ? 'claude' : terminalLib.resumeCommand(id) || 'claude --resume'}`);
 }
 
 // "5m ago", "3h ago", "2d ago"
@@ -2608,6 +2627,30 @@ function buildSessionMenu(id) {
 }
 
 const MENU_SESSIONS = 8; // as many as the tray menu lists
+const MENU_FOLDERS = 8; // and as many folders to start a session in
+
+// The folders Claude Code has lately been used in, likeliest first: those of
+// the sessions running, of those that have ended, and of the week's work.
+// Only ones that are still there, on this computer.
+function recentFolders() {
+  const seen = new Set();
+  const list = [];
+  const all = [...[...sessions.values()].map((s) => s.cwd), ...ended.map((e) => e.cwd), ...((activitySum && activitySum.summary.projects) || []).map((p) => p.cwd)];
+  for (const cwd of all) {
+    if (typeof cwd !== 'string' || !path.isAbsolute(cwd) || /^[\\/]{2}/.test(cwd) || renewal.isRunDir(cwd, RENEW_DIR, process.platform)) continue;
+    const key = path.resolve(cwd).toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    try {
+      if (!fs.statSync(cwd).isDirectory()) continue;
+    } catch {
+      continue;
+    }
+    list.push(cwd);
+    if (list.length >= MENU_FOLDERS) break;
+  }
+  return list;
+}
 
 // what a session is doing, in a word, for a menu
 function stateWord(v) {
@@ -2655,6 +2698,7 @@ function buildMenu() {
     click: () => goToSession(v.id),
   }));
   if (list.length > MENU_SESSIONS) running.push({ label: `and ${list.length - MENU_SESSIONS} more`, enabled: false });
+  const folders = recentFolders();
   const recent = ended
     .filter((e) => !sessions.has(e.id))
     .map((e) => ({ label: `${menuText(e.label)} · ${ago(e.at)}`, click: () => resumeSession(e.id, e.cwd) }));
@@ -2677,6 +2721,8 @@ function buildMenu() {
         },
     // sessions that have ended, to be taken up again where they left off
     ...(recent.length ? [{ label: 'Resume a session', submenu: recent }] : []),
+    // and a new one, in a folder Claude Code has lately been used in
+    ...(folders.length ? [{ label: 'Start a session in', submenu: folders.map((cwd) => ({ label: menuText(folderName(cwd) || cwd), click: () => resumeSession(null, cwd) })) }] : []),
     { type: 'separator' },
     // and bring back any that were removed by hand, if they are still running
     { label: 'Reset sessions (clear the lamp)', click: resetSessions },

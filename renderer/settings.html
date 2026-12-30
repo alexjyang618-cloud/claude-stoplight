@@ -139,6 +139,12 @@
             <input type="checkbox" id="answer" aria-labelledby="answer-name" aria-describedby="answer-note">
           </label>
           <label class="row">
+            <span class="text"><span id="idle-name">Put away idle sessions after</span>
+              <small id="idle-note">One nobody has used for this long leaves the list until it is used again. 0 for never.</small>
+            </span>
+            <span class="control"><input type="number" id="idle" min="0" max="168" aria-labelledby="idle-name idle-unit" aria-describedby="idle-note"> <span id="idle-unit">hours</span></span>
+          </label>
+          <label class="row">
             <span class="text"><span id="prune-name">Forget silent sessions after</span>
               <small id="prune-note">Only if its process cannot be found.</small>
             </span>

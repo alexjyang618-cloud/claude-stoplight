@@ -40,6 +40,15 @@ test("the folder's name is never part of a command", () => {
   }
 });
 
+test('with no session to resume, a new one is started in the folder', () => {
+  const list = terminal.launches(null, CWD, ENV);
+  assert.deepEqual(list.map((l) => l.args[l.args.length - 1]), ['set NoDefaultCurrentDirectoryInExePath=1&claude', 'set NoDefaultCurrentDirectoryInExePath=1&claude']);
+  assert.deepEqual(list[0].args.slice(0, 2), ['-d', CWD]);
+  // (no id at all is not the same as none to resume)
+  assert.deepEqual(terminal.launches(undefined, CWD, ENV), []);
+  assert.deepEqual(terminal.launches('', CWD, ENV), []);
+});
+
 test('nothing is run for an id or a folder that cannot be trusted, or with no Windows to be found', () => {
   assert.deepEqual(terminal.launches('x & calc', CWD, ENV), []);
   assert.deepEqual(terminal.launches(ID, 'relative\\folder', ENV), []);
