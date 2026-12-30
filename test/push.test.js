@@ -43,3 +43,10 @@ test('what is sent is one line and not endless, and never empty', () => {
   assert.equal(JSON.parse(push.request('https://ntfy.sh/t', {}).options.body).message, 'Clawd');
   assert.equal(push.request('nonsense', { title: 't', body: 'b' }), null);
 });
+
+test('a token given as a password with no name is sent; a sign-in that cannot be read is no address', () => {
+  const to = push.addressOf('https://:tk_abc123@ntfy.example.com/topic');
+  assert.equal(to.auth, `Basic ${Buffer.from(':tk_abc123').toString('base64')}`);
+  assert.equal(push.addressOf('https://alex:100%@ntfy.example.com/topic'), null);
+  assert.equal(push.request('https://alex:100%@ntfy.example.com/topic', { title: 't', body: 'b' }), null);
+});

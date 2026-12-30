@@ -305,7 +305,14 @@ function sessionLabels() {
 // What is known of a session beyond what its hooks say: what its status line
 // gave as its cost and the lines it has changed (a terminal session's only).
 const extras = new Map(); // session_id -> { cost, added, removed }
-const branchOf = gitLib.cached();
+// (looked for in the background: the list is sent again when one is found)
+let branchTimer = null;
+const branchOf = gitLib.watcher({
+  changed: () => {
+    clearTimeout(branchTimer);
+    branchTimer = setTimeout(pushState, 100);
+  },
+});
 // The tokens each has used, from the activity books: looked up again when the
 // books have been read, a session has come or gone, or a while has passed.
 const TOTALS_AGE_MS = 20 * 1000;
@@ -342,7 +349,12 @@ function react(type) {
 function pushState() {
   const lamp = sessionLib.lamp(sessions.values());
   if (win && !win.isDestroyed()) {
-    win.webContents.send('state', { lamp, sessions: sessionList() });
+    // (whatever a hook may have put in a session, the rest of this still runs)
+    try {
+      win.webContents.send('state', { lamp, sessions: sessionList() });
+    } catch (err) {
+      livenessLog(`state: could not be sent (${err && err.message})`);
+    }
   }
   if (tray) {
     const n = sessions.size;
@@ -559,7 +571,11 @@ function handleEvent(event, payload, ask) {
   // someone has typed something into it: it is a session worth remembering
   if (event === 'UserPromptSubmit' && s.asked) s.used = true;
   noteStats(before, s, now);
-  if (ended.some((e) => e.id === id)) ended = ended.filter((e) => e.id !== id); // taken up again
+  // taken up again: no longer one that has ended, and still one worth going back to
+  if (ended.some((e) => e.id === id)) {
+    ended = ended.filter((e) => e.id !== id);
+    s.used = true;
+  }
   if (!known) {
     sessions.set(id, s);
     if (reaped.has(id)) {
@@ -978,7 +994,8 @@ function reconcileSessions() {
       const before = statsLib.mark(s);
       sessionLib.correct(s, fix, now);
       livenessLog(`drift ${short} ${was} -> ${s.state} (registry ${rec.status}${rec.waitingFor ? `: ${rec.waitingFor}` : ''})`);
-      noteStats(before, s, now);
+      // (as of when Claude Code wrote it down, which may be from before the widget was started)
+      noteStats(before, s, Math.min(now, fix.since || now));
       changed = true;
     }
     if (passTime(id, s, rec, now)) changed = true;
@@ -1787,6 +1804,7 @@ function snooze(how) {
 let limitsMemory = limitsLib.createMemory();
 let limitsTimer = null;
 const limitsSaid = []; // the titles of the last few, for the scripted run to read
+const limitToasts = new Set();
 
 function checkLimits() {
   clearTimeout(limitsTimer);
@@ -1801,6 +1819,10 @@ function checkLimits() {
       const toast = new Notification({ title: a.title, body: a.body, icon: iconImage(), silent: !config.notifySound });
       toast.on('click', openPanel);
       toast.on('failed', (_e, err) => livenessLog(`notification failed: ${err}`));
+      // kept while it is up, so that a click on it is still heard
+      limitToasts.add(toast);
+      while (limitToasts.size > 12) limitToasts.delete(limitToasts.values().next().value);
+      toast.on('close', () => limitToasts.delete(toast));
       toast.show();
       sendToPhone({ title: a.title, body: a.body });
       limitsSaid.push(a.title);
@@ -2320,6 +2342,11 @@ const HOVER_LIVE_MS = 40; // following it over the panel, or on its way to an op
 
 function pollHover() {
   if (!win || win.isDestroyed() || hoverPaused) return;
+  // out of sight behind a full-screen app, it is not there to be pointed at
+  if (hiddenForFullscreen) {
+    pointer(-1000, -1000);
+    return;
+  }
   const p = screen.getCursorScreenPoint();
   const b = win.getBounds();
   pointer(p.x - b.x, p.y - b.y);
@@ -2540,7 +2567,10 @@ let sessionMenuAt = 0; // when a session's own menu was last asked for
 // Take up a session that has ended where it left off: a terminal in its folder,
 // with Claude Code resuming it (lib/terminal.js).
 async function resumeSession(id, cwd) {
-  const where = cwd && fs.existsSync(cwd) ? cwd : os.homedir();
+  let where = os.homedir();
+  try {
+    if (cwd && fs.statSync(cwd).isDirectory()) where = cwd;
+  } catch {}
   const how = await terminalLib.open(id, where, spawn);
   livenessLog(`resume ${String(id).slice(0, 8)}: ${how ? `opened with ${how}` : 'no terminal could be opened'}`);
   if (!how) dialog.showErrorBox('Clawd', `No terminal could be opened. To resume the session yourself, run:\n\n${terminalLib.resumeCommand(id) || 'claude --resume'}`);
@@ -2561,7 +2591,11 @@ const menuText = (s) => String(s).replace(/&/g, '&&');
 // else, so it is all within reach of the pointer.
 function buildSessionMenu(id) {
   const s = sessions.get(id);
-  const cwd = s && s.cwd && fs.existsSync(s.cwd) ? s.cwd : null;
+  // (a folder, and nothing else that could be opened by that name)
+  let cwd = null;
+  try {
+    if (s && s.cwd && fs.statSync(s.cwd).isDirectory()) cwd = s.cwd;
+  } catch {}
   const resume = terminalLib.resumeCommand(id);
   return Menu.buildFromTemplate([
     { label: 'Go to its window', click: () => goToSession(id) },
@@ -2670,6 +2704,7 @@ function buildMenu() {
 // keyboard, and for a widget set to let clicks through.
 function openPanel() {
   if (!win || win.isDestroyed()) return;
+  hiddenForFullscreen = false; // asked for, it is shown whatever is in front
   win.show();
   win.focus();
   win.webContents.send('toggle');

@@ -11,6 +11,7 @@ const { execFileSync } = require('child_process');
 
 const root = path.join(__dirname, '..');
 const { version, build } = require('../package.json');
+const { NAME: HASH_NAME, sourcesHash } = require('./sources-hash');
 const repo = `${build.publish.owner}/${build.publish.repo}`;
 const tag = `v${version}`;
 const dist = path.join(root, 'dist');
@@ -65,6 +66,17 @@ if (
   !describes('sha512', sha512)
 ) {
   fail(`dist/latest.yml does not match dist/${installer}. Run "npm run dist" again.`);
+}
+
+// The installer must be a build of the sources as they are now: one built
+// before the last change to them would be published under a tag that has that
+// change in it. The build wrote down which sources it was of.
+let built = '';
+try {
+  built = fs.readFileSync(path.join(dist, HASH_NAME), 'utf8').trim();
+} catch {}
+if (built !== sourcesHash()) {
+  fail(`dist/${installer} was not built from the sources as they are now. Run "npm run dist" again.`);
 }
 
 // On a developer's machine the build must be of a committed tree, or the

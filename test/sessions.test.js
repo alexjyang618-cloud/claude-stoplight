@@ -642,7 +642,7 @@ test('what Claude Code would offer as "always" is offered here, in words, and ha
   assert.strictEqual(S.view('a', s, 'a').wait.always, null);
 });
 
-test('only a rule that allows, or the mode that accepts edits, is offered as "always"', () => {
+test('only a rule that allows is offered as "always"', () => {
   const of = (...list) => S.alwaysOf({ permission_suggestions: list });
   assert.strictEqual(of(), null);
   assert.strictEqual(S.alwaysOf({}), null);
@@ -655,7 +655,8 @@ test('only a rule that allows, or the mode that accepts edits, is offered as "al
   assert.strictEqual(of({ type: 'addRules', rules: [], behavior: 'allow', destination: 'session' }), null);
   assert.strictEqual(of({ type: 'addRules', rules: [{ toolName: 'Bash', ruleContent: 'x'.repeat(400) }], behavior: 'allow', destination: 'session' }), null);
   assert.strictEqual(of({ type: 'addRules', rules: [{ toolName: 'Bash', ruleContent: 'a\nb' }], behavior: 'allow', destination: 'session' }), null);
-  assert.strictEqual(of({ type: 'setMode', mode: 'acceptEdits', destination: 'session' }).text, 'Any edit to a file for this session');
+  // (the mode that accepts edits lets through more than edits: it is not ours to offer)
+  assert.strictEqual(of({ type: 'setMode', mode: 'acceptEdits', destination: 'session' }), null);
   // the first that can be offered is the one
   const got = of({ type: 'setMode', mode: 'plan', destination: 'session' }, { type: 'addRules', rules: [{ toolName: 'Read' }, { toolName: 'mcp__github__get_issue' }], behavior: 'allow', destination: 'userSettings' });
   assert.strictEqual(got.text, 'Read, mcp__github__get_issue in every project');
@@ -667,4 +668,28 @@ test('a request that cannot be read in full is not offered as "always" either', 
   assert.strictEqual(S.view('a', s, 'a').wait.more, true);
   assert.strictEqual(S.view('a', s, 'a').wait.always, null);
   assert.strictEqual(S.alwaysFor(s, 'q1'), null);
+});
+
+test('a reason for stopping that is no reason we know is an API error, whatever it is called', () => {
+  for (const error of ['constructor', 'toString', '__proto__', 'something new', undefined, 42]) {
+    const s = S.onEvent(null, 'UserPromptSubmit', { session_id: 'a', prompt: 'go' }, T0).session;
+    S.onEvent(s, 'StopFailure', { session_id: 'a', error }, T0 + 5000);
+    assert.strictEqual(s.failure, 'API error', String(error));
+    // and it can be sent to the page as it is
+    structuredClone(S.view('a', s, 'a'));
+  }
+});
+
+test('a session restored with only its subagents at work does not count the time the widget was away as its turn', () => {
+  const s = S.onEvent(null, 'UserPromptSubmit', { session_id: 'a', prompt: 'go' }, T0).session;
+  S.onEvent(s, 'SubagentStart', { session_id: 'a', agent_id: 'a1', agent_type: 'Explore' }, T0 + 1000);
+  S.onEvent(s, 'Stop', { session_id: 'a', background_tasks: [{ id: 'a1', type: 'subagent', status: 'running' }] }, T0 + 2000);
+  const later = T0 + 11 * 60 * 60 * 1000;
+  const back = S.restore(JSON.parse(JSON.stringify(S.serialize(s))), later);
+  assert.strictEqual(back.state, 'working');
+  // nothing wakes it: the turn is over, and is not said to have taken eleven hours
+  const r = S.onTime(back, back.wakeBy + 1, false);
+  assert.ok(r);
+  assert.strictEqual(back.state, 'ready');
+  assert.strictEqual(back.turnMs, null);
 });

@@ -102,3 +102,22 @@ test('the figures survive a restart; old days and nonsense do not', () => {
   assert.deepStrictEqual(stats.restore({ version: 99, days: saved.days }, at(30, 12)).days, {});
   assert.deepStrictEqual(stats.restore(null, at(30, 12)).days, {});
 });
+
+test('a turn that stopped on an error is one error, however its subagents end', () => {
+  const state = stats.createState();
+  play(state, [
+    [at(30, 9), 'UserPromptSubmit', { prompt: 'go' }],
+    [at(30, 9, 1), 'SubagentStart', { agent_id: 'a1', agent_type: 'Explore' }],
+    [at(30, 9, 2), 'PostToolUse', { tool_name: 'Agent', tool_response: { agentId: 'a1', status: 'async_launched', description: 'look' } }],
+    [at(30, 9, 3), 'StopFailure', { error: 'rate_limit' }],
+    [at(30, 9, 5), 'SubagentStop', { agent_id: 'a1', agent_type: 'Explore' }],
+  ]);
+  // (the last subagent has ended: main.js lets the time pass, and the turn is finished)
+  const s = sessions.blank(at(30, 9));
+  const before = stats.mark(Object.assign({}, s, { failure: 'rate limit', unreadAt: at(30, 9, 3) }));
+  const after = Object.assign({}, s, { failure: 'rate limit', unreadAt: at(30, 9, 5) });
+  stats.note(state, before, after, at(30, 9, 5));
+  const today = stats.summary(state, at(30, 10)).today;
+  assert.strictEqual(today.errors, 1);
+  assert.strictEqual(today.turns, 0);
+});

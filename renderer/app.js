@@ -545,6 +545,9 @@ function sessionPlate(s, now) {
   const out = [];
   const r = rows.get(s.id);
   const w = words(s);
+  // What the yes that holds from now on would add: first, and all of it, so
+  // that it is in sight, to its last word, whenever its button is.
+  if (s.wait && s.wait.always && !s.wait.more) out.push(section(head('Always allow'), el('div', 'whole', unbroken(s.wait.always))));
   // what it is asking for: which tool and whose, when the row had no room for
   // all of that, and then all of it, when there is more than the row shows
   if (s.wait && r && r.doing.scrollWidth > r.doing.clientWidth) out.push(section(el('div', 'full', w.doing)));
@@ -553,8 +556,6 @@ function sessionPlate(s, now) {
     // (why it has no buttons comes first: the rest may run to pages)
     out.push(section(s.wait.more && el('div', 'note', 'Too long to show in full. Answer it in its own window.'), full && el('div', 'whole', unbroken(full))));
   }
-  // what the yes that holds from now on would add
-  if (s.wait && s.wait.always && !s.wait.more) out.push(section(head('Always allow'), el('div', 'full', unbroken(s.wait.always))));
   // the call it is on, in full, and how long that has taken
   if (!s.wait && s.state === 'working' && !s.compacting && s.tool && !(s.stopped && s.agents.length)) {
     out.push(section(item(s.tool, s.toolSince ? fmtDur(now - s.toolSince) : ''), s.subject && el('div', 'full sub', unbroken(s.subject))));
@@ -591,7 +592,7 @@ function sessionPlate(s, now) {
   if (s.tokens) about.push(['Tokens', fmtTokens(s.tokens)]);
   if (Number.isFinite(s.cost) && s.cost > 0) about.push(['Cost', fmtUsd(s.cost)]);
   if (s.added || s.removed) about.push(['Lines', `+${s.added || 0} \u2212${s.removed || 0}`]);
-  if (s.mode && MODES[s.mode]) about.push(['Mode', MODES[s.mode]]);
+  if (s.mode && Object.hasOwn(MODES, s.mode)) about.push(['Mode', MODES[s.mode]]);
   if (s.branch) about.push(['Branch', s.branch]);
   if (about.length) out.push(section(figures(about)));
   if (s.bg) out.push(section(head('In the background'), ...s.bg.slice(0, 5).map((b) => el('div', 'full', unbroken(b)))));
@@ -921,7 +922,7 @@ function sceneFor(now) {
   if (list.some((s) => s.wait)) return list.every((s) => !s.wait || s.wait.kind === 'question') ? 'question' : 'stop';
   // whatever the most recently active working session is doing
   const busy = list.filter((s) => s.state === 'working').sort((a, b) => b.lastEvent - a.lastEvent)[0];
-  if (busy) return busy.pose ? TOOL_SCENES[busy.pose] || 'work' : 'think';
+  if (busy) return busy.pose ? (Object.hasOwn(TOOL_SCENES, busy.pose) ? TOOL_SCENES[busy.pose] : 'work') : 'think';
   // background commands keep him up
   if (list.some(activeBg)) return 'stopwatch';
   return list.length && now - Math.max(bootedAt, ...list.map((s) => s.since)) >= SLEEPY_MS ? 'sleep' : 'idle';

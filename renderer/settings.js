@@ -237,12 +237,19 @@ choices(themes, (b) => {
 
 // ---------------------------------------------------------- the phone's address
 
-// the web address in the field, or '' if there is none that would do
+// The address in the field, or '' if there is none that would do: a server and
+// the name of a topic on it, as main.js will judge it (lib/push.js), so that
+// nothing is typed here, taken for kept, and quietly not kept.
 function addressIn() {
   const text = $('push').value.trim();
-  if (/\s/.test(text) || !/^https?:\/\//i.test(text)) return '';
+  if (/\s/.test(text) || text.length > 500 || !/^https?:\/\//i.test(text)) return '';
   try {
-    new URL(text);
+    const url = new URL(text);
+    const topic = url.pathname.split('/').filter(Boolean).pop();
+    if (!topic || !/^[-_A-Za-z0-9]{1,64}$/.test(topic)) return '';
+    // (a name or password with a stray % in it cannot be read)
+    decodeURIComponent(url.username);
+    decodeURIComponent(url.password);
     return text;
   } catch {
     return '';
@@ -252,7 +259,7 @@ const wrong = () => $('push').getAttribute('aria-invalid') === 'true';
 function mark(isWrong) {
   if (isWrong === wrong()) return;
   $('push').setAttribute('aria-invalid', isWrong);
-  say('push-said', isWrong ? 'This is not a web address, so it was not kept. It starts with https://' : '');
+  say('push-said', isWrong ? 'This is not an ntfy address, so it was not kept. One looks like https://ntfy.sh/your-topic' : '');
 }
 // It is judged once it has been typed, but put right as soon as it is right.
 $('push').addEventListener('input', () => {

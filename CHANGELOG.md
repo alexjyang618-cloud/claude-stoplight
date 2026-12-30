@@ -1,5 +1,58 @@
 # Changelog
 
+## 2.0.0 (2026-12-30)
+
+**Always allow.** When Claude Code has a rule to offer for what it is asking ("Yes, and don't ask again for…"), the row has **Always allow** between **Allow** and **Deny**. It allows the request and adds that rule, where Claude Code would keep it. The plate says what the rule is and how far it reaches before you press it. Only a rule that allows something is ever offered; a change of mode is still chosen in the session's own window.
+
+**More on the plate beside a session**
+
+- **What you asked it, and what Claude said.** Two sessions in one project used to read alike. Now each has the start of your last prompt, and once it has finished, the start of the reply.
+- **The call it is on, in full, and how long that call has taken.**
+- **Its figures**: the tokens it has used; in a terminal, what Claude Code says it has cost and how many lines it has changed; its permission mode when that is not the usual one; and the branch its folder is on.
+- **Compacting the conversation** is said on the row while it is happening.
+
+**More on the usage plate**: a bar for each of the last fourteen days, and which models the week's tokens went to.
+
+**The day's work, beside the foot.** Point at the state in the panel's foot: turns finished today, how long Claude worked on them, how often it waited for you and for how long, the tokens; the same for the last seven days; and the projects the week's tokens went to.
+
+**News of the limits.** A notification when a limit reaches 80% and 95%, with what is left and when it resets; and one when a window you had nearly used up resets, which is when you can get back to work. An account with a monthly spend limit has that as a fourth figure.
+
+**Notifications on your phone.** Give Clawd the address of an ntfy topic and each notification is posted there too. Off until you do. Snoozing is now for half an hour, an hour, four hours, or until tomorrow morning.
+
+**Resume a session that has ended**, from the tray menu: a terminal opens in its folder with Claude Code resuming it. A session's right-click menu opens its folder, copies its path, or copies the command that resumes it. The tray menu lists the sessions, with what each is doing.
+
+**The usage figures in Claude Code's own status line**, if you want them there (*5h 42% · Week 61% · context 37%*). Off by default, and only when you have no status line of your own.
+
+**Hide over full-screen apps.** The widget keeps out of the way of a film or a game, and comes back the moment Claude needs you. Off by default.
+
+**Light or dark by choice**, as well as with Windows.
+
+**A new settings window**, with its groups down the side, so all of it fits a small display. **About** has the version, a look for updates, the hooks, and the folders and the log.
+
+**Fixed**
+
+- **A click could allow another session's request.** With two prompts up and the pointer on one, answering it elsewhere moved the other's buttons under the pointer, already armed. Buttons that have moved wait again.
+- **A hook of your own could be deleted.** One added to the same group as one of Clawd's went with it the next time the hooks were rewritten or removed. Only Clawd's own hooks are touched now.
+- **A session with a dev server running could stick on amber.** Claude Code's word for "idle, with a command in the background" was read as work.
+- **Another call of the same tool ended a permission wait**: the lamp went amber, and the buttons went, with Claude still blocked.
+- **Allow was offered for requests that were not shown in full**: one too big to take in, or a tool whose other settings were left out. What cannot all be read has no buttons.
+- **The plate shut as the pointer went to it**, and the panel with it, unless the gap was crossed quickly.
+- **Alt+F4 with the keyboard on the panel closed the widget for good**, until Clawd was quit from the tray. It shuts the panel.
+- **Undoing a removal brought back buttons that did nothing**, and hid the next request behind them.
+- **A session resumed within two minutes of its terminal closing** was never followed by its process again.
+- **A turn was called finished while a subagent was still at work**, after the widget restarted or a second subagent started within seconds of the first ending.
+- **A removed session did not come back on a tool call**, as it should have.
+- **Old usage figures could pass for new**: from an idle terminal's status line, from a session waiting at a prompt, or from one just found.
+- **A clock put back** (a computer that starts with the wrong time) stopped usage and activity from refreshing until Clawd was restarted.
+- **Opening the panel from the tray or the shortcut** did not bring the usage figures up to date.
+- **A model limit the service no longer reports** stayed on the panel for a week.
+- **Arrow keys could put the keyboard on a row out of sight**, at larger sizes; and rows changing places could take the keyboard off a row.
+- **A long question could not be read in full**, and a tool's name that did not fit its row was shown nowhere.
+- **100% and Sonnet did not fit their columns** in the usage figures.
+- **Under a Windows contrast theme** the settings' boxes all looked unticked, and the usage bars were gone.
+- **`npm run release` could publish an installer built before the last change.** The build now writes down which sources it is of, and the release checks.
+- What was changed in the last half second before quitting is no longer lost. Backups of `settings.json` are kept to the newest ten.
+
 ## 1.8.3 (2026-12-26)
 
 - **The lamp can no longer come away from its corner and stop answering the pointer.** Ctrl and − (or +), pressed while the panel had the keyboard, zoomed the widget's page, as in a browser. The lamp was then drawn towards the middle of the screen, while the pointer was looked for where it had been. The zoom was kept through restarts and reinstalling. Those keys no longer do anything to Clawd, and a zoom left from before is undone when it starts.

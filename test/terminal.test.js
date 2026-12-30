@@ -5,25 +5,47 @@ const terminal = require('../lib/terminal');
 
 const ID = '8799d592-56b9-4d00-b193-04db536dce35';
 const CWD = 'C:\\Users\\Alex Yang\\my project';
+const ENV = { SystemRoot: 'C:\\Windows', LOCALAPPDATA: 'C:\\Users\\Alex Yang\\AppData\\Local' };
+const CMD = 'C:\\Windows\\System32\\cmd.exe';
+const WT = 'C:\\Users\\Alex Yang\\AppData\\Local\\Microsoft\\WindowsApps\\wt.exe';
+const RUN = `set NoDefaultCurrentDirectoryInExePath=1&claude --resume ${ID}`;
 
 test('the command to resume a session, and none for an id that is not one', () => {
   assert.equal(terminal.resumeCommand(ID), `claude --resume ${ID}`);
-  for (const bad of ['', 'a b', 'x & calc', 'x"y', `x\ny`, '../x', 'x'.repeat(81), null, undefined]) assert.equal(terminal.resumeCommand(bad), null, String(bad));
+  for (const bad of ['', 'a b', 'x & calc', 'x"y', `x\ny`, '../x', 'x'.repeat(81), null, undefined, 42]) assert.equal(terminal.resumeCommand(bad), null, String(bad));
 });
 
-test('Windows Terminal is tried first, then a plain console, each in the session\'s folder', () => {
-  const list = terminal.launches(ID, CWD);
-  assert.deepEqual(list, [
-    { file: 'wt.exe', args: ['-d', CWD, 'cmd.exe', '/k', `claude --resume ${ID}`] },
-    { file: 'cmd.exe', args: ['/d', '/c', 'start', '', '/D', CWD, 'cmd.exe', '/k', `claude --resume ${ID}`] },
+test("Windows Terminal is tried first, then a plain console, each by its full path and in the session's folder", () => {
+  assert.deepEqual(terminal.launches(ID, CWD, ENV), [
+    { file: WT, args: ['-d', CWD, CMD, '/k', RUN] },
+    { file: CMD, args: ['/d', '/c', 'start', '', CMD, '/k', RUN] },
   ]);
-  assert.deepEqual(terminal.launches(ID, CWD, { wt: false }).map((l) => l.file), ['cmd.exe']);
+  // with nowhere to look for Windows Terminal, only the console
+  assert.deepEqual(terminal.launches(ID, CWD, { SystemRoot: 'C:\\Windows' }).map((l) => l.file), [CMD]);
 });
 
-test('nothing is run for an id or a folder that cannot be trusted', () => {
-  assert.deepEqual(terminal.launches('x & calc', CWD), []);
-  assert.deepEqual(terminal.launches(ID, 'relative\\folder'), []);
-  assert.deepEqual(terminal.launches(ID, null), []);
+test("the folder's name is never part of a command", () => {
+  // an ampersand would end a command in a console: the folder is not on its line at all
+  const odd = 'C:\\R&D\\x & calc.exe';
+  const plain = terminal.launches(ID, odd, ENV)[1];
+  assert.equal(plain.args.some((a) => a.includes('calc')), false);
+  // Windows Terminal reads a semicolon as the end of a command: it is escaped
+  const semi = terminal.launches(ID, 'C:\\a;calc.exe', ENV)[0];
+  assert.equal(semi.args[1], 'C:\\a\\;calc.exe');
+  // and nothing in the folder is run for being there
+  for (const l of terminal.launches(ID, CWD, ENV)) {
+    assert.ok(/^[A-Z]:\\/.test(l.file), l.file);
+    assert.ok(l.args.includes(CMD));
+    assert.match(l.args[l.args.length - 1], /^set NoDefaultCurrentDirectoryInExePath=1&claude --resume [\w-]+$/);
+  }
+});
+
+test('nothing is run for an id or a folder that cannot be trusted, or with no Windows to be found', () => {
+  assert.deepEqual(terminal.launches('x & calc', CWD, ENV), []);
+  assert.deepEqual(terminal.launches(ID, 'relative\\folder', ENV), []);
+  assert.deepEqual(terminal.launches(ID, null, ENV), []);
+  assert.deepEqual(terminal.launches(ID, CWD, {}), []);
+  assert.deepEqual(terminal.launches(ID, CWD, { SystemRoot: 'Windows' }), []);
 });
 
 // a stand-in for child_process.spawn: `works` says which programs start
@@ -42,22 +64,23 @@ function fake(works) {
 }
 
 test('the first program that starts is the one used, on its own from then on', async () => {
-  const both = fake(['wt.exe', 'cmd.exe']);
-  assert.equal(await terminal.open(ID, CWD, both.spawn), 'wt.exe');
+  const both = fake([WT, CMD]);
+  assert.equal(await terminal.open(ID, CWD, both.spawn, ENV), 'wt.exe');
   assert.equal(both.calls.length, 1);
   assert.equal(both.calls[0].options.detached, true);
   assert.equal(both.calls[0].options.cwd, CWD);
 });
 
 test('without Windows Terminal a plain console is opened; with neither, nothing', async () => {
-  const plain = fake(['cmd.exe']);
-  assert.equal(await terminal.open(ID, CWD, plain.spawn), 'cmd.exe');
-  assert.deepEqual(plain.calls.map((c) => c.file), ['wt.exe', 'cmd.exe']);
+  const plain = fake([CMD]);
+  assert.equal(await terminal.open(ID, CWD, plain.spawn, ENV), 'cmd.exe');
+  assert.deepEqual(plain.calls.map((c) => c.file), [WT, CMD]);
+  assert.equal(plain.calls[1].options.cwd, CWD);
   const none = fake([]);
-  assert.equal(await terminal.open(ID, CWD, none.spawn), null);
+  assert.equal(await terminal.open(ID, CWD, none.spawn, ENV), null);
   const throws = () => {
     throw new Error('no');
   };
-  assert.equal(await terminal.open(ID, CWD, throws), null);
-  assert.equal(await terminal.open('bad id', CWD, plain.spawn), null);
+  assert.equal(await terminal.open(ID, CWD, throws, ENV), null);
+  assert.equal(await terminal.open('bad id', CWD, plain.spawn, ENV), null);
 });
