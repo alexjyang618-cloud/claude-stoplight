@@ -232,7 +232,8 @@ function restWord(now, held, lim) {
   const done = data.sessions.filter((s) => s.unread).length;
   if (done) return done > 1 ? `${done} finished` : 'Finished';
   if (!lim || lim.stale || lim.tone !== 'red') return '';
-  const name = limitSaid(lim);
+  // (it begins the line)
+  const name = upper(limitSaid(lim));
   if (lim.percent >= 100) return lim.resetsAt ? `${name} used up for ${fmtUntil(lim.resetsAt, now)}` : `${name} used up`;
   // (nearly full in a window's first moments, there is no saying when yet)
   return lim.pace && lim.pace.runsOutAt ? `${name} full in ${fmtUntil(lim.pace.runsOutAt, now)}` : `${name} at ${lim.percent}%`;
@@ -1508,7 +1509,7 @@ function render() {
   if (!expanded) root.style.setProperty('--rest-w', `${restEl.offsetWidth}px`);
   // in words: the state, whose it is, and the limit the dial shows
   const names = data.sessions.filter((s) => (data.lamp === 'failed' ? s.failure : s.state === data.lamp)).map((s) => s.label);
-  const label = `${LAMP_LABEL[data.lamp]}${names.length ? `: ${names.join(', ')}` : ''}${lim ? `. ${limitSaid(lim)} at ${lim.percent}%` : ''}`;
+  const label = `${LAMP_LABEL[data.lamp]}${names.length ? `: ${names.join(', ')}` : ''}${lim ? `. ${upper(limitSaid(lim))} at ${lim.percent}%` : ''}`;
   setAttr(lampEl, 'aria-label', label);
   setAttr(footEl, 'aria-label', label);
   setText(listNone, listHint());

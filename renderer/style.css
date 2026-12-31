@@ -46,9 +46,13 @@ body {
 .rest,
 .time,
 .count,
-#word,
 .item .top > :last-child:not(:first-child),
 td {
+  font-variant-numeric: tabular-nums;
+}
+/* (the word beside the resting lamp only while it counts a wait, second by
+   second: a limit's name may have a hyphen in it, "5-hour") */
+.lamp-permission #word {
   font-variant-numeric: tabular-nums;
 }
 
