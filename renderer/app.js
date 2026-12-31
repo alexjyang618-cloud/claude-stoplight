@@ -124,8 +124,9 @@ function tildePath(cwd) {
 // a command is broken between its words, not in the middle of --a-flag
 const unbroken = (text) => text.replace(/-/g, '-\u2060');
 const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
-// as it is said in the middle of a sentence
+// as it is said in the middle of a sentence, and at the start of one
 const lower = (text) => `${text.charAt(0).toLowerCase()}${text.slice(1)}`;
+const upper = (text) => `${text.charAt(0).toUpperCase()}${text.slice(1)}`;
 // "Bash: npm test", "Read", or nothing
 const call = (tool, subject) => [tool, subject].filter(Boolean).join(': ');
 
@@ -140,7 +141,7 @@ function activeBg(s) {
 // and since when, is at the row's end: stateSaid.)
 function words(s) {
   if (s.wait) {
-    const who = s.wait.agent ? ` (${s.wait.agent} agent)` : '';
+    const who = s.wait.agent ? ` (${s.wait.agent} subagent)` : '';
     if (s.wait.kind === 'plan') return { doing: `Plan to review${who}` };
     if (s.wait.kind === 'question') return { doing: `Question${who}`, ask: s.wait.subject };
     return { doing: `${s.wait.tool ? `Allow ${s.wait.tool}?` : 'Needs your permission'}${who}`, ask: s.wait.subject };
@@ -152,23 +153,25 @@ function words(s) {
   if (s.state === 'working') {
     const n = s.agents.length;
     // stopped, or held up in the call that launched them
-    if (n && (s.stopped || s.tool === 'Agent' || s.tool === 'Task')) return { doing: `Waiting for ${plural(n, 'agent')}` };
+    // (its own, which are called subagents: an agent here is Claude or Codex)
+    if (n && (s.stopped || s.tool === 'Agent' || s.tool === 'Task')) return { doing: `${plural(n, 'subagent')} at work` };
     // (with no call yet, it is still on what it was asked)
-    return { doing: call(s.tool, s.subject) || asked, count: n ? plural(n, 'agent') : '' };
+    return { doing: call(s.tool, s.subject) || asked, count: n ? plural(n, 'subagent') : '' };
   }
   // why it stopped ("Rate limit"): that it did is at the row's end
-  if (s.failure) return { doing: `${String(s.failure).charAt(0).toUpperCase()}${String(s.failure).slice(1)}` };
+  if (s.failure) return { doing: upper(String(s.failure)) };
   const bg = activeBg(s);
   if (bg) return { doing: `Still running ${bg[0]}`, count: bg.length > 1 ? `+${bg.length - 1}` : '' };
   return { doing: asked };
 }
 
 // How a session stands and since when, for the end of its row: "Ready 4m",
-// "Working 40s", "Finished 12m ago". Seconds are counted only while something
-// is happening; what is over is "just now" for its first minute.
+// "Working 40s", "Finished 12m ago"; and of one that is asking, who it is that
+// is waited for: "Needs you 1m". Seconds are counted only while something is
+// happening; what is over is "just now" for its first minute.
 function stateSaid(s, now) {
   const ms = Math.max(0, now - s.since);
-  if (s.wait || s.state === 'permission') return `Waiting ${fmtClock(ms)}`;
+  if (s.wait || s.state === 'permission') return `Needs you ${fmtClock(ms)}`;
   if (s.state === 'working' || s.compacting) return `Working ${fmtClock(ms)}`;
   const word = s.failure ? 'Stopped' : s.unread ? 'Finished' : 'Ready';
   if (ms < MIN) return `${word} just now`;
@@ -202,26 +205,35 @@ function summary() {
   return { since: null };
 }
 
-// A limit as it is named beside the lamp: with whose it is first, when two
-// agents are followed ("Claude week").
+// A limit as it is named in a sentence, where the panel's column of names is
+// not there to say what "5 hours" are: "5-hour limit", "week", and one
+// model's by the model, "Fable week".
+function limitSpoken(lim) {
+  if (lim.key === 'model') return `${lim.label} week`;
+  if (lim.key === 'session' && lim.label === '5h') return '5-hour limit';
+  return lower(lim.name);
+}
+
+// And as it is named beside the lamp: with whose it is first, when two agents
+// are followed ("Claude week"). A model's name says whose it is by itself.
 function limitSaid(lim) {
-  return (data.agents || []).length > 1 ? `${lim.agent} ${lim.name.charAt(0).toLowerCase()}${lim.name.slice(1)}` : lim.name;
+  return (data.agents || []).length > 1 && lim.key !== 'model' ? `${lim.agent} ${limitSpoken(lim)}` : limitSpoken(lim);
 }
 
 // The word beside the resting lamp, the first of these that there is: how long
 // the user has been waited for; that a turn stopped on an error; that turns
-// are done and not yet looked at; and, of the limit the dial shows, that it is
-// at red: when it will be full, or once it is, when it resets. (Not from a
-// figure too old to trust: the panel says nothing of where that one leads
+// have finished and not yet been looked at; and, of the limit the dial shows,
+// that it is at red: when it will be full, or once it is, for how long it is
+// used up. (Not from a figure too old to trust: its arc on the dial is not red
 // either.)
 function restWord(now, held, lim) {
   if (data.lamp === 'permission') return `Needs you ${fmtClock(held)}`;
   if (data.lamp === 'failed') return 'Stopped';
   const done = data.sessions.filter((s) => s.unread).length;
-  if (done) return done > 1 ? `${done} done` : 'Done';
+  if (done) return done > 1 ? `${done} finished` : 'Finished';
   if (!lim || lim.stale || lim.tone !== 'red') return '';
   const name = limitSaid(lim);
-  if (lim.percent >= 100) return lim.resetsAt ? `${name} resets in ${fmtUntil(lim.resetsAt, now)}` : `${name} limit reached`;
+  if (lim.percent >= 100) return lim.resetsAt ? `${name} used up for ${fmtUntil(lim.resetsAt, now)}` : `${name} used up`;
   // (nearly full in a window's first moments, there is no saying when yet)
   return lim.pace && lim.pace.runsOutAt ? `${name} full in ${fmtUntil(lim.pace.runsOutAt, now)}` : `${name} at ${lim.percent}%`;
 }
@@ -496,7 +508,8 @@ function setAttr(e, name, value) {
 // a count (which is the first to give way: style.css), and at the end how it
 // stands and since when. Under the pointer or the keyboard that end reads
 // "Hide" instead, which takes the session off the list. One that is asking has
-// what it asks under all that, and the buttons that answer it.
+// what it asks under all that, and the buttons that answer it; and no "Hide",
+// which would be right over them (style.css; the Delete key still hides it).
 function makeRow(id) {
   const r = { row: el('div', 'row'), dot: el('span', 'dot'), name: el('span', 'name'), mid: el('span', 'mid'), doing: el('span', 'doing'), count: el('span', 'count'), end: el('span', 'end'), time: el('span', 'time'), drop: el('span', 'drop', 'Hide'), ask: el('span', 'ask') };
   r.row.dataset.id = id;
@@ -616,9 +629,9 @@ function renderList(now) {
       setClass(r.dot, 'dot');
       setText(r.name, s.label);
       setText(r.time, '');
-      setText(r.doing, 'Hidden until it is used again. Click to undo');
+      setText(r.doing, 'Hidden until used again. Click to undo');
       setText(r.count, '');
-      setAttr(r.row, 'aria-label', `${s.label}, hidden until it is used again. Click to undo`);
+      setAttr(r.row, 'aria-label', `${s.label}, hidden until used again. Click to undo`);
       r.row.removeAttribute('aria-description');
       r.ask.hidden = r.acts.hidden = true;
       r.up = null;
@@ -881,16 +894,18 @@ function sessionPlate(s, now) {
   const c = s.context;
   const list = [
     part(
-      head(s.label, stateSaid(s, now), 'strong'),
+      // (its name and its branch are what tell it from the next: both are
+      // read to their end, on a second line when one is not enough)
+      head(s.label, stateSaid(s, now), 'strong wraps'),
       el('div', 'note one', [agentName(s.provider), c && c.model].filter(Boolean).join(' \u00b7 ')),
       s.cwd && el('div', 'note two', folderLine(s.cwd)),
-      s.branch && el('div', 'note one', `Branch ${s.branch}`)
+      s.branch && el('div', 'note two', `Branch ${s.branch}`)
     ),
   ];
   if (s.wait) {
     // What the yes that holds from now on would add: first, and all of it, so
     // that it is in sight, to its last word, whenever its button is.
-    if (s.wait.always && !s.wait.more) list.push(part(head('Always allow'), el('div', 'whole', unbroken(s.wait.always))));
+    if (s.wait.always && !s.wait.more) list.push(part(head('Always allow would add this rule'), el('div', 'whole', unbroken(s.wait.always))));
     // what it is asking for: which tool and whose, when its row had no room
     // for all of that, and then all of it
     const full = s.wait.full || s.wait.subject;
@@ -903,15 +918,16 @@ function sessionPlate(s, now) {
         full && el('div', 'whole', unbroken(full))
       )
     );
-  } else {
-    // what it was asked, and how it answered: what tells one session from the next
-    if (s.asked) list.push(part(head('You asked'), el('div', 'full', s.asked)));
-    if (s.said && s.state === 'ready' && !s.failure) list.push(part(head(`${agentName(s.provider)} said`, s.turnMs >= MIN ? `after ${fmtDur(s.turnMs)}` : ''), el('div', 'full', s.said)));
-    if (s.failure) list.push(part(head('Stopped'), el('div', 'full', `The turn ended in an error: ${s.failure}.`)));
   }
+  // what it was asked, and how it answered: what tells one session from the
+  // next (and one that is asking was asked something too)
+  if (s.asked) list.push(part(head('You asked'), el('div', 'full', s.asked)));
+  if (!s.wait && s.said && s.state === 'ready' && !s.failure) list.push(part(head(`${agentName(s.provider)} said`, s.turnMs >= MIN ? `after ${fmtDur(s.turnMs)}` : ''), el('div', 'full', s.said)));
+  // Why it stopped, as a sentence. (That it did, and when, is at the top.)
+  if (!s.wait && s.failure) list.push(part(el('div', 'full', `${upper(String(s.failure))}${/[.!?]$/.test(s.failure) ? '' : '.'}`)));
   // the call it is on, in full, and how long that has taken
   if (!s.wait && s.state === 'working' && !s.compacting && s.tool && !(s.stopped && s.agents.length)) {
-    list.push(part(item(s.tool, s.toolSince ? fmtDur(now - s.toolSince) : ''), s.subject && el('div', 'full long note', unbroken(s.subject))));
+    list.push(part(head('Running now', s.toolSince ? fmtDur(now - s.toolSince) : ''), el('div', 'full long', unbroken(call(s.tool, s.subject)))));
   }
   if (s.agents.length) {
     const most = 5;
@@ -920,7 +936,7 @@ function sessionPlate(s, now) {
       return item(a.what || a.type, fmtDur(now - a.since), a.what && !a.waiting ? `${a.type} \u00b7 ${what}` : what, a.waiting ? 'waiting' : '');
     });
     if (s.agents.length > most) agents.push(el('div', 'item note', `and ${s.agents.length - most} more`));
-    list.push(part(...agents));
+    list.push(part(head(plural(s.agents.length, 'subagent')), ...agents));
   }
   if (s.bg) list.push(part(head('In the background'), ...s.bg.slice(0, 4).map((b) => el('div', 'full', unbroken(b)))));
   // the session in figures: what there are any of
@@ -1027,18 +1043,17 @@ function usagePlate(now, id) {
   ];
 }
 
-// What the dial round the lamp's lights shows, in a line, since nothing on it
-// says so: "The lamp's dial is Claude's week: 71% used."
+// What the ring round the lamp's lights shows, in a line, since nothing on it
+// says so: "The ring on the lamp shows Claude's week, 71% used."
 function dialSaid(now) {
   const r = tightestNow(now);
-  if (!r) return '';
-  const what = r.key === 'model' ? `week of ${r.label}` : `${r.name.charAt(0).toLowerCase()}${r.name.slice(1)}`;
-  return `The lamp\u2019s dial is ${r.agent}\u2019s ${what}: ${r.percent}% used.`;
+  return r ? `The ring on the lamp shows ${r.agent}\u2019s ${limitSpoken(r)}, ${r.percent}% used.` : '';
 }
 
-// The day's work, over the lamp: the turns finished, how long they took, how
-// often the user was waited for; the week; where the week's tokens went; and
-// what the lamp's dial shows.
+// The day's work, over the lamp: first what the lamp's ring shows, since the
+// lamp is what the pointer is on; then the turns finished, how long they took,
+// how often the user was waited for; the week; and where the week's tokens
+// went.
 function todayPlate(now) {
   const work = activity.work || { today: {}, week: {} };
   const rowsOf = (d, tokens) => {
@@ -1061,12 +1076,11 @@ function todayPlate(now) {
   const sum = (list) => list.reduce((n, x) => n + x.tokens, 0);
   const dial = dialSaid(now);
   return [
-    part(head('Today', '', 'strong'), table('figures', rowsOf(work.today || {}, activity.ready && activity.today ? activity.today.tokens : null))),
+    part(head('Today', '', 'strong'), dial && el('div', 'note', dial), table('figures', rowsOf(work.today || {}, activity.ready && activity.today ? activity.today.tokens : null))),
     part(head('Last 7 days'), table('figures', rowsOf(work.week || {}, week ? week.tokens : null))),
     whose.length > 1 && part(head('By agent, 7 days'), shares(whose, sum(whose))),
     // (only the largest are listed, so their shares are of the whole week's and not of what is listed)
     projects.length > 0 && part(head('By project, 7 days'), shares(projects, Math.max(week ? week.tokens : 0, sum(projects)))),
-    dial && part(el('div', 'note', dial)),
   ];
 }
 

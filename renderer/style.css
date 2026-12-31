@@ -464,6 +464,14 @@ td {
 .drop:hover {
   color: var(--ink);
 }
+/* One that is asking offers no "Hide": it would be right over the buttons that
+   answer it. How long it has waited stays where it is. */
+.row.asks .drop {
+  display: none;
+}
+.row.asks.hot .time {
+  visibility: visible;
+}
 /* taken off: it keeps its place until the panel shuts, so the others stay
    where they are under the pointer, and a click takes it back */
 .gone .name {
@@ -860,11 +868,24 @@ td {
   font-size: 13px;
   font-weight: 600;
 }
+/* (a session's name is read to its end: on two lines when one is not enough) */
+#plate .head.wraps > :first-child {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 #plate .head.strong + .note,
 #plate .head + .full,
 #plate .head + .whole,
+#plate .head + .item,
 #plate .head + table {
   margin-top: 2px;
+}
+/* (the line under the plate's heading, and then its figures) */
+#plate .note + table {
+  margin-top: 6px;
 }
 #plate .note {
   color: var(--ink-2);
