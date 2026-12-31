@@ -65,6 +65,33 @@
     return rects.some((r) => x >= r.x - pad && x < r.x + r.w + pad && y >= r.y - pad && y < r.y + r.h + pad);
   }
 
+  // Where the plate goes, as how far it is from the window's edge at the lamp's
+  // end (the bottom one when the panel hangs from there, `up`; else the top):
+  // its top is level with the top of what it describes, which is `at` below
+  // the window's, and then it is moved no further than keeps all of it, `tall`
+  // as it is, inside the window and no nearer the screen's edge than the panel.
+  function plateY(at, tall, up) {
+    const highest = up ? SLACK : MARGIN;
+    const lowest = WINDOW_H - (up ? MARGIN : SLACK) - tall;
+    const top = Math.max(highest, Math.min(lowest, Math.round(at)));
+    return up ? WINDOW_H - top - tall : top;
+  }
+
+  // Is a pointer that was at `from` and is now at `to` on its way to this
+  // rectangle, which is to one side of it? It is while it keeps inside the
+  // triangle from where it was to the rectangle's two near corners, as with a
+  // menu and its submenu. (The triangle is drawn from a little further back
+  // and to a little past the corners: `slack`.)
+  function towards(from, to, rect, slack) {
+    const right = rect.x + rect.w;
+    const near = from.x > right ? right : from.x < rect.x ? rect.x : from.x;
+    const moved = (to.x - from.x) * Math.sign(near - from.x);
+    if (!(moved > 0)) return false;
+    const along = Math.min(1, (moved + slack) / (Math.abs(near - from.x) + slack));
+    const edge = (y) => from.y + (y - from.y) * along;
+    return to.y >= edge(rect.y - slack) && to.y <= edge(rect.y + rect.h + slack);
+  }
+
   return {
     MARGIN,
     SLACK,
@@ -85,5 +112,7 @@
     LIGHTS_MAX,
     lights,
     hit,
+    plateY,
+    towards,
   };
 });

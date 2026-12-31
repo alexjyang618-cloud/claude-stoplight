@@ -1,5 +1,6 @@
 const G = window.WidgetGeometry; // the widget's measurements, shared with main.js
 const Pace = window.WidgetPace; // how a usage figure stands against an even pace
+const Chart = window.WidgetChart; // the arithmetic of what the plates draw
 
 const URGENT_MS = 5 * 60 * 1000; // red this long, the housing turns red too
 // A background command says nothing until it ends. One that has been running
@@ -16,7 +17,7 @@ const OPEN_DELAY_MS = 90;
 const CLOSE_DELAY_MS = 180;
 // The plate waits a little before it first appears, then follows the pointer
 // from one thing to the next at once, like a menu's submenus (unless the
-// pointer is on its way to the plate: see towardsPlate).
+// pointer is on its way to the plate: see onItsWay).
 const PLATE_OPEN_MS = 160;
 const PLATE_CLOSE_MS = 160;
 const NOTE_MS = 4000;
@@ -341,21 +342,6 @@ function usageNow(now) {
   return (usage.providers || []).map((p) => ({ id: p.id, name: p.name || agentName(p.id), plan: p.plan || '', list: readings(p.bars, now) })).filter((p) => p.list.length);
 }
 
-// How a limit stands against an even pace, in words on the plate.
-function paceWords(r, now) {
-  const { pace } = r;
-  // (in a line: what has been spent, how old the figure is, where it leads, when it resets)
-  const more = [];
-  if (r.spent) more.push(r.spent);
-  if (r.stale) more.push(`As of ${fmtAt(r.asOf, now)}`);
-  if (pace && pace.runsOutAt) more.push(`Runs out in ${fmtUntil(pace.runsOutAt, now)}`);
-  if (r.resetsAt) more.push(`Resets ${fmtAt(r.resetsAt, now)}`);
-  // (a window with nothing used and no end is one that has yet to start)
-  else if (!r.percent && !r.spent) more.push('Not begun');
-  const said = !pace ? '' : pace.state === 'even' ? 'on an even pace' : `${Math.abs(pace.points)}% ${pace.state} an even pace`;
-  return { said, cls: classes('pace', r.percent >= Pace.NEAR ? 'red' : pace && pace.state), more };
-}
-
 // What would bring figures, when there are none: only a terminal session of
 // Claude Code reports its usage (lib/usage.js), so the hint must not promise
 // any from a reply in the Claude app. Codex writes its down with every reply.
@@ -667,10 +653,25 @@ function show(what) {
   clearTimeout(plateTimer);
   const was = shown;
   shown = what && expanded ? what : null;
+  // (what the last one was scrolled to, and the day read on it, say nothing of this one)
+  const other = !same(was, shown);
+  if (other) dayRead = null;
   renderPlate(Date.now());
-  // (what the last one was scrolled to says nothing of this one)
-  if (!same(was, shown)) for (const column of plate.children) column.scrollTop = 0;
-  reportLive();
+  if (other && plate.firstElementChild) plate.firstElementChild.scrollTop = 0;
+}
+
+// Where the plate goes: beside the panel, its top level with the top of what it
+// describes, as far as the window has room (geometry.js: plateY). A session
+// partly scrolled out of the list is level with the edge it went out at.
+function placePlate() {
+  const about = shown.id ? rows.get(shown.id).row : shown.usage ? provs.get(shown.usage).el : footEl;
+  let at = about.getBoundingClientRect().top;
+  if (shown.id) {
+    const list = listEl.getBoundingClientRect();
+    at = Math.max(list.top, Math.min(list.bottom, at));
+  }
+  const y = `${G.plateY(at / cfg.scale, plate.offsetHeight, cfg.corner[0] === 'b')}px`;
+  if (root.style.getPropertyValue('--plate-y') !== y) root.style.setProperty('--plate-y', y);
 }
 
 function item(top, right, sub, cls) {
@@ -683,16 +684,8 @@ function item(top, right, sub, cls) {
   return e;
 }
 
-// The plate is in columns, each a matter of its own; and a column is in parts.
-// (One with nothing in it is no column.)
-function column(cls, ...parts) {
-  const list = parts.filter(Boolean);
-  if (!list.length) return null;
-  const s = el('section', cls);
-  s.append(...list);
-  return s;
-}
-
+// The plate is one column, in parts, each a matter of its own. (One with
+// nothing in it is no part.)
 function part(...children) {
   const list = children.filter(Boolean);
   if (!list.length) return null;
@@ -709,35 +702,90 @@ function head(text, right, cls) {
   return e;
 }
 
-// figures in two columns: what each is, and the figure
-function figures(pairs) {
-  const table = el('table', 'figures');
+// a table of these rows, each a list of cells: text, or an element to go in one
+function table(cls, list) {
+  const t = el('table', cls);
   const body = el('tbody');
-  for (const [name, ...values] of pairs) {
+  for (const [name, ...cells] of list) {
     const tr = el('tr');
-    tr.append(el('th', '', name), ...values.map((v) => el('td', '', v)));
+    tr.append(el('th', '', name));
+    for (const cell of cells) {
+      const td = el('td');
+      td.append(cell);
+      tr.append(td);
+    }
     body.append(tr);
   }
-  table.append(body);
-  return table;
+  t.append(body);
+  return t;
 }
 
-// Over a session: what it is asking, or was asked and said; what it and its
-// subagents are doing; and the session in figures.
+// a share of something as a bar: `full` px long would be all of it
+function gauge(some, all, full) {
+  const bar = el('div', 'gauge');
+  const fill = el('i');
+  fill.style.width = `${Chart.length(some, all, full)}px`;
+  bar.append(fill);
+  bar.setAttribute('aria-hidden', 'true'); // (its figure is beside it)
+  return bar;
+}
+
+// What the week's tokens went to, one to a row ([{ name, tokens }]): each with
+// its share of them all, as a bar and as a figure.
+const SHARE_W = 60;
+function shares(list, all) {
+  return table('shares', list.map((x) => [x.name, gauge(x.tokens, all, SHARE_W), fmtTokens(x.tokens), Chart.share(x.tokens, all)]));
+}
+
+// A session's state and how long it has held, as at the end of its row.
+function plateState(s, now) {
+  const ms = now - s.since;
+  // (seconds are counted only while something is happening)
+  if (s.wait || s.state === 'working') return `${s.wait ? 'Waiting' : 'Working'} ${fmtClock(ms)}`;
+  const word = s.failure ? 'Stopped' : s.unread ? 'Finished' : 'Ready';
+  if (ms < MIN) return `${word} just now`;
+  return word === 'Ready' ? `${word} ${fmtDur(ms)}` : `${word} ${fmtDur(ms)} ago`;
+}
+
+// what a session is asking for, in a line
+function plateAsk(w) {
+  const who = w.agent ? ` (${w.agent} agent)` : '';
+  if (w.kind === 'plan') return `Plan to review${who}`;
+  if (w.kind === 'question') return `Question${who}`;
+  return `${w.tool ? `Allow ${w.tool}?` : 'Needs your permission'}${who}`;
+}
+
+// A session's folder, in two lines at most. It is broken between folders and
+// not in the middle of a name, where it can be.
+const FOLDER_MOST = 76;
+function folderLine(cwd) {
+  const path = tildePath(cwd);
+  return path === '~' ? 'Your home folder' : Chart.fold(path, FOLDER_MOST).replace(/[\\/](?=[^\\/])/g, '$&\u200b');
+}
+
+// Over a session: whose it is and where; what it is asking, or was asked and
+// said; what it and its subagents are doing; and the session in figures.
+const CONTEXT_W = G.PLATE_W - 2 * G.EDGE; // as wide as the plate's text
 function sessionPlate(s, now) {
-  const r = rows.get(s.id);
-  const w = words(s);
-  const first = [];
+  const c = s.context;
+  const list = [
+    part(
+      head(s.label, plateState(s, now), 'strong'),
+      el('div', 'note one', [agentName(s.provider), c && c.model].filter(Boolean).join(' \u00b7 ')),
+      s.cwd && el('div', 'note two', folderLine(s.cwd)),
+      s.branch && el('div', 'note one', `Branch ${s.branch}`)
+    ),
+  ];
   if (s.wait) {
     // What the yes that holds from now on would add: first, and all of it, so
     // that it is in sight, to its last word, whenever its button is.
-    if (s.wait.always && !s.wait.more) first.push(part(head('Always allow'), el('div', 'whole', unbroken(s.wait.always))));
+    if (s.wait.always && !s.wait.more) list.push(part(head('Always allow'), el('div', 'whole', unbroken(s.wait.always))));
     // what it is asking for: which tool and whose, when its row had no room
     // for all of that, and then all of it
     const full = s.wait.full || s.wait.subject;
-    first.push(
+    list.push(
       part(
-        head(w.doing),
+        head(plateAsk(s.wait)),
         // (why a request has no buttons comes first: the rest may run to pages)
         s.wait.more && el('div', 'note', 'Too long to show in full. Answer it in its own window.'),
         !s.wait.ask && !s.wait.more && s.wait.kind === 'permission' && s.provider === 'codex' && el('div', 'note', 'Codex is asking in its own window.'),
@@ -746,167 +794,197 @@ function sessionPlate(s, now) {
     );
   } else {
     // what it was asked, and how it answered: what tells one session from the next
-    if (s.asked) first.push(part(head('You asked'), el('div', 'full few', s.asked)));
-    if (s.said && s.state === 'ready' && !s.failure) first.push(part(head(`${agentName(s.provider)} said`, s.turnMs >= MIN ? `after ${fmtDur(s.turnMs)}` : ''), el('div', 'full few', s.said)));
-    if (s.failure) first.push(part(head('Stopped'), el('div', 'full', `The turn ended in an error: ${s.failure}.`)));
+    if (s.asked) list.push(part(head('You asked'), el('div', 'full', s.asked)));
+    if (s.said && s.state === 'ready' && !s.failure) list.push(part(head(`${agentName(s.provider)} said`, s.turnMs >= MIN ? `after ${fmtDur(s.turnMs)}` : ''), el('div', 'full', s.said)));
+    if (s.failure) list.push(part(head('Stopped'), el('div', 'full', `The turn ended in an error: ${s.failure}.`)));
   }
-  const doing = [];
-  if (s.wait && s.asked) doing.push(part(head('You asked'), el('div', 'full few', s.asked)));
   // the call it is on, in full, and how long that has taken
   if (!s.wait && s.state === 'working' && !s.compacting && s.tool && !(s.stopped && s.agents.length)) {
-    doing.push(part(item(s.tool, s.toolSince ? fmtDur(now - s.toolSince) : ''), s.subject && el('div', 'full sub', unbroken(s.subject))));
+    list.push(part(item(s.tool, s.toolSince ? fmtDur(now - s.toolSince) : ''), s.subject && el('div', 'full long note', unbroken(s.subject))));
   }
   if (s.agents.length) {
     const most = 5;
-    const list = s.agents.slice(0, most).map((a) => {
+    const agents = s.agents.slice(0, most).map((a) => {
       const what = a.waiting ? 'Needs you' : call(a.tool, a.subject) || 'Thinking';
       return item(a.what || a.type, fmtDur(now - a.since), a.what && !a.waiting ? `${a.type} \u00b7 ${what}` : what, a.waiting ? 'waiting' : '');
     });
-    if (s.agents.length > most) list.push(el('div', 'item note', `and ${s.agents.length - most} more`));
-    doing.push(part(...list));
+    if (s.agents.length > most) agents.push(el('div', 'item note', `and ${s.agents.length - most} more`));
+    list.push(part(...agents));
   }
-  if (s.bg) doing.push(part(head('In the background'), ...s.bg.slice(0, 4).map((b) => el('div', 'full few', unbroken(b)))));
+  if (s.bg) list.push(part(head('In the background'), ...s.bg.slice(0, 4).map((b) => el('div', 'full', unbroken(b)))));
   // the session in figures: what there are any of
+  if (c && Number.isFinite(c.percent)) list.push(part(head('Context', `${c.percent}% used`), gauge(c.percent, 100, CONTEXT_W)));
+  else if (c && c.tokens) list.push(part(head('Context', `${fmtTokens(c.tokens)} tokens`)));
   const about = [];
-  const c = s.context;
-  let model = null;
-  if (c && (c.model || c.tokens || c.percent !== null)) {
-    const known = c.percent !== null && c.percent !== undefined;
-    model = item(c.model || 'Context', known ? `Context ${c.percent}%` : c.tokens ? `${fmtTokens(c.tokens)} tokens` : '');
-    if (known) {
-      const scale = el('div', 'scale');
-      const fill = el('span', 'fill');
-      fill.style.width = `${c.percent}%`;
-      scale.append(fill);
-      model.append(scale);
-    }
-  }
+  if (s.mode && Object.hasOwn(MODES, s.mode)) about.push(['Mode', MODES[s.mode]]);
   if (s.tokens) about.push(['Tokens', fmtTokens(s.tokens)]);
   if (Number.isFinite(s.cost) && s.cost > 0) about.push(['Cost', fmtUsd(s.cost)]);
   if (s.added || s.removed) about.push(['Lines', `+${s.added || 0} \u2212${s.removed || 0}`]);
-  if (s.mode && Object.hasOwn(MODES, s.mode)) about.push(['Mode', MODES[s.mode]]);
-  if (s.branch) about.push(['Branch', s.branch]);
-  // (which of the two it is, in a word: on its row only its mark says so)
-  if ((data.agents || []).length > 1) about.unshift(['Agent', agentName(s.provider)]);
-  return [
-    column('wide', ...first),
-    column('', ...doing),
-    column('', part(model), part(figures(about)), part(el('div', 'note full few', s.cwd || 'Folder not known'))),
-  ];
+  if (about.length) list.push(part(table('about', about)));
+  return list;
 }
 
 const SPANS = { '24h': '24 hours', '7d': '7 days', '30d': '30 days' };
 
-// The tokens of each of the last days as a row of bars, today's at the far end
-// and marked. They are drawn to the tallest of them, which is named.
-function dayBars(days) {
-  const most = Math.max(...days.map((d) => d.tokens));
-  if (!(most > 0)) return null;
-  const bars = el('div', 'bars');
-  bars.setAttribute('role', 'img');
-  bars.setAttribute('aria-label', `Tokens used on each of the last ${days.length} days, ${fmtTokens(most)} at most`);
-  days.forEach((d, i) => {
-    const bar = el('span', i === days.length - 1 ? 'now' : '');
-    // (a day with anything in it shows, however little)
-    bar.style.height = d.tokens ? `max(1px, ${(d.tokens / most) * 100}%)` : '0';
-    bars.append(bar);
-  });
+// The tokens of each of the last days as a row of bars, today's at the far end.
+// They are drawn to the tallest of them, which is named; with the pointer on
+// one, that day is read in its place. (Which day is read is kept here and not
+// in the bars, which are drawn anew whenever a figure on the plate changes.)
+const BARS_H = 40;
+let dayRead = null; // the start of that day, or null
+
+function dayChart(days) {
+  const chart = Chart.days(days, BARS_H);
+  if (!chart) return null;
+  const today = days[days.length - 1].at;
+  const { peak, bars } = chart;
+  const read = bars.find((d) => d.at === dayRead);
+  const weekday = (t) => new Date(t).toLocaleDateString([], { weekday: 'short' });
+  // (a weekday says which day it was for a week, and no longer)
+  const when = peak.at === today ? 'today' : bars.slice(-7).some((d) => d.at === peak.at) ? weekday(peak.at) : fmtDay(peak.at);
+  const said = read ? `${read.at === today ? 'Today' : `${weekday(read.at)} ${fmtDay(read.at)}`} \u00b7 ${fmtTokens(read.tokens)}` : `Peak ${fmtTokens(peak.tokens)}, ${when}`;
+  const row = el('div', 'bars');
+  row.setAttribute('role', 'img');
+  row.setAttribute('aria-label', `Tokens used on each of the last ${bars.length} days, ${fmtTokens(peak.tokens)} at most`);
+  for (const d of bars) {
+    // (the day being read is the one in the first ink; today, while none is)
+    const bar = el('span', d === (read || bars[bars.length - 1]) ? 'now' : '');
+    bar.dataset.at = d.at;
+    bar.style.height = `${d.h}px`;
+    row.append(bar);
+  }
   const axis = el('div', 'axis');
-  axis.append(el('span', '', fmtDay(days[0].at)), el('span', '', 'Today'));
-  return part(head('Tokens a day', `${fmtTokens(most)} at most`), bars, axis);
+  axis.append(el('span', '', fmtDay(bars[0].at)), el('span', '', 'Today'));
+  return part(head('Tokens per day', said, read && 'read'), row, axis);
 }
 
-// Over an agent's figures: each in words, what its sessions have used, and the
-// last fortnight day by day.
+// The day the pointer is on in the chart (its bars, and how far across the
+// window), or none: from pointAt.
+function readDay(chart, x) {
+  let day = null;
+  if (chart) {
+    const bars = [...chart.children];
+    const middles = bars.map((b) => {
+      const r = b.getBoundingClientRect();
+      return r.left + r.width / 2;
+    });
+    day = Number(bars[Chart.nearest(x, middles)].dataset.at);
+  }
+  if (day === dayRead) return;
+  dayRead = day;
+  if (shown) renderPlate(Date.now());
+}
+
+// When a limit resets: the time, and past a week off, when a weekday would no
+// longer say which, the day.
+const fmtReset = (t, now) => (t - now > 7 * 24 * 60 * MIN ? fmtDay(t) : fmtAt(t, now));
+
+// Over an agent's figures: of each limit what the panel does not say, what its
+// sessions have used, and the last days one by one.
 function usagePlate(now, id) {
   const p = usageNow(now).find((x) => x.id === id);
   if (!p) return [];
   // its own tokens and sessions; with one agent followed, those are all there are
   const mine = (activity.ready && activity.providers && activity.providers[id]) || ((data.agents || []).length > 1 ? {} : activity);
+  // How old the figures are, once, at the top; and again by one that is stale,
+  // when it is older than that.
+  const newest = Math.max(...p.list.map((r) => r.asOf));
+  const age = (t) => `s of ${fmtAt(t, now)}`;
   const limits = p.list.map((r) => {
-    const w = paceWords(r, now);
-    const e = item(`${r.title || r.label} \u00b7 ${r.percent}%`, w.said ? w.said.replace(/ an even pace$/, ' pace').replace(/^on an even pace$/, 'on pace') : '', w.more);
-    if (w.said) e.querySelector('.top > :last-child').className = w.cls;
-    return e;
+    const ends = r.rolled ? 'Has reset' : !r.begun ? 'Not started' : r.resetsAt ? `Resets ${fmtReset(r.resetsAt, now)}` : '';
+    return item(r.name, ends, [forecastSaid(r, now), r.spent, r.stale && age(r.asOf) !== age(newest) && `A${age(r.asOf)}`].filter(Boolean), 'limit-said');
   });
-  const table = el('table');
-  const hd = el('thead');
-  const hr = el('tr');
-  hr.append(...['Last', 'Tokens', 'Sessions'].map((t) => el('th', '', t)));
-  hd.append(hr);
-  const body = el('tbody');
-  for (const [key, name] of Object.entries(SPANS)) {
+  const spans = Object.entries(SPANS).map(([key, name]) => {
     const w = activity.ready ? (mine.windows || []).find((x) => x.key === key) : null;
-    const tr = el('tr');
-    tr.append(el('th', '', name), el('td', '', w ? fmtTokens(w.tokens) : '\u2013'), el('td', '', w ? String(w.sessions) : '\u2013'));
-    body.append(tr);
-  }
-  table.append(hd, body);
+    return [name, w ? fmtTokens(w.tokens) : '\u2013', w ? String(w.sessions) : '\u2013'];
+  });
+  const used = table('spans', spans);
+  const names = el('tr');
+  names.append(...['Last', 'Tokens', 'Sessions'].map((t) => el('th', '', t)));
+  used.createTHead().append(names);
   // which models the week's tokens went to, when it was more than one
   const models = (activity.ready && mine.models) || [];
   const all = models.reduce((sum, m) => sum + m.tokens, 0);
   return [
-    column('wide', part(head(p.name, p.plan, 'strong')), part(...limits)),
-    column('', part(table), models.length > 1 && part(head('By model, 7 days'), figures(models.map((m) => [m.name, fmtTokens(m.tokens), `${Math.round((m.tokens / all) * 100)}%`])))),
-    column('', activity.ready && Array.isArray(mine.days) && mine.days.length ? dayBars(mine.days) : null),
+    part(head(p.name, [p.plan, newest && `as of ${fmtAt(newest, now)}`].filter(Boolean).join(' \u00b7 '), 'strong')),
+    part(...limits),
+    part(used),
+    models.length > 1 && part(head('By model, 7 days'), shares(models, all)),
+    activity.ready && Array.isArray(mine.days) && dayChart(mine.days),
   ];
 }
 
-// The day's work, over the state at the lamp's end: the turns finished, how
-// long they took, how often the user was waited for; the week; and where the
-// week's tokens went.
-function todayPlate() {
+// What the dial round the lamp's lights shows, in a line, since nothing on it
+// says so: "The lamp's dial is Claude's week: 71% used."
+function dialSaid(now) {
+  const r = tightestNow(now);
+  if (!r) return '';
+  const what = r.key === 'model' ? `week of ${r.label}` : `${r.name.charAt(0).toLowerCase()}${r.name.slice(1)}`;
+  return `The lamp\u2019s dial is ${r.agent}\u2019s ${what}: ${r.percent}% used.`;
+}
+
+// The day's work, over the lamp: the turns finished, how long they took, how
+// often the user was waited for; the week; where the week's tokens went; and
+// what the lamp's dial shows.
+function todayPlate(now) {
   const work = activity.work || { today: {}, week: {} };
   const rowsOf = (d, tokens) => {
     const list = [
       ['Turns finished', String(d.turns || 0)],
       ['Time worked', d.workMs >= MIN ? fmtDur(d.workMs) : d.workMs ? '<1m' : '\u2013'],
     ];
-    if (d.waits) list.push(['Waited for you', `${d.waits} \u00d7 ${fmtClock(d.waitMs / d.waits)}`]);
+    if (d.waits) list.push(['Waited for you', d.waits > 1 ? `${d.waits} times, ${fmtClock(d.waitMs)} in all` : `Once, ${fmtClock(d.waitMs)}`]);
     if (d.errors) list.push(['Stopped on an error', String(d.errors)]);
     if (tokens !== null) list.push(['Tokens', fmtTokens(tokens)]);
     return list;
   };
-  const week = (activity.windows || []).find((x) => x.key === '7d');
+  const week = (activity.ready && (activity.windows || []).find((x) => x.key === '7d')) || null;
   // whose the week's tokens were, when they were more than one agent's
   const whose = Object.entries((activity.ready && activity.providers) || {})
-    .map(([id, a]) => [agentName(id), ((a.windows || []).find((x) => x.key === '7d') || {}).tokens || 0])
-    .filter(([, tokens]) => tokens > 0);
-  const projects = (activity.ready && activity.projects) || [];
+    .map(([id, a]) => ({ name: agentName(id), tokens: ((a.windows || []).find((x) => x.key === '7d') || {}).tokens || 0 }))
+    .filter((x) => x.tokens > 0);
+  // (a session in the user's own folder is called Home, and so is what was done there)
+  const projects = ((activity.ready && activity.projects) || []).map((p) => ({ name: tildePath(p.cwd) === '~' ? 'Home' : p.name, tokens: p.tokens }));
+  const sum = (list) => list.reduce((n, x) => n + x.tokens, 0);
+  const dial = dialSaid(now);
   return [
-    column('', part(head('Today'), figures(rowsOf(work.today || {}, activity.ready && activity.today ? activity.today.tokens : null)))),
-    column('', part(head('Last 7 days'), figures(rowsOf(work.week || {}, activity.ready && week ? week.tokens : null)))),
-    column(
-      '',
-      whose.length > 1 && part(head('By agent, 7 days'), figures(whose.map(([name, tokens]) => [name, fmtTokens(tokens)]))),
-      projects.length > 0 && part(head('By project, 7 days'), figures(projects.map((p) => [p.name, fmtTokens(p.tokens)])))
-    ),
+    part(head('Today', '', 'strong'), table('figures', rowsOf(work.today || {}, activity.ready && activity.today ? activity.today.tokens : null))),
+    part(head('Last 7 days'), table('figures', rowsOf(work.week || {}, week ? week.tokens : null))),
+    whose.length > 1 && part(head('By agent, 7 days'), shares(whose, sum(whose))),
+    // (only the largest are listed, so their shares are of the whole week's and not of what is listed)
+    projects.length > 0 && part(head('By project, 7 days'), shares(projects, Math.max(week ? week.tokens : 0, sum(projects)))),
+    dial && part(el('div', 'note', dial)),
   ];
 }
 
 let plateKey = '';
 
+// Draws the plate and puts it in its place, and tells main where that is.
 function renderPlate(now) {
   const s = shown && shown.id ? data.sessions.find((x) => x.id === shown.id) : null;
   // (a session that has gone, or an agent whose figures have, has nothing to show)
-  if (!shown || (shown.id && !s) || (shown.usage && !provs.has(shown.usage))) {
+  if (!shown || (shown.id && !(s && rows.has(s.id))) || (shown.usage && !provs.has(shown.usage))) {
     if (!shown || !gone.has(shown.id)) shown = null;
     plate.hidden = true;
     plateKey = '';
+    reportLive();
     return;
   }
-  const columns = (s ? sessionPlate(s, now) : shown.usage ? usagePlate(now, shown.usage) : todayPlate()).filter(Boolean);
-  const key = columns.map((p) => p.outerHTML).join('');
+  const parts = (s ? sessionPlate(s, now) : shown.usage ? usagePlate(now, shown.usage) : todayPlate(now)).filter(Boolean);
+  const key = parts.map((p) => p.outerHTML).join('');
   if (key !== plateKey) {
-    // (a column being read keeps its place when only a figure in it has changed)
-    const at = [...plate.children].map((c) => c.scrollTop);
+    // (one being read keeps its place when only a figure in it has changed)
+    const was = plate.firstElementChild ? plate.firstElementChild.scrollTop : 0;
+    const section = el('section');
+    section.append(...parts);
     plateKey = key;
-    plate.replaceChildren(...columns);
-    [...plate.children].forEach((c, i) => {
-      c.scrollTop = at[i] || 0;
-    });
+    plate.replaceChildren(section);
+    plate.hidden = false;
+    section.scrollTop = was;
   }
-  plate.hidden = !columns.length;
+  plate.hidden = !parts.length;
+  if (parts.length) placePlate();
+  reportLive();
 }
 
 // ------------------------------------------------------------- pointer, keys
@@ -918,34 +996,40 @@ let trail = []; // and where it has just been: [{ x, y, at }]
 let aimTimer = null;
 const AIM_MS = 140; // how far back its way is looked at
 const AIM_WAIT_MS = 220; // and how long it is given to get there
+const AIM_SLACK = 8; // how far wide of the plate it may be heading
 
-// Is the pointer on its way to the plate? The plate stands over the panel (or
-// under it), so to reach it from a session the pointer crosses the usage, or
-// other sessions. Those are not what it is after, and must not have the plate
-// change under it as it arrives.
-function towardsPlate(x, y, now) {
-  trail = trail.filter((p) => now - p.at <= AIM_MS);
+// Is the pointer on its way to the plate? The plate is beside the panel, so to
+// reach it from a session the pointer may cross others. Those are not what it
+// is after, and must not have the plate change under it as it arrives. (The
+// rule is a submenu's: geometry.js, towards.) But the way from the lamp's end
+// runs along the sessions, and whoever leaves the lamp is after those.
+function onItsWay(x, y, now) {
+  // (looked at from where it was that long ago: at rest, that is where it still was)
+  while (trail.length > 1 && now - trail[1].at >= AIM_MS) trail.shift();
   const from = trail[0];
   trail.push({ x, y, at: now });
-  if (!from || !shown || plate.hidden) return false;
-  const rise = cfg.corner[0] === 'b' ? from.y - y : y - from.y;
-  return rise >= 5 && rise >= Math.abs(x - from.x) * 0.5;
+  if (!from || !shown || plate.hidden || (hot && hot.foot)) return false;
+  const r = plate.getBoundingClientRect();
+  return G.towards(from, { x, y }, { x: r.x, y: r.y, w: r.width, h: r.height }, AIM_SLACK * cfg.scale);
 }
 
 // `settled`: it is asked about where it has come to rest, not about a move.
 function pointAt(x, y, settled) {
   if (!expanded) return;
+  if (!pointer) trail = []; // (it has been away, and where it left is not where it came from)
   pointer = { x, y };
   clearTimeout(aimTimer);
   // (its way is followed all the time, so that it is known the moment it matters)
-  const heading = towardsPlate(x, y, Date.now());
+  const heading = onItsWay(x, y, Date.now());
   const at = document.elementFromPoint(x, y);
   // Reading the plate: it stays. (On its way there the pointer crossed the gap
   // between the two, which is nothing, and that began to shut it.)
   if (at && at.closest('#plate')) {
     if (shown) setHot(shown);
+    readDay(at.closest('.bars'), x); // (last: it draws the plate anew, without what the pointer was found on)
     return;
   }
+  readDay(null);
   const row = at && at.closest('.row');
   const prov = at && at.closest('.prov');
   const next = row ? { id: row.dataset.id } : prov ? { usage: prov.dataset.id } : at && at.closest('#foot') ? { foot: true } : null;

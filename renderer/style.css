@@ -788,112 +788,47 @@ td {
 #plate {
   width: 300px;
   max-height: 480px;
-  overflow: hidden auto;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
 }
 .r #plate { right: 494px; }
 .l #plate { left: 494px; }
 .b #plate { bottom: var(--plate-y); }
 .t #plate { top: var(--plate-y); }
+/* (it is what is on the plate that is scrolled, so its outline stays; and that
+   is as wide as the plate whether there is a scrollbar or not, so that no
+   column moves for one) */
 #plate section {
-  padding: 12px 16px;
+  min-height: 0;
+  overflow: hidden auto;
 }
-#plate section + section {
-  padding-top: 0;
-}
-#plate::-webkit-scrollbar {
+#plate section::-webkit-scrollbar {
   width: 5px;
 }
-#plate::-webkit-scrollbar-thumb {
+#plate section::-webkit-scrollbar-thumb {
   background: var(--edge);
 }
-/* the matters within a column */
+/* the matters on it, each a part */
+#plate .part {
+  width: 300px;
+  padding: 0 16px;
+}
 #plate .part + .part {
-  margin-top: 10px;
+  margin-top: 12px;
 }
-/* all of what is being asked for, as it is */
-#plate .whole {
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
+#plate .part:first-child {
+  padding-top: 12px;
 }
-#plate .scale {
-  position: relative;
-  height: 3px;
-  margin-top: 6px;
-  background: var(--track);
-}
-#plate .scale .fill {
-  position: absolute;
-  left: 0;
-  top: 0;
-  height: 3px;
-  background: var(--ink);
-}
-.item + .item {
-  margin-top: 8px;
-}
-.item .top {
-  display: flex;
-  justify-content: space-between;
-  gap: 10px;
-  white-space: nowrap;
-}
-.item .top > :first-child {
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.item .top > :last-child:not(:first-child) {
-  flex: none;
-  color: var(--ink-2);
-}
-.item .sub,
-#plate .note {
-  color: var(--ink-2);
-}
-.item .sub {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.item.waiting .sub {
-  color: var(--ink);
-  font-weight: 650;
-}
-#plate .full {
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 6;
-  overflow: hidden;
-  overflow-wrap: anywhere;
-}
-#plate table {
-  width: 100%;
-  border-collapse: collapse;
-}
-#plate th {
-  font-weight: 400;
-  text-align: left;
-}
-#plate thead th {
-  color: var(--ink-2);
-}
-#plate td,
-#plate thead th + th {
-  text-align: right;
-}
-#plate td,
-#plate th {
-  height: 20px;
+#plate .part:last-child {
+  padding-bottom: 12px;
 }
 
-/* (why a request has no buttons, and then the request) */
-#plate .note + .whole {
-  margin-top: 6px;
-}
-/* a line that says what the lines under it are */
+/* a line that says what the lines under it are, with a figure at its far end */
 #plate .head {
   display: flex;
   justify-content: space-between;
-  gap: 10px;
+  gap: 12px;
   color: var(--ink-2);
   white-space: nowrap;
 }
@@ -905,58 +840,171 @@ td {
   flex: none;
   font-variant-numeric: tabular-nums;
 }
-#plate .head + .full,
-#plate .head + table {
-  margin-top: 2px;
+/* the first of them: what the plate is about */
+#plate .head.strong {
+  align-items: baseline;
+  line-height: 18px;
 }
-/* the name over a column of an agent's own figures */
 #plate .head.strong > :first-child {
   color: var(--ink);
   font-size: 13px;
   font-weight: 600;
 }
-/* what was asked and what was said: the start of each */
-#plate .few {
-  -webkit-line-clamp: 4;
+#plate .head.strong + .note,
+#plate .head + .full,
+#plate .head + .whole,
+#plate .head + table {
+  margin-top: 2px;
 }
-#plate .full.sub {
+#plate .note {
   color: var(--ink-2);
 }
-/* figures in two columns or three; a name that is too long gives way, a figure
-   never does (the name's column takes what the figures leave) */
-#plate .figures th {
-  width: 100%;
-  max-width: 0;
+#plate .one {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  color: var(--ink-2);
 }
-#plate .figures td {
-  padding-left: 12px;
+/* all of what is being asked for, as it is */
+#plate .whole {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+/* (why a request has no buttons, and then the request) */
+#plate .note + .whole {
+  margin-top: 6px;
+}
+/* the start of what was asked and what was said, and more of a call than that */
+#plate .full,
+#plate .two {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+#plate .long {
+  -webkit-line-clamp: 6;
+}
+#plate .two {
+  -webkit-line-clamp: 2;
+}
+
+/* A limit, a call or a subagent: what it is, a figure at its far end, and more
+   about it under that. */
+.item + .item {
+  margin-top: 8px;
+}
+.item .top {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
   white-space: nowrap;
 }
-#plate .figures td + td {
+.item .top > :first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.item .top > :last-child:not(:first-child) {
+  flex: none;
   color: var(--ink-2);
 }
-/* how a limit stands, in words: the same as its figure on the panel */
-#plate .pace.under {
+.item .sub {
   color: var(--ink-2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* (of a limit it is a sentence, and is read to its end) */
+.item.limit-said .sub {
+  white-space: normal;
+}
+.item.waiting .sub {
+  color: var(--ink);
+  font-weight: 650;
+}
+
+/* Figures stand in columns of their own width, the same from one part of the
+   plate to the next; the name's takes what they leave, and a name too long for
+   it gives way, as a figure never does. */
+#plate table {
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: collapse;
+}
+#plate th,
+#plate td {
+  height: 18px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#plate th {
+  font-weight: 400;
+  text-align: left;
+}
+#plate td,
+#plate thead th + th {
+  text-align: right;
+}
+#plate thead th {
+  color: var(--ink-2);
+}
+#plate .spans th + th,
+#plate .spans td {
+  width: 64px;
+}
+#plate .figures th {
+  width: 120px;
+}
+/* a session's own few, each beside what it is */
+#plate .about th {
+  width: 64px;
+  color: var(--ink-2);
+}
+#plate .about td {
+  text-align: left;
+}
+/* a name, its share as a bar, how much, and the share as a figure */
+#plate .shares th {
+  padding-right: 10px;
+}
+#plate .shares td:nth-child(2) {
+  width: 60px;
+}
+#plate .shares td:nth-child(3) {
+  width: 52px;
+}
+#plate .shares td:last-child {
+  width: 36px;
+  color: var(--ink-2);
+}
+#plate .gauge {
+  height: 4px;
+  border-radius: 2px;
+  overflow: hidden;
+  background: var(--track);
+}
+#plate .gauge i {
+  display: block;
+  height: 100%;
+  background: var(--ink-2);
+}
+#plate .head + .gauge {
+  margin-top: 6px;
 }
 
 /* The tokens of each day as a bar, drawn in ink like everything else that is
-   not a call for attention: the days gone by in the second ink, today in the
-   first. */
+   not a call for attention: the days gone by in the second ink, and in the
+   first today, or the day that is being read. */
 .bars {
   display: flex;
   align-items: flex-end;
-  gap: 3px;
-  height: 64px;
-  margin-top: 6px;
+  justify-content: space-between;
+  height: 49px; /* 40 for the tallest, the line under them, and 8 over them to point at */
   border-bottom: 1px solid var(--line);
 }
 .bars span {
-  flex: 1;
+  width: 16px;
   background: var(--ink-2);
 }
 .bars .now {
@@ -965,8 +1013,12 @@ td {
 .axis {
   display: flex;
   justify-content: space-between;
-  margin-top: 3px;
+  margin-top: 4px;
   color: var(--ink-2);
+}
+.axis > :last-child,
+#plate .read > :last-child:not(:first-child) {
+  color: var(--ink);
 }
 
 /* A Windows contrast theme draws its own colours over backgrounds, and what is
@@ -975,8 +1027,8 @@ td {
   .dot,
   .h-even::before,
   .limit .track,
-  #plate .scale,
-  #plate .scale .fill,
+  #plate .gauge,
+  #plate .gauge i,
   .bars span,
   #thumb,
   .light,
