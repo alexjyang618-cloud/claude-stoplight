@@ -12,7 +12,7 @@ A lamp in the corner of your Windows desktop that shows what your coding agents 
 
 With several sessions running, the lamp shows the most urgent of them, whichever agent's it is.
 
-**Around the light is a ring**, open at the bottom: a gauge of the limit that binds first, which is one already reached, else the one that runs out soonest, else the fullest. It is filled as far as that limit is used, in amber or red when the limit is heading for trouble, and never in green, which is a session's colour. With no usage figures there is no ring.
+**Around the light is a ring**, open at the bottom: a gauge of the limit that binds first, which is one already reached, else the one that runs out soonest, else the fullest. It is filled as far as that limit is used, in amber or red when the limit is heading for trouble, and never in green, which is a session's colour. With no usage figures there is no ring. **Settings → Plan usage → The lamp's ring shows** sets it to one limit of your choosing instead.
 
 **At rest** all you see is the lamp, 36 px across, with a word beside it when there is something to say: how long you have been waited for, that a turn has stopped or finished, or, with none of those, a limit at red (*Week full in 42m*, *Claude week used up for 1d 1h*). The rest of its window is transparent, and clicks on it pass straight through to whatever is beneath.
 
@@ -253,6 +253,7 @@ An agent that is not on this computer cannot be turned on, and says so.
 
 **Plan usage**
 
+- **The lamp's ring shows**: the limit that binds first, or one limit of your choosing, of any agent you follow. A limit at red is said beside the resting lamp either way.
 - Whether to read Claude's usage from Claude Code's status line, whether to show it there, and whether to have Claude Code renew its sign-in when it lapses (see above). Codex's needs no setting up.
 
 **Sessions**

@@ -60,7 +60,7 @@ let data = { lamp: 'off', sessions: [], agents: [] };
 let usage = { providers: [] };
 // recent activity: { ready, windows: [{ key, tokens, sessions, ... }], providers: { <agent>: the same of its own } }
 let activity = { ready: false, windows: [] };
-let cfg = { scale: 1, dimIdle: false, clickThroughIdle: false, corner: 'br' };
+let cfg = { scale: 1, dimIdle: false, clickThroughIdle: false, corner: 'br', dial: 'auto' };
 
 // ------------------------------------------------------------------- wording
 
@@ -312,14 +312,8 @@ function makeLimit() {
   return g;
 }
 
-// What a limit is called: the length of its window, and whose it is when it
-// is one model's. (lib/usage.js and lib/codex-usage.js name them shortly: 5h,
-// Week, and the model alone.)
-function limitName(b) {
-  if (b.key === 'session' && b.label === '5h') return '5 hours';
-  if (b.key === 'model') return `Week \u00b7 ${b.label}`;
-  return b.label;
-}
+// what a limit is called (pace.js, which the settings' list of them shares)
+const { limitName } = Pace;
 
 // Each figure of one agent as it stands now, for the panel, the plate and the
 // lamp's ring.
@@ -397,10 +391,12 @@ function forecastSaid(r, now) {
   return pace.settled && pace.runsOutAt ? `${even}, full at ${fmtAt(pace.runsOutAt, now)}` : even;
 }
 
-// The limit the lamp's ring shows: of every agent's, the one that binds first
-// (pace.js: tightest), with whose it is; or null when no figure is known.
+// The limit the lamp's ring shows, with whose it is: the one chosen in the
+// settings, while it has a figure; otherwise, of every agent's, the one that
+// binds first (pace.js: chosen, tightest). null when no figure is known.
 function tightestNow(now) {
-  return Pace.tightest(limitsNow(now).filter((r) => r.begun));
+  const all = limitsNow(now);
+  return Pace.chosen(all, cfg.dial) || Pace.tightest(all.filter((r) => r.begun));
 }
 
 // The limit to say aloud beside the resting lamp: of every agent's, the most
@@ -412,7 +408,7 @@ function reddestNow(now) {
 
 // every agent's limits in one list, each with whose it is
 function limitsNow(now) {
-  return usageNow(now).flatMap((p) => p.list.map((r) => Object.assign({ agent: p.name }, r)));
+  return usageNow(now).flatMap((p) => p.list.map((r) => Object.assign({ agent: p.name, provider: p.id }, r)));
 }
 
 // The agents that have figures, each with them: [{ id, name, plan, list }].

@@ -6,6 +6,7 @@ const fs = require('fs');
 const path = require('path');
 const os = require('os');
 const G = require('./renderer/geometry.js'); // the opened widget's shape, shared with the page
+const Pace = require('./renderer/pace.js'); // what a limit is called, and which one the lamp's ring may be set to
 const { readJson, writeJson, bringOver } = require('./lib/files');
 const sessionLib = require('./lib/sessions');
 const registry = require('./lib/registry');
@@ -92,6 +93,7 @@ const DEFAULTS = {
   sizePct: 100, // widget scale, SIZE_MIN–SIZE_MAX (%)
   pruneHours: 6, // drop sessions silent this long (terminal killed without SessionEnd)
   dimIdle: false, // fade the widget when green / no sessions
+  dial: Pace.AUTO, // which limit the lamp's ring shows: the one that binds first, or one by name ("claude:weekly")
   clickThroughIdle: false, // let clicks pass through the widget when green / no sessions
   notify: true, // a Windows notification when a session has waited on the user notifyAfterSec
   notifyAfterSec: 30,
@@ -2111,6 +2113,7 @@ function sendConfigToWidget() {
       dimIdle: !!config.dimIdle,
       clickThroughIdle: !!config.clickThroughIdle,
       corner,
+      dial: Pace.isChoice(config.dial) ? config.dial : Pace.AUTO,
     });
   }
 }
@@ -2296,6 +2299,7 @@ function applySettings(next) {
     config[key] = flag(key, Boolean(was[key]));
   }
   if (THEMES.includes(next.theme)) config.theme = next.theme;
+  if (Pace.isChoice(next.dial)) config.dial = next.dial;
   if (typeof next.pushUrl === 'string') {
     const url = next.pushUrl.trim();
     if (!url || pushLib.addressOf(url)) config.pushUrl = url;
@@ -2379,6 +2383,9 @@ function settingsForPage() {
     dimIdle: !!config.dimIdle,
     clickThroughIdle: !!config.clickThroughIdle,
     hideFullscreen: !!config.hideFullscreen,
+    // which limit the lamp's ring shows, and what there is to choose from
+    dial: Pace.isChoice(config.dial) ? config.dial : Pace.AUTO,
+    dialChoices: Pace.choices({ agents: AGENTS.filter(agentOn).map((id) => ({ id, name: AGENT_NAMES[id] })), providers: usageNow().providers, chosen: config.dial }),
     theme: config.theme,
     notify: !!config.notify,
     notifyAfterSec: config.notifyAfterSec,
@@ -3893,6 +3900,7 @@ function runSmoke() {
       focused: win.isFocused(),
       lamp: config.lamp,
       dock: config.dock,
+      dial: config.dial,
       bounds: win.getBounds(),
       size: winSize(),
       scale: scale(),

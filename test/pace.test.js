@@ -244,3 +244,50 @@ test('a limit that is reached holds the shorter ones that reset before it does',
   assert.deepEqual(Pace.holders([{ key: 'other', percent: 10, resetsAt: NOW + HOUR }, weekly(100, DAY)], NOW), [-1, -1]);
   assert.deepEqual(Pace.holders(null, NOW), []);
 });
+
+test('a limit is called by the length of its window, and by whose it is when it is one model\'s', () => {
+  assert.equal(Pace.limitName({ key: 'session', label: '5h' }), '5 hours');
+  assert.equal(Pace.limitName({ key: 'weekly', label: 'Week' }), 'Week');
+  assert.equal(Pace.limitName({ key: 'model', label: 'Fable' }), 'Week \u00b7 Fable');
+  // (one that is named some other way keeps its name)
+  assert.equal(Pace.limitName({ key: 'session', label: 'Spark 5h' }), 'Spark 5h');
+  assert.equal(Pace.limitName({ key: 'spend', label: 'Spend' }), 'Spend');
+});
+
+test('the limit the ring shows can be chosen from every limit of every agent followed', () => {
+  const agents = [{ id: 'claude', name: 'Claude' }, { id: 'codex', name: 'Codex' }];
+  const claude = { id: 'claude', bars: [{ key: 'session', label: '5h' }, { key: 'weekly', label: 'Week' }, { key: 'model', label: 'Fable' }] };
+  const list = Pace.choices({ agents, providers: [claude], chosen: 'auto' });
+  assert.deepEqual(list.map((c) => c.value), ['auto', 'claude:session', 'claude:weekly', 'claude:model', 'codex:session', 'codex:weekly']);
+  // the one that binds first comes first; an agent with no figures yet still has its two usual limits
+  assert.deepEqual(list.map((c) => c.label), ['The limit that binds first', 'Claude: 5 hours', 'Claude: Week', 'Claude: Week \u00b7 Fable', 'Codex: 5 hours', 'Codex: Week']);
+  // a plan with other windows has those, the usual ones first
+  const codex = { id: 'codex', bars: [{ key: 'monthly', label: 'Month' }, { key: 'weekly', label: 'Week' }] };
+  assert.deepEqual(Pace.choices({ agents: agents.slice(1), providers: [codex] }).map((c) => c.value), ['auto', 'codex:session', 'codex:weekly', 'codex:monthly']);
+  // an agent that is not followed has none
+  assert.deepEqual(Pace.choices({ agents: agents.slice(0, 1), providers: [claude, codex] }).map((c) => c.value), ['auto', 'claude:session', 'claude:weekly', 'claude:model']);
+  // what is chosen stays on the list while it has no figure, and says so
+  const lost = Pace.choices({ agents, providers: [], chosen: 'claude:model' });
+  assert.deepEqual(lost[lost.length - 1], { value: 'claude:model', label: 'Claude: Week, one model (no figures now)' });
+  assert.equal(Pace.choices({ agents, providers: [claude], chosen: 'claude:model' }).length, 6);
+  assert.deepEqual(Pace.choices(), [{ value: 'auto', label: 'The limit that binds first' }]);
+});
+
+test('the ring shows the limit that was chosen, while it has a figure', () => {
+  const list = [
+    { provider: 'claude', key: 'session', percent: 5 },
+    { provider: 'claude', key: 'weekly', percent: 71 },
+    { provider: 'codex', key: 'weekly', percent: 9 },
+  ];
+  assert.equal(Pace.chosen(list, 'codex:weekly').percent, 9);
+  assert.equal(Pace.chosen(list, 'claude:session').percent, 5);
+  // nothing is chosen when it is left to the one that binds first
+  assert.equal(Pace.chosen(list, 'auto'), null);
+  assert.equal(Pace.chosen(list, undefined), null);
+  // nor when the limit chosen has no figure just now: the ring falls back
+  assert.equal(Pace.chosen(list, 'codex:session'), null);
+  assert.equal(Pace.chosen(null, 'codex:weekly'), null);
+  // and only what could be a choice is taken for one
+  for (const good of ['auto', 'claude:weekly', 'codex:w1440', 'claude:model']) assert.ok(Pace.isChoice(good), good);
+  for (const bad of ['', 'claude', 'claude:', ':weekly', 'claude:week ly', 'CLAUDE:weekly', 7, null, undefined, {}]) assert.ok(!Pace.isChoice(bad), String(bad));
+});

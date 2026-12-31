@@ -120,6 +120,7 @@ function show(s) {
     else if (!busy(id)) write(id);
   }
   $('sizeVal').textContent = `${$('size').value}%`;
+  showDial(s);
   for (const b of themes) {
     const on = b.value === (s.theme || 'system');
     b.setAttribute('aria-checked', on);
@@ -268,6 +269,30 @@ $('size').addEventListener('input', () => {
 });
 $('size').addEventListener('change', () => (moving = false));
 document.addEventListener('pointerup', () => (moving = false)); // (let go where it began, it has not changed)
+
+// Which limit the lamp's ring shows: the list is main's (every limit of every
+// agent followed), and is drawn again only when it has changed, so that it is
+// not pulled from under a pointer that is choosing from it.
+let dialList = '';
+function showDial(s) {
+  const list = s.dialChoices || [];
+  const key = JSON.stringify(list);
+  if (key !== dialList) {
+    dialList = key;
+    $('dial').replaceChildren(
+      ...list.map((c) => {
+        const o = document.createElement('option');
+        o.value = c.value;
+        o.textContent = c.label;
+        return o;
+      })
+    );
+  }
+  if ($('dial') !== document.activeElement || $('dial').value === '') $('dial').value = s.dial || 'auto';
+}
+$('dial').addEventListener('change', () => {
+  if ($('dial').value !== settings.dial) save({ dial: $('dial').value });
+});
 
 const themes = [...$('theme').children];
 choices(themes, (b) => {

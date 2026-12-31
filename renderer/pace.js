@@ -147,5 +147,63 @@
     return tightest((list || []).filter((r) => r && !r.held && tone(r.percent, r.pace) === 'red'));
   }
 
-  return { WINDOW_MS, TOLERANCE, NEAR, of, tone, holders, tightest, reddest };
+  // What a limit is called: the length of its window, and whose it is when it
+  // is one model's. (lib/usage.js and lib/codex-usage.js name them shortly: 5h,
+  // Week, and the model alone.)
+  function limitName(bar) {
+    if (bar.key === 'session' && bar.label === '5h') return '5 hours';
+    if (bar.key === 'model') return `Week \u00b7 ${bar.label}`;
+    return bar.label;
+  }
+
+  // Which limit the lamp's ring shows is the user's to choose (Settings, Plan
+  // usage): AUTO, the one that binds first, or one limit by name, written
+  // "<agent>:<key>" ("claude:weekly").
+  const AUTO = 'auto';
+  const choiceOf = (agent, key) => `${agent}:${key}`;
+  const isChoice = (v) => typeof v === 'string' && (v === AUTO || /^[a-z]{1,20}:[\w.-]{1,40}$/.test(v));
+
+  // What there is to choose from, for the settings page: [{ value, label }],
+  // the one that binds first and then every limit of every agent followed.
+  //   agents     [{ id, name }], the ones followed
+  //   providers  [{ id, bars }], the figures there are just now
+  //   chosen     what is chosen now
+  // An agent's two usual limits are offered whether or not it has figures yet,
+  // so the choice can be made before the first reply; and what is chosen stays
+  // on the list while it has none, so it is not lost to sight.
+  const USUAL = [
+    { key: 'session', label: '5h' },
+    { key: 'weekly', label: 'Week' },
+  ];
+  function choices({ agents = [], providers = [], chosen = AUTO } = {}) {
+    const out = [{ value: AUTO, label: 'The limit that binds first' }];
+    for (const agent of agents) {
+      const own = (providers.find((p) => p.id === agent.id) || {}).bars || [];
+      const bars = [...USUAL.filter((u) => !own.some((b) => b.key === u.key)), ...own];
+      // (the usual two first, in their order, then whatever else it has)
+      const rank = (b) => {
+        const i = USUAL.findIndex((u) => u.key === b.key);
+        return i < 0 ? USUAL.length : i;
+      };
+      bars.sort((a, b) => rank(a) - rank(b));
+      for (const b of bars) out.push({ value: choiceOf(agent.id, b.key), label: `${agent.name}: ${limitName(b)}` });
+    }
+    if (isChoice(chosen) && !out.some((c) => c.value === chosen)) {
+      const [id, key] = chosen.split(':');
+      const agent = agents.find((a) => a.id === id);
+      out.push({ value: chosen, label: `${agent ? agent.name : id}: ${key === 'model' ? 'Week, one model' : key} (no figures now)` });
+    }
+    return out;
+  }
+
+  // The one of these figures ([{ provider, key }]) that was chosen for the
+  // ring, or null: when the choice is the one that binds first, and when the
+  // chosen limit has no figure just now (the ring then shows what binds first,
+  // rather than nothing).
+  function chosen(list, choice) {
+    if (!isChoice(choice) || choice === AUTO) return null;
+    return (list || []).find((r) => r && choiceOf(r.provider, r.key) === choice) || null;
+  }
+
+  return { WINDOW_MS, TOLERANCE, NEAR, AUTO, of, tone, holders, tightest, reddest, limitName, isChoice, choices, chosen };
 });
