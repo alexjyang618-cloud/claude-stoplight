@@ -693,3 +693,18 @@ test('a session restored with only its subagents at work does not count the time
   assert.strictEqual(back.state, 'ready');
   assert.strictEqual(back.turnMs, null);
 });
+
+test('a session is called by its folder, and one in the user\'s own folder is called Home', () => {
+  assert.strictEqual(S.folderLabel('C:\\Users\\sam\\dev\\api-server', 'C:\\Users\\sam'), 'api-server');
+  assert.strictEqual(S.folderLabel('/home/sam/dev/api-server', '/home/sam'), 'api-server');
+  assert.strictEqual(S.folderLabel('C:\\Users\\sam', 'C:\\Users\\sam'), 'Home');
+  // however the folder is written
+  assert.strictEqual(S.folderLabel('c:/users/sam/', 'C:\\Users\\sam'), 'Home');
+  assert.strictEqual(S.folderLabel('/home/sam', '/home/sam/'), 'Home');
+  // (a folder that only has the same name is not it)
+  assert.strictEqual(S.folderLabel('D:\\work\\sam', 'C:\\Users\\sam'), 'sam');
+  // a folder that is not known has no name, and with no home folder known every folder has its own
+  assert.strictEqual(S.folderLabel(null, 'C:\\Users\\sam'), null);
+  assert.strictEqual(S.folderLabel('', 'C:\\Users\\sam'), null);
+  assert.strictEqual(S.folderLabel('C:\\Users\\sam', ''), 'sam');
+});
