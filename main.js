@@ -80,7 +80,7 @@ const CODEX_INDEX = path.join(CODEX_DIR, 'session_index.jsonl');
 // the script its one hook runs (lib/hooks.js)
 const CODEX_SCRIPT = path.join(DATA_DIR, hooksLib.CODEX_SCRIPT);
 
-// The window has room for the opened panel and the plate over it, and never
+// The window has room for the opened panel and the plate beside it, and never
 // resizes: resizes can't animate smoothly on Windows. At rest all of it but the
 // lamp is fully transparent, and it lets the mouse through wherever the widget
 // is not (letClicksPass), so it obstructs nothing.
@@ -372,7 +372,8 @@ function folderName(cwd) {
 }
 
 // What each session is called in the widget and in notifications: the name
-// given with /rename if there is one, else the project folder. Two sessions in
+// given with /rename if there is one, else the project folder ("Home" for the
+// user's own folder: lib/sessions.js, folderLabel). Two sessions in
 // the same folder would read alike, so those show the registry's own names
 // instead (e.g. alex-obsidian-e7 and alex-obsidian-ec). One of Claude's and one
 // of Codex's in the same folder are told apart by whose they are. On the panel
@@ -382,7 +383,7 @@ function sessionLabels(marked = false) {
   const base = new Map();
   for (const [id, s] of sessions) {
     const chosen = Boolean(s.name && s.nameSource && s.nameSource !== 'derived');
-    base.set(id, { chosen, label: chosen ? s.name : folderName(s.cwd) || s.name || `session ${id.slice(0, 8)}` });
+    base.set(id, { chosen, label: chosen ? s.name : sessionLib.folderLabel(s.cwd, os.homedir()) || s.name || `session ${id.slice(0, 8)}` });
   }
   const count = new Map();
   const whose = new Map(); // label -> agent -> how many
@@ -3271,8 +3272,10 @@ function removeStatusLine() {
 let hovered = false;
 // from the page: whether the panel is open, whether the user opened it
 // themselves (from the tray icon) rather than by hovering, whether the plate
-// beside it shows the usage, and the rectangles to hit-test, in window px
-let live = { open: false, pinned: false, usage: false, rects: [] };
+// beside it shows the usage, and the rectangles to hit-test, in window px; and
+// while a plate stands taller than the panel, the corner between the two (a
+// triangle: geometry.js, bridge)
+let live = { open: false, pinned: false, usage: false, rects: [], bridge: null };
 let hoverPaused = false; // a scripted run moves the pointer itself
 let pointerAt = '';
 const HOVER_IDLE_MS = 120; // watching for the cursor to arrive
@@ -3292,8 +3295,10 @@ function pollHover() {
 
 function pointer(x, y) {
   if (menuUp) return; // it has to leave the panel to reach a menu beside it
-  // opened, the gap to the plate and to the screen's edge count as the widget
-  const inside = G.hit(live.rects, x, y, live.open ? G.MARGIN * scale() : 3);
+  // opened, the gap to the plate and to the screen's edge count as the widget,
+  // and so does the corner the pointer cuts on its way to a plate taller than
+  // the panel
+  const inside = G.hit(live.rects, x, y, live.open ? G.MARGIN * scale() : 3) || Boolean(live.open && live.bridge && G.inTriangle(live.bridge, x, y));
   if (inside !== hovered) {
     hovered = inside;
     letClicksPass();
@@ -3711,6 +3716,7 @@ ipcMain.on('widget:live', (_e, region) => {
     pinned: Boolean(r.open && r.pinned),
     usage,
     rects: (Array.isArray(r.rects) ? r.rects : []).filter((q) => q && [q.x, q.y, q.w, q.h].every(Number.isFinite)),
+    bridge: r.open && Array.isArray(r.bridge) && r.bridge.length === 3 && r.bridge.every((q) => q && Number.isFinite(q.x) && Number.isFinite(q.y)) ? r.bridge.map((q) => ({ x: q.x, y: q.y })) : null,
   };
   if (live.open !== wasOpen) letClicksPass();
   // The panel has opened, however it was opened: what it shows is worth

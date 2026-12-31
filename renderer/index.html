@@ -11,18 +11,12 @@
        the lamp's state; everything hangs from that corner -->
   <div id="root" class="r b lamp-off">
 
-    <!-- Opened: plan usage on a scale, and under it the sessions, with the
+    <!-- Opened: plan usage, and under it the sessions, with the
          lamp at their end. -->
     <div id="panel" role="group" aria-label="Sessions and plan usage" inert>
-      <!-- Every limit of every agent, each on a track of its own, all under
-           one needle (scale.js). app.js draws them; the hint shows when there
-           are none, and says what would bring some. -->
+      <!-- A bar for each limit. When there are none the hint says what
+           would bring some. -->
       <div id="usage" role="group" aria-label="Plan usage">
-        <div id="scale-head" aria-hidden="true">
-          <span class="past">Past</span><span class="now">Now</span><span class="come">To come</span>
-          <span class="h-used">Used</span><span class="h-pace">Pace</span><span class="h-left">Resets</span>
-        </div>
-        <div id="needle" aria-hidden="true"></div>
         <div id="limits"></div>
         <p id="usage-none" hidden></p>
       </div>
@@ -32,39 +26,40 @@
           <div id="thumb" hidden></div>
           <p id="list-none"></p>
         </div>
-        <!-- the lamp's end: the state of it all in a word, and how long it has held -->
-        <div id="foot">
-          <span id="status"></span>
-          <span id="clock"></span>
-        </div>
+        <!-- the lamp's end: the lamp alone, which is drawn over it (#lamp, below) -->
+        <div id="foot" role="group"></div>
       </div>
     </div>
 
-    <!-- over the panel: more about whatever the pointer is on -->
+    <!-- beside the panel: more about whatever the pointer is on -->
     <div id="plate" role="note" hidden></div>
 
     <!-- at rest: the housing the lamp sits in, with room for a word beside it -->
     <div id="rest"><span id="word"></span></div>
 
-    <!-- The lamp. At rest, one light: the most urgent of the sessions. Opened,
-         that light spreads into a ring, and inside it there is a light for
-         each session (style.css; app.js draws them). -->
+    <!-- The lamp, the same shut and open: a dial, and lights inside it. The
+         dial is three quarters of a circle, open at the bottom, and a gauge of
+         the limit that binds first; it starts at half past seven (a circle is
+         drawn from three o'clock, so it is turned that far) and is measured in
+         degrees. At rest there is one light, the most urgent of the sessions;
+         opened, a light for each (style.css; app.js draws them). -->
     <div id="lamp" role="img" aria-label="No sessions">
       <svg id="light" aria-hidden="true" viewBox="0 0 40 40" xmlns="http://www.w3.org/2000/svg">
         <circle id="light-ping" cx="20" cy="20" r="18.75"/>
-        <circle id="light-dot" cx="20" cy="20" r="4"/>
-        <path id="light-hand" d="M20 8 A12 12 0 0 1 32 20"/>
+        <g id="dial" transform="rotate(135 20 20)" hidden>
+          <circle id="dial-track" cx="20" cy="20" r="13.25" pathLength="360"/>
+          <circle id="dial-arc" cx="20" cy="20" r="13.25" pathLength="360"/>
+        </g>
+        <circle id="light-dot" cx="20" cy="20" r="5.5"/>
         <g id="lights"></g>
-        <!-- while an agent works, the hand that went round the light at rest
-             is a bead going round the ring -->
-        <g id="light-bead"><circle class="seat" cx="20" cy="1.25" r="4.25"/><circle class="pip" cx="20" cy="1.25" r="2.5"/></g>
       </svg>
     </div>
 
   </div>
   <script src="geometry.js"></script>
   <script src="pace.js"></script>
-  <script src="scale.js"></script>
+  <script src="meter.js"></script>
+  <script src="chart.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

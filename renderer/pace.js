@@ -1,8 +1,12 @@
 // How a usage figure stands against an even pace: the pace that would use
 // exactly 100% of a window by the time it resets. Halfway through the week an
-// even pace has used 50%; a gauge reading 60% then is 10% over it and will run
-// out before the reset if it goes on as it has, and one reading 40% is 10%
-// under it, with that much in reserve.
+// even pace has used 50%; a figure reading 60% then is 10 points over it and
+// will run out before the reset if it goes on as it has, and one reading 40%
+// is 10 points under it, on course to end the week at 80%.
+//
+// From that, the two things the widget says about a limit: where it is heading
+// (what it will have reached by its reset, or when it runs out before that),
+// and how much attention that wants.
 //
 // Shared by the page, which draws it, and the tests.
 (function (root, factory) {
@@ -18,35 +22,130 @@
   const SLACK_MS = 5 * 60 * 1000;
   // Figures are whole percents, so in a window's first moments one reply reads
   // as a pace that would empty it in minutes. Until this much of the window
-  // has passed, a figure is over the pace or under it, with no time put on it.
+  // has passed, nothing is said of where a figure leads.
   const SETTLED = 0.02;
+  // For the same reason a point or two either side of an even pace is on it:
+  // that much is one reply, and nothing to act on.
+  const TOLERANCE = 3;
+  const NEAR = 90; // a figure this high is nearly at its limit
 
   // bar: { key, percent, resetsAt, windowMs }. Returns null when there is no telling: a
   // window with no reset time (one that has not begun), or one that has reset.
   //
   //   expected   what an even pace would have used by now, 0 to 100
+  //   elapsed    how much of the window has passed, 0 to 1
   //   points     percent - expected, rounded: above 0 is over the pace
-  //   state      'over', 'under' or 'even' (within half a point)
-  //   runsOutAt  when it reaches 100% going on as it has, if that is before
-  //              the reset; null otherwise, once it is already there, and
-  //              while the window is too new to say
+  //   state      'over' or 'under' by TOLERANCE points or more, else 'even':
+  //              by the difference as it is, not as it is said (2.6 points
+  //              over are said as three, and are on the pace)
+  //   settled    whether enough of the window has passed to say where it leads
+  //   projected  the percent it reaches by the reset going on as it has (it
+  //              may be more than 100); null until settled
+  //   runsOutAt  when it reaches 100% going on as it has, if it is over the
+  //              pace and that is before the reset; null otherwise, once it is
+  //              already there, and until settled
   function of(bar, now) {
     const windowMs = bar ? (bar.windowMs > 0 ? bar.windowMs : WINDOW_MS[bar.key]) : 0;
     if (!windowMs || !bar.resetsAt || !Number.isFinite(bar.percent)) return null;
     const left = bar.resetsAt - now;
     if (!(left > 0) || left > windowMs + SLACK_MS) return null;
-    const elapsed = windowMs - Math.min(left, windowMs);
-    const expected = (elapsed / windowMs) * 100;
+    const passed = windowMs - Math.min(left, windowMs);
+    const elapsed = passed / windowMs;
+    const expected = elapsed * 100;
     // (half a point either way is a point, over as under)
-    const points = Math.sign(bar.percent - expected) * Math.round(Math.abs(bar.percent - expected)) || 0;
-    const state = points > 0 ? 'over' : points < 0 ? 'under' : 'even';
+    const apart = bar.percent - expected;
+    const points = Math.sign(apart) * Math.round(Math.abs(apart)) || 0;
+    const state = apart >= TOLERANCE ? 'over' : apart <= -TOLERANCE ? 'under' : 'even';
+    const settled = elapsed >= SETTLED;
+    const projected = settled ? Math.round(bar.percent / elapsed) : null;
     let runsOutAt = null;
-    if (state === 'over' && bar.percent < 100 && elapsed >= SETTLED * windowMs) {
-      const at = bar.resetsAt - windowMs + (elapsed * 100) / bar.percent;
+    if (state === 'over' && bar.percent < 100 && settled) {
+      const at = bar.resetsAt - windowMs + (passed * 100) / bar.percent;
       if (at < bar.resetsAt) runsOutAt = Math.max(now, Math.round(at));
     }
-    return { expected, points, state, runsOutAt };
+    return { expected, elapsed, points, state, settled, projected, runsOutAt };
   }
 
-  return { WINDOW_MS, of };
+  // How much attention a figure wants, by where it is heading and not by how
+  // full it is: 95% with three minutes of its window left is no worry, and 40%
+  // a tenth of the way in is one.
+  //   'red'    it is at its limit, or nearly there and over the pace
+  //   'amber'  going on as it has, it runs out before it resets
+  //   ''       it lasts
+  // One with no pace to judge it by (a limit with no window) is amber once it
+  // is nearly gone, since nothing better can be said.
+  function tone(percent, pace) {
+    if (percent >= 100) return 'red';
+    if (!pace) return percent >= NEAR ? 'amber' : '';
+    if (pace.state !== 'over') return '';
+    if (percent >= NEAR) return 'red';
+    return pace.runsOutAt ? 'amber' : '';
+  }
+
+  // Which of one agent's figures ([{ key, percent, resetsAt, windowMs }]) are
+  // held by another: for each, the place in the list of the one that holds it,
+  // or -1. A limit over a longer window that is reached holds those over
+  // shorter ones that reset before it does (or have not begun): with the week
+  // used up, what is left of the five hours cannot be used and cannot run out,
+  // and its own reset brings nothing back. Held by two, it is held by the one
+  // that resets last, which is the one being waited for. One model's limit and
+  // a limit on spend are measured by something else, and neither hold nor are
+  // held.
+  function holders(list, now) {
+    const all = list || [];
+    const span = (b) => (b.windowMs > 0 ? b.windowMs : WINDOW_MS[b.key]) || 0;
+    const plain = (b) => Boolean(b) && b.key !== 'model' && b.key !== 'spend' && span(b) > 0;
+    return all.map((b, i) => {
+      let by = -1;
+      if (!plain(b)) return by;
+      all.forEach((l, j) => {
+        if (j === i || !plain(l) || !(l.percent >= 100) || !(l.resetsAt > now) || !(span(l) > span(b))) return;
+        if (b.resetsAt && !(b.resetsAt < l.resetsAt)) return;
+        if (by < 0 || l.resetsAt > all[by].resetsAt) by = j;
+      });
+      return by;
+    });
+  }
+
+  // The one of these figures ([{ percent, pace, held }]) that binds first. It
+  // is what the lamp's ring shows. One at its limit comes before any that is
+  // not; then the one that runs out soonest, of those that run out before
+  // they reset; then the fullest. One that is held by another (see holders)
+  // gives way to every one that is not: it is the other that binds. How old a
+  // figure is does not come into it: what is used of a window only grows
+  // until it resets, so an old 71% still binds before a new 9%. Returns null
+  // when there are none.
+  function tightest(list) {
+    const all = (list || []).filter((r) => r && Number.isFinite(r.percent));
+    // [how pressing, and among those as pressing, which first]
+    const weigh = (r) => {
+      if (r.held) return [-1, r.percent];
+      if (r.percent >= 100) return [3, 0];
+      const t = tone(r.percent, r.pace);
+      if (t && r.pace && r.pace.runsOutAt) return [2, -r.pace.runsOutAt];
+      return [t ? 1 : 0, r.percent];
+    };
+    let best = null;
+    let most = null;
+    for (const r of all) {
+      const w = weigh(r);
+      if (!most || w[0] > most[0] || (w[0] === most[0] && w[1] > most[1])) {
+        most = w;
+        best = r;
+      }
+    }
+    return best;
+  }
+
+  // The one of these figures that most wants saying aloud: the most pressing
+  // (as tightest has it) of those at red, whether or not it is the one that
+  // binds first. Half an hour into five hours, 80% of them runs out soonest
+  // and is what the dial shows, in amber; a week at 92% and over its pace is
+  // the one at red. One that is held by another is at nothing. Returns null
+  // when none is at red.
+  function reddest(list) {
+    return tightest((list || []).filter((r) => r && !r.held && tone(r.percent, r.pace) === 'red'));
+  }
+
+  return { WINDOW_MS, TOLERANCE, NEAR, of, tone, holders, tightest, reddest };
 });

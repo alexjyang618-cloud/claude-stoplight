@@ -15,25 +15,39 @@ test('under an even pace there is a reserve, and nothing runs out', () => {
   assert.equal(p.points, -6);
   assert.equal(p.state, 'under');
   assert.equal(p.runsOutAt, null);
+  // 24% in 51 hours of 168 is 79% by the end of them
+  assert.ok(Math.abs(p.elapsed - 51 / 168) < 1e-9);
+  assert.equal(p.settled, true);
+  assert.equal(p.projected, 79);
 });
 
 test('over an even pace it runs out before the reset, going on as it has', () => {
   const left = 4 * DAY + 21 * HOUR;
-  const p = week(33, left, 'model');
-  assert.equal(p.points, 3);
+  const p = week(34, left, 'model');
+  assert.equal(p.points, 4);
   assert.equal(p.state, 'over');
-  // 33% in 51 hours is 100% in 154.5: 103.5 hours from now, 13.5 before the reset
-  assert.ok(Math.abs(p.runsOutAt - (NOW + ((51 * 67) / 33) * HOUR)) < 1000);
+  // 34% in 51 hours is 100% in 150: 99 hours from now, 18 before the reset
+  assert.ok(Math.abs(p.runsOutAt - (NOW + ((51 * 66) / 34) * HOUR)) < 1000);
   assert.ok(p.runsOutAt < NOW + left);
 });
 
-test('within half a point of the pace is on it', () => {
+test('within a point or two of the pace is on it', () => {
   const p = week(50, 3.5 * DAY);
   assert.equal(p.expected, 50);
   assert.equal(p.points, 0);
   assert.equal(p.state, 'even');
   assert.equal(p.runsOutAt, null);
+  assert.equal(p.projected, 100);
   assert.equal(week(30, 4 * DAY + 21 * HOUR).state, 'even'); // 30 against 30.4
+  // figures are whole percents: a reply or two over says nothing yet, and
+  // nothing is said to run out
+  const at = (percent) => week(percent, 3.5 * DAY);
+  assert.deepEqual([at(52).points, at(52).state, at(52).runsOutAt], [2, 'even', null]);
+  assert.deepEqual([at(48).points, at(48).state], [-2, 'even']);
+  assert.equal(at(53).state, 'over');
+  assert.ok(at(53).runsOutAt > NOW);
+  assert.equal(at(47).state, 'under');
+  assert.equal(Pace.TOLERANCE, 3);
 });
 
 test('the 5-hour window is paced over five hours', () => {
@@ -64,14 +78,18 @@ test('a window that has only just begun', () => {
   const p = week(0, 7 * DAY + 2 * 60 * 1000);
   assert.equal(p.expected, 0);
   assert.equal(p.state, 'even');
-  // a first reply that used 2% is over the pace, but two minutes of a
-  // window are too few to say when it would run out
-  const q = Pace.of({ key: 'session', percent: 2, resetsAt: NOW + 5 * HOUR - 2 * 60 * 1000 }, NOW);
+  // a first reply that used 5% is over the pace, but two minutes of a
+  // window are too few to say where that leads
+  const q = Pace.of({ key: 'session', percent: 5, resetsAt: NOW + 5 * HOUR - 2 * 60 * 1000 }, NOW);
   assert.equal(q.state, 'over');
+  assert.equal(q.settled, false);
+  assert.equal(q.projected, null);
   assert.equal(q.runsOutAt, null);
-  // ten minutes in, there is
-  const r = Pace.of({ key: 'session', percent: 5, resetsAt: NOW + 5 * HOUR - 10 * 60 * 1000 }, NOW);
-  assert.ok(Math.abs(r.runsOutAt - (NOW + 190 * 60 * 1000)) < 1000);
+  // ten minutes in, there is: 8% in ten minutes is all of it in 125
+  const r = Pace.of({ key: 'session', percent: 8, resetsAt: NOW + 5 * HOUR - 10 * 60 * 1000 }, NOW);
+  assert.equal(r.settled, true);
+  assert.equal(r.projected, 240);
+  assert.ok(Math.abs(r.runsOutAt - (NOW + 115 * 60 * 1000)) < 1000);
 });
 
 test('no pace without a window to measure it against', () => {
@@ -106,9 +124,123 @@ test('a figure that says how long its window is, is paced by that', () => {
 test('half a point is a point, over an even pace as under it', () => {
   // halfway through the week an even pace has used 50%
   const at = (percent) => week(percent, 3.5 * DAY);
-  assert.deepEqual([at(50.5).points, at(50.5).state], [1, 'over']);
-  assert.deepEqual([at(49.5).points, at(49.5).state], [-1, 'under']);
-  assert.deepEqual([at(50.4).points, at(50.4).state], [0, 'even']);
-  assert.deepEqual([at(49.6).points, at(49.6).state], [0, 'even']);
+  assert.equal(at(50.5).points, 1);
+  assert.equal(at(49.5).points, -1);
+  assert.equal(at(50.4).points, 0);
+  assert.equal(at(49.6).points, 0);
   assert.equal(Object.is(at(50).points, -0), false);
+});
+
+test('over and under begin at three points of difference as it is, not as it is said', () => {
+  const at = (percent) => week(percent, 3.5 * DAY);
+  // two and a half are said as three, and are on the pace
+  assert.deepEqual([at(52.5).points, at(52.5).state, at(52.5).runsOutAt], [3, 'even', null]);
+  assert.deepEqual([at(47.5).points, at(47.5).state], [-3, 'even']);
+  assert.equal(at(52.9).state, 'even');
+  assert.equal(at(53).state, 'over');
+  assert.equal(at(47.1).state, 'even');
+  assert.equal(at(47).state, 'under');
+  // a whole percent against a pace that is not: 33 against 30.4 is 2.6 over, said as 3, and no worry
+  const p = week(33, 4 * DAY + 21 * HOUR);
+  assert.deepEqual([p.points, p.state, p.runsOutAt], [3, 'even', null]);
+  assert.equal(Pace.tone(33, p), '');
+});
+
+test('what is said aloud is the most pressing limit at red, whether or not it binds first', () => {
+  const five = (name, percent, leftMs) => ({ name, percent, pace: Pace.of({ key: 'session', percent, resetsAt: NOW + leftMs }, NOW) });
+  const r = (name, percent, leftMs, more) => Object.assign({ name, percent, pace: week(percent, leftMs) }, more);
+  // half an hour into five hours, 80% of them: amber, and gone in minutes, so it is what binds first
+  const soon = five('five', 80, 4.5 * HOUR);
+  const red = r('week', 92, 2 * DAY);
+  assert.equal(Pace.tone(soon.percent, soon.pace), 'amber');
+  assert.equal(Pace.tone(red.percent, red.pace), 'red');
+  assert.equal(Pace.tightest([soon, red]).name, 'five');
+  // but the week is the one at red
+  assert.equal(Pace.reddest([soon, red]).name, 'week');
+  // of two at red, the one that is reached; else the one that runs out sooner
+  assert.equal(Pace.reddest([red, r('full', 100, DAY)]).name, 'full');
+  assert.equal(Pace.reddest([red, five('nearly', 95, 2 * HOUR)]).name, 'nearly');
+  // one that is held by a longer limit is at nothing
+  assert.equal(Pace.reddest([r('held', 100, HOUR, { held: 'week' }), red]).name, 'week');
+  assert.equal(Pace.reddest([r('held', 100, HOUR, { held: 'week' })]), null);
+  // and with none at red there is nothing to say
+  assert.equal(Pace.reddest([soon, r('calm', 71, DAY)]), null);
+  assert.equal(Pace.reddest([]), null);
+  assert.equal(Pace.reddest(null), null);
+});
+
+test('a figure wants attention for where it is heading, not for how full it is', () => {
+  const tone = (percent, leftMs, key = 'weekly') => Pace.tone(percent, week(percent, leftMs, key));
+  // 95% with an hour of the week left lasts: no colour
+  assert.equal(tone(95, HOUR), '');
+  // 40% a tenth of the way in runs out first: amber
+  assert.equal(tone(40, 6.3 * DAY), 'amber');
+  // nearly gone and over the pace: red
+  assert.equal(tone(92, 2 * DAY), 'red');
+  // at its limit: red, whatever the pace
+  assert.equal(tone(100, HOUR), 'red');
+  assert.equal(Pace.tone(100, null), 'red');
+  // a point or two over is on the pace
+  assert.equal(tone(52, 3.5 * DAY), '');
+  // too soon to say where it leads: nothing, unless it is nearly gone already
+  const early = (percent) => Pace.tone(percent, Pace.of({ key: 'session', percent, resetsAt: NOW + 5 * HOUR - 2 * 60 * 1000 }, NOW));
+  assert.equal(early(5), '');
+  assert.equal(early(95), 'red');
+  // with no window to judge it by, only how full it is can be said
+  assert.equal(Pace.tone(89, null), '');
+  assert.equal(Pace.tone(90, null), 'amber');
+});
+
+test('the lamp shows the limit that binds first', () => {
+  const r = (name, percent, leftMs, more) => Object.assign({ name, percent, pace: week(percent, leftMs) }, more);
+  const calm = [r('a', 5, 6 * DAY), r('b', 71, DAY), r('c', 56, DAY)];
+  // none of them wants attention: the fullest
+  assert.equal(Pace.tightest(calm).name, 'b');
+  // one that runs out before its reset comes before a fuller one that lasts
+  assert.equal(Pace.tightest([...calm, r('d', 40, 6.3 * DAY)]).name, 'd');
+  // of two that run out, the one that does so sooner, however full the other
+  const five = Object.assign({ name: 'f', percent: 30 }, { pace: Pace.of({ key: 'session', percent: 30, resetsAt: NOW + 4.5 * HOUR }, NOW) });
+  assert.ok(five.pace.runsOutAt < week(40, 6.3 * DAY).runsOutAt);
+  assert.equal(Pace.tightest([...calm, r('d', 40, 6.3 * DAY), five]).name, 'f');
+  // and one at its limit before them all
+  assert.equal(Pace.tightest([...calm, r('d', 40, 6.3 * DAY), five, r('e', 100, DAY)]).name, 'e');
+  // how old a figure is does not come into it: what is used only grows until the reset
+  assert.equal(Pace.tightest([r('old', 71, DAY, { stale: true }), r('new', 9, DAY)]).name, 'old');
+  assert.equal(Pace.tightest([r('new', 80, DAY), r('old', 71, DAY, { stale: true })]).name, 'new');
+  // one that is held by another gives way to any that is not, however full it is
+  assert.equal(Pace.tightest([r('held', 100, HOUR, { held: 'week' }), r('holds', 100, DAY)]).name, 'holds');
+  assert.equal(Pace.tightest([r('held', 60, HOUR, { held: 'week' }), r('other', 3, DAY)]).name, 'other');
+  assert.equal(Pace.tightest([r('held', 60, HOUR, { held: 'week' })]).name, 'held');
+  assert.equal(Pace.tightest([]), null);
+  assert.equal(Pace.tightest(null), null);
+  assert.equal(Pace.tightest([{ percent: NaN }]), null);
+});
+
+test('a limit that is reached holds the shorter ones that reset before it does', () => {
+  const five = (percent, leftMs) => ({ key: 'session', percent, resetsAt: leftMs === null ? null : NOW + leftMs });
+  const weekly = (percent, leftMs) => ({ key: 'weekly', percent, resetsAt: NOW + leftMs });
+  // the week is used up: what is left of the five hours waits for it
+  assert.deepEqual(Pace.holders([five(60, 2 * HOUR), weekly(100, DAY)], NOW), [1, -1]);
+  // and so do five hours that are used up themselves, that have not begun, or that have reset
+  assert.deepEqual(Pace.holders([five(100, 2 * HOUR), weekly(100, DAY)], NOW), [1, -1]);
+  assert.deepEqual(Pace.holders([five(0, null), weekly(100, DAY)], NOW), [1, -1]);
+  assert.deepEqual(Pace.holders([five(40, -HOUR), weekly(100, DAY)], NOW), [1, -1]);
+  // not while the week has anything left, and not once it has reset
+  assert.deepEqual(Pace.holders([five(60, 2 * HOUR), weekly(99, DAY)], NOW), [-1, -1]);
+  assert.deepEqual(Pace.holders([five(60, 2 * HOUR), weekly(100, -HOUR)], NOW), [-1, -1]);
+  // five hours that go on past the week's reset are not held by it
+  assert.deepEqual(Pace.holders([five(60, 3 * HOUR), weekly(100, HOUR)], NOW), [-1, -1]);
+  // a shorter limit holds no longer one
+  assert.deepEqual(Pace.holders([five(100, 2 * HOUR), weekly(40, DAY)], NOW), [-1, -1]);
+  // one model's limit and a limit on spend neither hold nor are held
+  const model = (percent) => ({ key: 'model', percent, resetsAt: NOW + DAY });
+  const spend = (percent) => ({ key: 'spend', percent, resetsAt: NOW + 12 * DAY, windowMs: 30 * DAY });
+  assert.deepEqual(Pace.holders([five(60, 2 * HOUR), model(100), spend(100)], NOW), [-1, -1, -1]);
+  assert.deepEqual(Pace.holders([five(60, 2 * HOUR), weekly(100, 2 * DAY), model(60), spend(10)], NOW), [1, -1, -1, -1]);
+  // windows that say their own length (Codex's): held by the one that resets last
+  const own = (key, days, percent, leftMs) => ({ key, percent, resetsAt: NOW + leftMs, windowMs: days * DAY });
+  assert.deepEqual(Pace.holders([five(10, HOUR), own('weekly', 7, 100, 2 * DAY), own('monthly', 30, 100, 9 * DAY)], NOW), [2, 2, -1]);
+  // a figure whose window nobody knows the length of is left alone
+  assert.deepEqual(Pace.holders([{ key: 'other', percent: 10, resetsAt: NOW + HOUR }, weekly(100, DAY)], NOW), [-1, -1]);
+  assert.deepEqual(Pace.holders(null, NOW), []);
 });
