@@ -23,6 +23,7 @@
   const EDGE = 16; // from the panel's sides to whatever is in it
   const FOOT = 60; // the lamp's end of the panel, across: the lamp and its margins
   const CELL = 28; // how high a session is
+  const NAME_MOST = 120; // the most room a session's name has in its row
   const LAMP_R = 20; // the lamp, opened
   const REST_R = 18; // and at rest
   const LAMP_INSET = 34; // the resting lamp's centre from the window's two near edges
@@ -34,10 +35,11 @@
   // past seven round over the top to half past four. It is a gauge of the limit
   // that binds first: an arc from where the dial starts, as long as what has
   // been used. The same dial shut and open, only smaller at rest, where it is
-  // inside the housing and clear of its edge.
+  // inside the housing, and as far from its edge as its own line is thick, so
+  // that the two are never read as one line drawn twice.
   const DIAL_FROM = 135; // where it starts: degrees on from three o'clock, the way the hands go
   const DIAL_SWEEP = 270; // and how far round it goes
-  const DIAL_REST_R = 14.75; // to the middle of its line, at rest
+  const DIAL_REST_R = 13.25; // to the middle of its line, at rest
   const DIAL_OPEN_R = 18.75; // and opened
   const DIAL_W = 2.5; // how thick its line is
   const DIAL_LEAST = 2; // the shortest arc there is, in px: anything used is seen
@@ -53,8 +55,9 @@
   function dial(percent) {
     const used = Math.max(0, Math.min(100, Number(percent) || 0));
     if (!used) return 0;
-    const least = (DIAL_LEAST / (2 * Math.PI * DIAL_REST_R)) * 360;
-    return Math.round(Math.max(least, (used / 100) * DIAL_SWEEP) * 10) / 10;
+    // (in tenths of a degree, and the least of them rounded up: it is a least)
+    const least = Math.ceil((DIAL_LEAST / (2 * Math.PI * DIAL_REST_R)) * 3600) / 10;
+    return Math.max(least, Math.round((used / 100) * DIAL_SWEEP * 10) / 10);
   }
 
   // Where the lights of an opened lamp go: one for each session, in the lamp's
@@ -162,6 +165,7 @@
     EDGE,
     FOOT,
     CELL,
+    NAME_MOST,
     LAMP_R,
     REST_R,
     OPEN_INSET,

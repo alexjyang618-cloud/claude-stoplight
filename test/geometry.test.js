@@ -5,6 +5,7 @@ const path = require('path');
 const G = require('../renderer/geometry.js');
 
 const css = fs.readFileSync(path.join(__dirname, '..', 'renderer', 'style.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+const html = fs.readFileSync(path.join(__dirname, '..', 'renderer', 'index.html'), 'utf8');
 // a length from the rules for exactly this selector
 const px = (selector, prop) => {
   for (const m of css.matchAll(/(?:^|\n)([^\n{}@][^{}]*)\{([^}]*)\}/g)) {
@@ -47,6 +48,11 @@ test('the usage columns and the gaps between them fill the panel between its mar
   assert.deepEqual(columns, [84, 10, WIDTH, 8, 40, 12, 108, 10, 56]);
   assert.equal(columns.reduce((sum, width) => sum + width, 0), G.PANEL_W - 2 * G.EDGE);
   assert.equal(px('.track .tick', 'width'), TICK);
+  // what is highlighted under the pointer is as far from the panel's edge everywhere: an agent's part, a session, the lamp's end
+  const out = Number(/\.prov\s*\{[^}]*margin: 0 -(\d+)px;/.exec(css)[1]);
+  assert.equal(Number(/\.prov\s*\{[^}]*padding: \d+px (\d+)px;/.exec(css)[1]), out); // (so what is in it stays where it is)
+  assert.equal(Number(/#list\s*\{[^}]*padding: 0 (\d+)px;/.exec(css)[1]), G.EDGE - out);
+  assert.equal(px('#foot::before', 'inset'), G.EDGE - out);
 });
 
 test('a row with a bar on the plate has 110 for its name, and the rest adds up to the width of the plate', () => {
@@ -63,6 +69,9 @@ test('the foot is the lamp alone, with the lamp in the middle of it', () => {
 
 test('a single session is level with the lamp, and so are the buttons of one that is asking', () => {
   assert.equal(px('.row', 'grid-template-rows'), G.CELL);
+  // (its name has this much room at the most, and the names are one column: app.js sets --name-w)
+  assert.equal(px('.name', 'max-width'), G.NAME_MOST);
+  assert.ok(/\.row\s*\{[^}]*grid-template-columns: 17px var\(--name-w, auto\) /.test(css));
   // the lamp's end of the list is its bottom in a bottom corner and its top in a top one
   assert.equal(px('.b #sessions', 'padding-bottom') + G.CELL / 2, G.OPEN_INSET);
   assert.equal(px('.t #sessions', 'padding-top') + G.CELL / 2, G.OPEN_INSET);
@@ -194,8 +203,10 @@ test('a point is in a triangle when it is on it or on its edge, whichever way ro
 });
 
 test('the dial is inside the housing at rest and is the lamp\'s edge when opened, and is drawn to those measurements', () => {
-  // at rest: clear of the housing's edge, which is a line of 1px, by as much again
-  assert.ok(G.DIAL_REST_R + G.DIAL_W / 2 <= G.REST_R - 2);
+  // at rest: as far from the housing's edge, which is a line of 1px, as its own line is thick
+  assert.ok(G.DIAL_REST_R + G.DIAL_W / 2 <= G.REST_R - 1 - G.DIAL_W);
+  assert.equal(html.match(/<circle id="dial-(?:track|arc)"[^>]* r="([\d.]+)"/g).length, 2);
+  for (const m of html.matchAll(/<circle id="dial-(?:track|arc)"[^>]* r="([\d.]+)"/g)) assert.equal(Number(m[1]), G.DIAL_REST_R);
   assert.ok(G.DIAL_OPEN_R + G.DIAL_W / 2 <= G.LAMP_R);
   // (and the one light is well inside it)
   assert.ok(G.LIGHT_R + 4 <= G.DIAL_REST_R - G.DIAL_W / 2);
@@ -206,7 +217,6 @@ test('the dial is inside the housing at rest and is the lamp\'s edge when opened
   assert.equal(G.DIAL_SWEEP, 270);
   assert.equal(G.DIAL_FROM - 90, 90 - (G.DIAL_FROM + G.DIAL_SWEEP - 360));
   assert.ok(css.includes(`stroke-dasharray: ${G.DIAL_SWEEP} ${360 - G.DIAL_SWEEP};`));
-  const html = fs.readFileSync(path.join(__dirname, '..', 'renderer', 'index.html'), 'utf8');
   assert.ok(html.includes(`<g id="dial" transform="rotate(${G.DIAL_FROM} ${G.LAMP_R} ${G.LAMP_R})"`));
   assert.equal((html.match(/pathLength="360"/g) || []).length, 2);
 });

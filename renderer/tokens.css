@@ -49,10 +49,16 @@
   --amber: #dd9200;
   --red: #d2301f;
   --on-red: #ffffff;
-  /* the same three for small figures, dark enough to be read */
+  /* the same three for small figures, dark enough to be read: amber and red
+     at 4.5 to 1 on the part under the pointer too, which is the darkest
+     ground they are written on */
   --green-ink: #24783b;
-  --amber-ink: #8f5a00;
-  --red-ink: #c02a1a;
+  --amber-ink: #865500;
+  --red-ink: #b62819;
+  /* and amber for what is filled with it, a bar or an arc: an ink dark enough
+     to read is brown as an area, and close to the grey of a bar with nothing
+     to say */
+  --amber-fill: #b87400;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -72,5 +78,6 @@
     --green-ink: #4cc06f;
     --amber-ink: #f0a81c;
     --red-ink: #ff6a55;
+    --amber-fill: #f0a81c;
   }
 }

@@ -473,7 +473,9 @@ function renderUsage(now) {
 
       const { fill, tick } = Meter.measure(r.percent, r.elapsed);
       setClass(g.fill, classes('fill', r.tone));
-      g.fill.style.width = `${fill}px`;
+      // (the fill is the whole bar, cut off where what is used ends: style.css)
+      const cut = `inset(0 ${Meter.WIDTH - fill}px 0 0)`;
+      if (g.cut !== cut) g.fill.style.clipPath = g.cut = cut;
       g.tick.hidden = tick === null;
       if (tick !== null) g.tick.style.left = `${tick}px`;
 
@@ -586,6 +588,26 @@ function toLampEnd() {
   listEl.scrollTop = 0;
 }
 
+// The names stand in one column, as wide as the widest of them, so that what
+// each session is about starts at one place. A name is measured once, in the
+// type it is set in (heavy when it is unread or asking: style.css), with no
+// layout, and remembered.
+const nameWidths = new Map(); // weight and name -> px
+let nameType = -1; // (see typeSet)
+let pen = null;
+
+function nameWidth(name, heavy) {
+  if (nameType !== typeSet || nameWidths.size > 400) nameWidths.clear();
+  nameType = typeSet;
+  const key = `${heavy ? 650 : 400} ${name}`;
+  if (!nameWidths.has(key)) {
+    pen = pen || document.createElement('canvas').getContext('2d');
+    pen.font = `${heavy ? 650 : 400} 13px ${getComputedStyle(listEl).fontFamily}`;
+    nameWidths.set(key, Math.ceil(pen.measureText(name).width));
+  }
+  return nameWidths.get(key);
+}
+
 function renderList(now) {
   const byId = new Map(data.sessions.map((s) => [s.id, s]));
   for (const [id, label] of gone) {
@@ -620,10 +642,12 @@ function renderList(now) {
     rows.delete(id);
   }
 
+  let wide = 0; // the widest name
   order.forEach((id, i) => {
     const s = byId.get(id);
     let r = rows.get(id);
     if (!r) rows.set(id, (r = makeRow(id)));
+    wide = Math.max(wide, nameWidth(String(s.label), !s.gone && Boolean(s.unread || s.wait || s.state === 'permission')));
     if (s.gone) {
       setClass(r.row, classes('row', 'gone', isHot(id) && 'hot'));
       setClass(r.dot, 'dot');
@@ -679,6 +703,8 @@ function renderList(now) {
     else r.ever.removeAttribute('aria-description');
     if (listEl.children[i] !== r.row) listEl.insertBefore(r.row, listEl.children[i] || null);
   });
+  const name = `${Math.min(G.NAME_MOST, wide)}px`;
+  if (listEl.style.getPropertyValue('--name-w') !== name) listEl.style.setProperty('--name-w', name);
   listEl.hidden = !order.length;
   listNone.hidden = order.length > 0;
   fitList();
