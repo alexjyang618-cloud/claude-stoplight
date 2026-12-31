@@ -93,7 +93,7 @@ It is on by default. **Settings → Sessions → Allow and deny from the panel**
 A limit is so much to use in so much time, and what matters is how the one stands against the other. So each limit has a bar, filled as far as what you have used, with a tick where an even pace would be by now: the pace that would use the whole window exactly at its reset.
 
 ```
- Claude  Max 5x         ╷ Even pace     Used  At this pace    Resets in
+ Claude  Max 5x                         Used  At this pace    Resets in
  5 hours       ▓░░░░░░░░░░░░░░░░░│░       5%  Reaches 5%            26m
  Week          ▓▓▓▓▓▓▓▓▓▓▓▓▓▓░░░░│░      71%  Reaches 83%         1d 1h
  Week · Fable  ▓▓▓▓▓▓▓▓▓▓▓░░░░░░░│░      56%  Reaches 66%         1d 1h

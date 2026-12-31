@@ -261,8 +261,8 @@ function setClass(e, cls) {
 
 const classes = (...list) => list.filter(Boolean).join(' ');
 
-// What is measured in the page's own type (how wide a name is, whether a line
-// has room) is measured again once the type has come: this counts up then.
+// What is measured in the page's own type (how wide a name is) is measured
+// again once the type has come: this counts up then.
 let typeSet = 0;
 document.fonts.ready.then(() => {
   typeSet++;
@@ -285,18 +285,17 @@ const limitsEl = $('limits');
 const provs = new Map(); // agent -> its part of the usage, and the pieces of it
 
 function makeProv(id) {
-  const v = { id, el: el('div', 'prov'), name: el('span', 'pname'), plan: el('span', 'plan'), even: el('span', 'h-even', 'Even pace'), limits: [] };
+  const v = { id, el: el('div', 'prov'), name: el('span', 'pname'), plan: el('span', 'plan'), limits: [] };
   v.el.dataset.id = id;
   v.el.setAttribute('role', 'group');
   v.el.tabIndex = 0; // (its plate is for the keyboard too)
   const who = el('div', 'who');
   const agent = el('div', 'agent');
-  const { even } = v;
   const used = el('span', 'h-used', 'Used');
   const pace = el('span', 'h-pace', 'At this pace');
   const left = el('span', 'h-left', 'Resets in');
-  for (const head of [even, used, pace, left]) head.setAttribute('aria-hidden', 'true');
-  agent.append(v.name, v.plan, even);
+  for (const head of [used, pace, left]) head.setAttribute('aria-hidden', 'true');
+  agent.append(v.name, v.plan);
   who.append(agent, used, pace, left);
   v.el.append(who);
   return v;
@@ -457,15 +456,6 @@ function renderUsage(now) {
     const old = p.list.filter((r) => r.stale && r.asOf).map((r) => r.asOf);
     const plan = [p.plan, old.length && `as of ${fmtAsOf(Math.min(...old), now)}`].filter(Boolean).join(' \u00b7 ');
     setText(v.plan, plan);
-    // The key to the tick shares the first agent's line with them, and gives
-    // way when there is not room for both: the age is what must be read.
-    // (Measured only when what the line says has changed.)
-    const line = `${i}|${p.name}|${plan}|${typeSet}`;
-    if (v.line !== line) {
-      v.line = line;
-      v.even.hidden = false;
-      v.even.hidden = v.plan.scrollWidth > v.plan.clientWidth;
-    }
     v.el.setAttribute('aria-label', `${p.name} usage${p.plan ? `, ${p.plan}` : ''}`);
     while (v.limits.length > list.length) v.limits.pop().row.remove();
     while (v.limits.length < list.length) {

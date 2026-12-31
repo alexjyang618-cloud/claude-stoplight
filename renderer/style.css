@@ -187,18 +187,6 @@ td {
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.h-even {
-  flex: none;
-  margin-left: auto;
-}
-.h-even::before {
-  content: '';
-  display: inline-block;
-  width: 2px;
-  height: 8px;
-  margin-right: 4px;
-  background: var(--ink);
-}
 .limit {
   height: 22px;
   line-height: 22px;
@@ -1082,7 +1070,6 @@ td {
    drawn with nothing but a background (the bars, the dots) would be gone. */
 @media (forced-colors: active) {
   .dot,
-  .h-even::before,
   .limit .track,
   #plate .gauge,
   #plate .gauge i,
