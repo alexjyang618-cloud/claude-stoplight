@@ -372,7 +372,8 @@ function folderName(cwd) {
 }
 
 // What each session is called in the widget and in notifications: the name
-// given with /rename if there is one, else the project folder. Two sessions in
+// given with /rename if there is one, else the project folder ("Home" for the
+// user's own folder: lib/sessions.js, folderLabel). Two sessions in
 // the same folder would read alike, so those show the registry's own names
 // instead (e.g. alex-obsidian-e7 and alex-obsidian-ec). One of Claude's and one
 // of Codex's in the same folder are told apart by whose they are. On the panel
@@ -382,7 +383,7 @@ function sessionLabels(marked = false) {
   const base = new Map();
   for (const [id, s] of sessions) {
     const chosen = Boolean(s.name && s.nameSource && s.nameSource !== 'derived');
-    base.set(id, { chosen, label: chosen ? s.name : folderName(s.cwd) || s.name || `session ${id.slice(0, 8)}` });
+    base.set(id, { chosen, label: chosen ? s.name : sessionLib.folderLabel(s.cwd, os.homedir()) || s.name || `session ${id.slice(0, 8)}` });
   }
   const count = new Map();
   const whose = new Map(); // label -> agent -> how many

@@ -55,6 +55,22 @@ test('a row with a bar on the plate has 110 for its name, and the rest adds up t
   assert.equal(px('#plate .part', 'width'), G.PLATE_W);
 });
 
+test('the foot is the lamp alone, with the lamp in the middle of it', () => {
+  assert.equal(px('#foot', 'height'), G.FOOT);
+  assert.equal(G.FOOT, 2 * G.OPEN_INSET);
+  assert.ok(G.FOOT >= 2 * G.LAMP_R + 2 * G.MARGIN);
+});
+
+test('a single session is level with the lamp, and so are the buttons of one that is asking', () => {
+  assert.equal(px('.row', 'grid-template-rows'), G.CELL);
+  // the lamp's end of the list is its bottom in a bottom corner and its top in a top one
+  assert.equal(px('.b #sessions', 'padding-bottom') + G.CELL / 2, G.OPEN_INSET);
+  assert.equal(px('.t #sessions', 'padding-top') + G.CELL / 2, G.OPEN_INSET);
+  // (the buttons are the last thing in their row, which is then nearer the panel's edge)
+  const under = px('.b #sessions:has(.row:first-child > .acts:not([hidden]))', 'padding-bottom') + px('.acts', 'margin-bottom');
+  assert.equal(under + px('.act', 'height') / 2, G.OPEN_INSET);
+});
+
 test('at rest the lamp is in the middle of its housing; opened, it is as far from one edge of the panel as from the other', () => {
   for (const [side, prop] of [['.r', 'right'], ['.l', 'left'], ['.b', 'bottom'], ['.t', 'top']]) {
     assert.equal(px(`${side} #lamp`, prop) + G.LAMP_R, G.LAMP_INSET, `${side} lamp`);
@@ -69,12 +85,14 @@ test('at rest the lamp is in the middle of its housing; opened, it is as far fro
 
 test('the opened lamp has a light for each session, all inside its ring and none on another', () => {
   assert.deepEqual(G.lights(0), []);
-  assert.deepEqual(G.lights(1), [{ x: G.LAMP_R, y: G.LAMP_R, r: 4 }]);
+  // (one alone is the light the lamp has at rest, in the same place)
+  assert.deepEqual(G.lights(1), [{ x: G.LAMP_R, y: G.LAMP_R, r: G.LIGHT_R }]);
+  assert.equal(px('#light-dot', 'r'), G.LIGHT_R);
   for (let n = 1; n <= 30; n++) {
     const list = G.lights(n);
     assert.equal(list.length, Math.min(n, G.LIGHTS_MAX), `${n} sessions`);
     for (const [i, p] of list.entries()) {
-      assert.ok(Math.hypot(p.x - G.LAMP_R, p.y - G.LAMP_R) + p.r <= 16.5, `${n}: light ${i} is inside the ring`);
+      assert.ok(Math.hypot(p.x - G.LAMP_R, p.y - G.LAMP_R) + p.r <= G.DIAL_OPEN_R - G.DIAL_W / 2 - 1, `${n}: light ${i} is inside the dial`);
       for (const q of list.slice(i + 1)) assert.ok(Math.hypot(p.x - q.x, p.y - q.y) >= p.r + q.r + 0.9, `${n}: two lights touch`);
     }
   }
@@ -117,6 +135,41 @@ test('the pointer is on its way to the plate while it keeps between where it was
   assert.ok(!G.towards(from, { x: 450, y: 150 }, right, 6));
   // from on the plate itself there is no way to it
   assert.ok(!G.towards({ x: 100, y: 150 }, { x: 90, y: 150 }, plate, 6));
+});
+
+test('the dial is inside the housing at rest and is the lamp\'s edge when opened, and is drawn to those measurements', () => {
+  // at rest: clear of the housing's edge, which is a line of 1px, by as much again
+  assert.ok(G.DIAL_REST_R + G.DIAL_W / 2 <= G.REST_R - 2);
+  assert.ok(G.DIAL_OPEN_R + G.DIAL_W / 2 <= G.LAMP_R);
+  // (and the one light is well inside it)
+  assert.ok(G.LIGHT_R + 4 <= G.DIAL_REST_R - G.DIAL_W / 2);
+  assert.equal(px('#dial circle', 'r'), G.DIAL_REST_R);
+  assert.equal(px('.open #dial circle', 'r'), G.DIAL_OPEN_R);
+  assert.equal(px('#dial circle', 'stroke-width'), G.DIAL_W);
+  // three quarters of a circle, open at the bottom: as far to one side of straight down as to the other
+  assert.equal(G.DIAL_SWEEP, 270);
+  assert.equal(G.DIAL_FROM - 90, 90 - (G.DIAL_FROM + G.DIAL_SWEEP - 360));
+  assert.ok(css.includes(`stroke-dasharray: ${G.DIAL_SWEEP} ${360 - G.DIAL_SWEEP};`));
+  const html = fs.readFileSync(path.join(__dirname, '..', 'renderer', 'index.html'), 'utf8');
+  assert.ok(html.includes(`<g id="dial" transform="rotate(${G.DIAL_FROM} ${G.LAMP_R} ${G.LAMP_R})"`));
+  assert.equal((html.match(/pathLength="360"/g) || []).length, 2);
+});
+
+test('the dial\'s arc is as long as what has been used, and anything used is seen', () => {
+  assert.equal(G.dial(0), 0);
+  assert.equal(G.dial(50), G.DIAL_SWEEP / 2);
+  assert.equal(G.dial(100), G.DIAL_SWEEP);
+  // (more than all of it is all of it, and no figure is nothing used)
+  assert.equal(G.dial(140), G.DIAL_SWEEP);
+  for (const none of [-5, NaN, undefined, null, 'x']) assert.equal(G.dial(none), 0, String(none));
+  // never shorter than 2px, at rest, where a degree is shortest
+  const px2 = (degrees) => (degrees / 360) * 2 * Math.PI * G.DIAL_REST_R;
+  assert.ok(px2(G.dial(1)) >= 2);
+  assert.ok(px2(G.dial(1)) < 2.1);
+  assert.equal(G.dial(1), G.dial(2));
+  // and it only ever grows with what is used
+  for (let p = 1; p <= 100; p++) assert.ok(G.dial(p) >= G.dial(p - 1), `${p}%`);
+  assert.ok(G.dial(71) > G.dial(5) && G.dial(92) > G.dial(71));
 });
 
 test('a point is on the widget when it is on one of its parts, or near enough', () => {

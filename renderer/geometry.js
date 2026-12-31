@@ -30,6 +30,29 @@
   const WINDOW_W = MARGIN + PANEL_W + GAP + PLATE_W + SLACK;
   const WINDOW_H = MARGIN + Math.max(PANEL_H, PLATE_H) + SLACK;
 
+  // The lamp's dial: three quarters of a circle, open at the bottom, from half
+  // past seven round over the top to half past four. It is a gauge of the limit
+  // that binds first: an arc from where the dial starts, as long as what has
+  // been used. The same dial shut and open, only smaller at rest, where it is
+  // inside the housing and clear of its edge.
+  const DIAL_FROM = 135; // where it starts: degrees on from three o'clock, the way the hands go
+  const DIAL_SWEEP = 270; // and how far round it goes
+  const DIAL_REST_R = 14.75; // to the middle of its line, at rest
+  const DIAL_OPEN_R = 18.75; // and opened
+  const DIAL_W = 2.5; // how thick its line is
+  const DIAL_LEAST = 2; // the shortest arc there is, in px: anything used is seen
+  const LIGHT_R = 5.5; // the one light inside it
+
+  // How long the dial's arc is for this much used, in degrees: nothing for
+  // nothing, the whole dial for a limit that is reached, and never so short
+  // that it is not seen (at rest, where a degree is shortest).
+  function dial(percent) {
+    const used = Math.max(0, Math.min(100, Number(percent) || 0));
+    if (!used) return 0;
+    const least = (DIAL_LEAST / (2 * Math.PI * DIAL_REST_R)) * 360;
+    return Math.round(Math.max(least, (used / 100) * DIAL_SWEEP) * 10) / 10;
+  }
+
   // Where the lights of an opened lamp go: one for each session, in the lamp's
   // own box of 40 by 40, as [{ x, y, r }]. One alone is the light the lamp has
   // at rest; two stand side by side; more go round in a ring, the first at the
@@ -46,7 +69,7 @@
         out.push({ x: c + radius * Math.cos(a), y: c + radius * Math.sin(a), r });
       }
     };
-    if (n === 1) out.push({ x: c, y: c, r: 4 });
+    if (n === 1) out.push({ x: c, y: c, r: LIGHT_R });
     else if (n === 2) out.push({ x: c - 5.5, y: c, r: 3.6 }, { x: c + 5.5, y: c, r: 3.6 });
     else if (n <= 6) ring(n, 7.2, 3.1);
     else if (n <= 9) {
@@ -109,6 +132,13 @@
     WINDOW_W,
     WINDOW_H,
     LAMP_INSET,
+    DIAL_FROM,
+    DIAL_SWEEP,
+    DIAL_REST_R,
+    DIAL_OPEN_R,
+    DIAL_W,
+    LIGHT_R,
+    dial,
     LIGHTS_MAX,
     lights,
     hit,
