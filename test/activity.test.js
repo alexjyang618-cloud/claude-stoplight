@@ -3,6 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const zlib = require('zlib');
 const activity = require('../lib/activity');
 
 const MIN = 60 * 1000;
@@ -39,7 +40,7 @@ function reply(id, agoMs, usage, session = 'sess-a', extra = {}) {
 const prompt = (text) => JSON.stringify({ type: 'user', sessionId: 'sess-a', timestamp: new Date(NOW).toISOString(), message: { role: 'user', content: text } });
 
 function scratch(t) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'clawd-activity-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'telltale-activity-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   return dir;
 }
@@ -239,7 +240,7 @@ test('books written by the old version are thrown away and every transcript read
   assert.deepEqual(state, activity.createState());
   const r = await activity.refresh(state, { root, now: NOW });
   assert.equal(r.read, st.size);
-  assert.equal(activity.serialize(state).version, 2);
+  assert.equal(activity.serialize(state).version, 3);
 });
 
 test('the model and the folder of a reply are taken down', async (t) => {
@@ -409,5 +410,224 @@ test('saved books of the new shape are taken back, and malformed ones are not', 
     const bad = JSON.parse(saved);
     spoil(bad.files[file]);
     assert.deepEqual(activity.restore(bad, NOW).files, {}, String(spoil));
+  }
+});
+
+// a line of a Codex rollout
+const codex = (type, payload, ago = HOUR) => JSON.stringify({ timestamp: new Date(NOW - ago).toISOString(), type, payload });
+const meta = (id, extra = {}) => codex('session_meta', { id, session_id: id, cwd: 'C:\\dev\\alpha', source: 'cli', ...extra });
+const turn = (model) => codex('turn_context', { turn_id: 'turn', model });
+// usage as Codex reports it, from the parts it is made of
+const spent = ([sent, received, written, cached]) => ({
+  input_tokens: sent + written + cached,
+  cached_input_tokens: cached,
+  cache_write_input_tokens: written,
+  output_tokens: received,
+  reasoning_output_tokens: received,
+  total_tokens: sent + received + written + cached,
+});
+const used = (id, thread, parts, { ago = HOUR, ...extra } = {}) =>
+  codex('token_usage_record', { thread_id: thread, turn_id: 'turn', session_id: thread, response_id: id, usage: spent(parts), ...extra }, ago);
+const counted = (parts, total, ago = HOUR) =>
+  codex('event_msg', { type: 'token_count', info: { last_token_usage: spent(parts), total_token_usage: { total_tokens: total } } }, ago);
+const rollout = (thread, ext = '.jsonl') => `2026/11/29/rollout-2026-11-29T10-00-00-${thread}${ext}`;
+const codexRoots = (dir) => [{ dir, provider: 'codex' }];
+const readCodex = async (dir, state = activity.createState()) => {
+  await activity.refresh(state, { roots: codexRoots(dir), now: NOW });
+  return state;
+};
+const zstd = { skip: typeof zlib.zstdCompressSync !== 'function' && 'this Node has no zstd' };
+function compress(file) {
+  const st = fs.statSync(file);
+  fs.writeFileSync(`${file}.zst`, zlib.zstdCompressSync(fs.readFileSync(file)));
+  fs.utimesSync(`${file}.zst`, st.mtimeMs / 1000, st.mtimeMs / 1000);
+  fs.rmSync(file);
+  return `${file}.zst`;
+}
+
+test('a line of a rollout: what was cached is taken out of what was sent', () => {
+  const line = (over) => JSON.parse(used('r1', 'th-a', [10, 20, 30, 40], over));
+  const e = activity.codexEntryOf(line({ model: 'gpt-6-luna' }));
+  assert.deepEqual(e, { key: e.key, at: NOW - HOUR, session: 'th-a', tokens: [10, 20, 30, 40], model: 'gpt-6-luna', cwd: '' });
+  assert.equal(activity.codexEntryOf(line({ ago: 0, thread_id: 'th-b' })).key, e.key); // the same response elsewhere
+  const bare = activity.codexEntryOf(line({ response_id: undefined }));
+  assert.notEqual(bare.key, e.key);
+  assert.notEqual(activity.codexEntryOf(line({ response_id: undefined, turn_id: 'other' })).key, bare.key);
+  // more cached than sent makes no sense, and is not taken off the rest
+  assert.deepEqual(activity.codexEntryOf(line({ usage: { input_tokens: 5, cached_input_tokens: 9, output_tokens: 1 } })).tokens, [0, 1, 0, 9]);
+  assert.deepEqual(activity.codexEntryOf(JSON.parse(counted([1, 2, 3, 4], 10))).tokens, [1, 2, 3, 4]);
+  for (const other of [null, {}, { type: 'token_usage_record' }, JSON.parse(meta('th-a')), JSON.parse(codex('event_msg', { type: 'token_count', info: null })), JSON.parse(used('r', 'th-a', [0, 0, 0, 0]))]) {
+    assert.equal(activity.codexEntryOf(other), null);
+  }
+});
+
+test('a rollout is counted, and a response in two of them only once', async (t) => {
+  const dir = scratch(t);
+  put(dir, rollout('th-a'), [meta('th-a'), turn('gpt-6-luna'), used('r1', 'th-a', [10, 20, 30, 40]), counted([10, 20, 30, 40], 100)]);
+  // a fork carries what came before it, with the first line of the thread it is from
+  put(dir, rollout('th-b'), [
+    meta('th-b', { cwd: 'C:\\dev\\beta' }),
+    meta('th-a'),
+    used('r1', 'th-a', [10, 20, 30, 40]),
+    used('r2', 'th-b', [1, 0, 0, 0], { model: 'gpt-5.1-codex-max' }),
+  ]);
+  put(dir, '2026/11/29/notes.jsonl', [used('r9', 'th-z', [999, 0, 0, 0])]); // not a rollout
+  const state = await readCodex(dir);
+  const s = sum(state);
+  const day = s.windows[0];
+  assert.deepEqual([day.input, day.output, day.cacheWrite, day.cacheRead, day.tokens, day.sessions], [11, 20, 30, 40, 101, 2]);
+  assert.deepEqual(s.models, [{ name: 'GPT-6 Luna', tokens: 100 }, { name: 'GPT-5.1 Codex Max', tokens: 1 }]);
+  assert.deepEqual(s.projects.map((p) => [p.name, p.cwd, p.tokens]), [['alpha', 'C:\\dev\\alpha', 100], ['beta', 'C:\\dev\\beta', 1]]);
+  assert.deepEqual(activity.sessionTotals(state, ['th-a']).get('th-a'), { tokens: 100, replies: 1, firstAt: NOW - HOUR });
+
+  const r = await activity.refresh(state, { roots: codexRoots(dir), now: NOW });
+  assert.deepEqual(r, { changed: false, files: 2, read: 0 });
+  assert.deepEqual(sum(state), s);
+});
+
+test('only what was added to a rollout is read, also after a restart', async (t) => {
+  const dir = scratch(t);
+  const file = put(dir, rollout('th-a'), [meta('th-a'), turn('gpt-6-luna'), used('r1', 'th-a', [5, 0, 0, 0])]);
+  const first = await readCodex(dir);
+  const state = activity.restore(JSON.parse(JSON.stringify(activity.serialize(first))), NOW);
+  assert.deepEqual(state.files, first.files);
+  // names neither its session nor its model: both were said in the part already read
+  const more = `${used('r2', 'th-a', [7, 0, 0, 0], { session_id: undefined })}\n`;
+  fs.appendFileSync(file, more);
+  const r = await activity.refresh(state, { roots: codexRoots(dir), now: NOW });
+  assert.equal(r.read, Buffer.byteLength(more));
+  assert.deepEqual(sum(state).models, [{ name: 'GPT-6 Luna', tokens: 12 }]);
+  assert.equal(activity.sessionTotals(state, ['th-a']).get('th-a').tokens, 12);
+});
+
+test("a Codex subagent's replies belong to the session that started it, and to its folder", async (t) => {
+  const dir = scratch(t);
+  const helper = { session_id: 'th-a', cwd: 'C:\\dev\\elsewhere', source: { subagent: { other: 'guardian' } } };
+  const main = put(dir, rollout('th-a'), [meta('th-a'), used('r1', 'th-a', [10, 0, 0, 0])]);
+  put(dir, rollout('th-sub'), [meta('th-sub', helper), used('r2', 'th-sub', [5, 0, 0, 0], { session_id: 'th-a' })]);
+  const state = await readCodex(dir);
+  assert.deepEqual(sum(state).projects, [{ name: 'alpha', cwd: 'C:\\dev\\alpha', tokens: 15, sessions: 1 }]);
+  assert.equal(activity.sessionTotals(state, ['th-a']).get('th-a').tokens, 15);
+  // with the session's own rollout gone, there is no telling where it was
+  fs.rmSync(main);
+  assert.deepEqual(sum(await readCodex(dir, state)).projects, [{ name: 'Unknown', cwd: '', tokens: 5, sessions: 1 }]);
+});
+
+test('running counts are used only while a rollout has no usage records', async (t) => {
+  const dir = scratch(t);
+  const file = put(dir, rollout('th-a'), [
+    meta('th-a'),
+    turn('gpt-5'),
+    counted([10, 0, 0, 0], 10, 3 * HOUR),
+    counted([10, 0, 0, 0], 10, 2 * HOUR), // written again, with the total as it was
+    counted([5, 0, 0, 0], 15),
+  ]);
+  const state = await readCodex(dir);
+  assert.equal(windows(state)['24h'].tokens, 15);
+  assert.deepEqual(sum(state).models, [{ name: 'GPT-5', tokens: 15 }]);
+  assert.equal(activity.sessionTotals(state, ['th-a']).get('th-a').replies, 2);
+
+  // the first record arrives in a later reading, and takes the place of them all
+  fs.appendFileSync(file, `${used('r1', 'th-a', [100, 0, 0, 0])}\n${counted([100, 0, 0, 0], 115)}\n`);
+  await readCodex(dir, state);
+  assert.equal(windows(state)['24h'].tokens, 100);
+  fs.appendFileSync(file, `${counted([3, 0, 0, 0], 118)}\n`);
+  await readCodex(dir, state);
+  assert.equal(windows(state)['24h'].tokens, 100);
+
+  put(dir, rollout('th-b'), [meta('th-b'), counted([8, 0, 0, 0], 8), used('r2', 'th-b', [8, 0, 0, 0])]);
+  assert.equal(windows(await readCodex(dir))['24h'].tokens, 108);
+});
+
+test('a rollout counts the same once it has been compressed', zstd, async (t) => {
+  const dir = scratch(t);
+  const file = put(dir, rollout('th-a'), [meta('th-a'), turn('gpt-6-luna'), used('r1', 'th-a', [1, 2, 3, 4]), used('r2', 'th-a', [5, 6, 7, 8])]);
+  const state = await readCodex(dir);
+  const before = sum(state);
+  assert.equal(before.windows[0].tokens, 36);
+  const packed = compress(file);
+  const size = fs.statSync(packed).size;
+  let r = await activity.refresh(state, { roots: codexRoots(dir), now: NOW });
+  assert.deepEqual(r, { changed: true, files: 1, read: size });
+  assert.deepEqual(Object.keys(state.files), [packed]);
+  assert.deepEqual(sum(state), before);
+  r = await activity.refresh(state, { roots: codexRoots(dir), now: NOW });
+  assert.deepEqual(r, { changed: false, files: 1, read: 0 });
+  assert.deepEqual(sum(await readCodex(dir)), before); // read compressed from the start
+});
+
+test('a rollout whose compressed form cannot be read yet keeps its place on the books', zstd, async (t) => {
+  const dir = scratch(t);
+  const file = put(dir, rollout('th-a'), [meta('th-a'), used('r1', 'th-a', [9, 0, 0, 0])]);
+  const state = await readCodex(dir);
+  const packed = compress(file);
+  const good = fs.readFileSync(packed);
+  fs.writeFileSync(packed, 'only half there');
+  await readCodex(dir, state);
+  assert.equal(windows(state)['24h'].tokens, 9);
+  fs.writeFileSync(packed, good);
+  await readCodex(dir, state);
+  assert.deepEqual(Object.keys(state.files), [packed]);
+  assert.equal(windows(state)['24h'].tokens, 9);
+  fs.rmSync(packed);
+  assert.equal(windows(await readCodex(dir, state))['24h'].tokens, 0);
+});
+
+test('each provider has its own figures, and together they are the whole', async (t) => {
+  const dir = scratch(t);
+  put(dir, 'claude/p/a.jsonl', [by('1', 'claude-opus-5-6', 100, { extra: { cwd: 'C:\\dev\\alpha' } })]);
+  put(dir, `codex/${rollout('th-a')}`, [meta('th-a'), turn('gpt-6-luna'), used('r1', 'th-a', [1, 2, 3, 4]), used('r2', 'th-a', [50, 0, 0, 0], { ago: 2 * DAY })]);
+  const roots = [
+    { dir: path.join(dir, 'claude'), provider: 'claude' },
+    { dir: path.join(dir, 'codex'), provider: 'codex' },
+    { dir: path.join(dir, 'nowhere'), provider: 'codex' },
+  ];
+  const state = activity.createState();
+  const r = await activity.refresh(state, { roots, now: NOW });
+  assert.equal(r.files, 2);
+  const s = sum(state);
+  const { claude, codex: other } = s.providers;
+  assert.deepEqual(Object.keys(s.providers), ['claude', 'codex']);
+  for (const p of [claude, other]) assert.deepEqual(Object.keys(p).sort(), ['days', 'models', 'projects', 'today', 'windows']);
+  s.windows.forEach((w, i) => {
+    for (const k of ['tokens', 'input', 'output', 'cacheWrite', 'cacheRead', 'sessions']) {
+      assert.equal(w[k], claude.windows[i][k] + other.windows[i][k], `${w.key} ${k}`);
+    }
+  });
+  s.days.forEach((d, i) => assert.equal(d.tokens, claude.days[i].tokens + other.days[i].tokens));
+  assert.deepEqual([s.today.tokens, claude.today.tokens, other.today.tokens], [110, 100, 10]);
+  assert.deepEqual(claude.models, [{ name: 'Opus 5.6', tokens: 100 }]);
+  assert.deepEqual(other.models, [{ name: 'GPT-6 Luna', tokens: 60 }]);
+  assert.deepEqual(s.models, [...claude.models, ...other.models]);
+  // the same folder, whoever worked in it
+  assert.deepEqual(s.projects, [{ name: 'alpha', cwd: 'C:\\dev\\alpha', tokens: 160, sessions: 2 }]);
+  assert.deepEqual(sum(activity.createState()).providers, {});
+});
+
+test("books from before Codex was counted are kept, as Claude Code's", async (t) => {
+  const root = scratch(t);
+  const file = put(root, 'p/a.jsonl', [by('1', 'claude-opus-5-6', 5, { extra: { cwd: 'C:\\dev\\alpha' } })]);
+  const state = await read(root); // by the old way of asking, one folder of Claude Code's
+  assert.equal(state.files[file].provider, 'claude');
+  const saved = JSON.parse(JSON.stringify(activity.serialize(state)));
+  saved.version = 2;
+  delete saved.files[file].provider;
+  const back = activity.restore(saved, NOW);
+  assert.deepEqual(back.files, state.files);
+  const r = await activity.refresh(back, { roots: [{ dir: root, provider: 'claude' }], now: NOW });
+  assert.deepEqual(r, { changed: false, files: 1, read: 0 });
+  saved.version = 3;
+  saved.files[file].provider = 'someone';
+  assert.equal(activity.restore(saved, NOW).files[file].provider, 'claude');
+});
+
+test('a saved rollout with part of its record missing is read again', async (t) => {
+  const dir = scratch(t);
+  const file = put(dir, rollout('th-a'), [meta('th-a'), used('r1', 'th-a', [9, 0, 0, 0])]);
+  const saved = JSON.stringify(activity.serialize(await readCodex(dir)));
+  for (const key of ['thread', 'root', 'model', 'total', 'records']) {
+    const bad = JSON.parse(saved);
+    delete bad.files[file][key];
+    assert.deepEqual(activity.restore(bad, NOW).files, {}, key);
   }
 });

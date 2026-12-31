@@ -2,7 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const sl = require('../lib/statusline');
 
-const DIR = 'C:\\Users\\Alex Yang\\.claude-stoplight';
+const DIR = 'C:\\Users\\Alex Yang\\.telltale';
 const ctx = (extra) => Object.assign({ port: 47615, dir: DIR, saved: null }, extra);
 
 test('with no status line, ours is a bare curl call that prints nothing', () => {
@@ -12,7 +12,7 @@ test('with no status line, ours is a bare curl call that prints nothing', () => 
   assert.equal(plan.original, null);
   assert.deepEqual(plan.statusLine, {
     type: 'command',
-    command: 'curl.exe -s -o NUL -m 1 -X POST --data-binary "@-" http://127.0.0.1:47615/claude-stoplight/statusline ; exit 0',
+    command: 'curl.exe -s -o NUL -m 1 -X POST --data-binary "@-" http://127.0.0.1:47615/telltale/statusline ; exit 0',
   });
   assert.ok(sl.isOurs(plan.statusLine));
   assert.ok(!sl.isWrapper(plan.statusLine));
@@ -36,7 +36,7 @@ test('a status line of the user\'s own is kept behind the wrapper, its other key
   assert.notEqual(plan.original, theirs); // a copy
   assert.deepEqual(plan.statusLine, {
     type: 'command',
-    command: 'powershell -NoProfile -ExecutionPolicy Bypass -File "C:/Users/Alex Yang/.claude-stoplight/clawd-statusline.ps1"',
+    command: 'powershell -NoProfile -ExecutionPolicy Bypass -File "C:/Users/Alex Yang/.telltale/telltale-statusline.ps1"',
     padding: 2,
     refreshInterval: 5,
   });
@@ -54,9 +54,9 @@ test('the wrapper, already in place, is recognised and rebuilt from the saved or
   // without the original on record there is nothing to rebuild it from
   assert.equal(sl.plan({ statusLine: wrapped }, ctx()).original, null);
   // it is known by its file name, wherever the widget keeps its files
-  const elsewhere = sl.plan({ statusLine: theirs }, ctx({ dir: 'D:\\scratch\\clawd b\\data' })).statusLine;
+  const elsewhere = sl.plan({ statusLine: theirs }, ctx({ dir: 'D:\\scratch\\telltale b\\data' })).statusLine;
   assert.ok(sl.isWrapper(elsewhere) && sl.isOurs(elsewhere));
-  assert.equal(sl.plan({ statusLine: elsewhere }, ctx({ dir: 'D:\\scratch\\clawd b\\data', saved: theirs })).current, true);
+  assert.equal(sl.plan({ statusLine: elsewhere }, ctx({ dir: 'D:\\scratch\\telltale b\\data', saved: theirs })).current, true);
 });
 
 test('an entry that is not a command is left alone', () => {
@@ -87,7 +87,7 @@ test('removing ours deletes the bare call, and puts a wrapped original back exac
 
 test('the wrapper script names the port and its files, and no template is left unfilled', () => {
   const text = sl.wrapperScript(47615);
-  assert.match(text, /http:\/\/127\.0\.0\.1:47615\/claude-stoplight\/statusline'/);
+  assert.match(text, /http:\/\/127\.0\.0\.1:47615\/telltale\/statusline'/);
   assert.match(text, /statusline-original\.sh/);
   assert.match(text, /statusline-original\.ps1/);
   assert.match(text, /statusline-shell\.txt/);
@@ -111,7 +111,7 @@ test('the wrapper script names the port and its files, and no template is left u
 
 test('the files beside the wrapper: the original command for each shell, encoded for it', () => {
   const files = sl.wrapperFiles({ type: 'command', command: 'node "C:/Übung/status.js"\r\n' }, 47615);
-  assert.deepEqual(files.map((f) => f.name), ['clawd-statusline.ps1', 'statusline-original.sh', 'statusline-original.ps1']);
+  assert.deepEqual(files.map((f) => f.name), ['telltale-statusline.ps1', 'statusline-original.sh', 'statusline-original.ps1']);
   const [wrapper, sh, ps1] = files.map(sl.encode);
   const BOM = [0xef, 0xbb, 0xbf];
   assert.deepEqual([...wrapper.subarray(0, 3)], BOM);
@@ -127,7 +127,7 @@ test('the files beside the wrapper: the original command for each shell, encoded
 
 test('the trial payload carries its nonce and no usage', () => {
   const p = sl.samplePayload('abc123', 'C:\\Users\\x');
-  assert.equal(p.clawd_selftest, 'abc123');
+  assert.equal(p.telltale_selftest, 'abc123');
   assert.equal(p.rate_limits, undefined);
   assert.equal(p.workspace.current_dir, 'C:\\Users\\x');
 });
@@ -135,7 +135,7 @@ test('the trial payload carries its nonce and no usage', () => {
 test('asked to show the figures, ours prints what the widget answers; turning that on or off rewrites it', () => {
   const shown = sl.plan({}, ctx({ show: true }));
   assert.equal(shown.kind, 'plain');
-  assert.equal(shown.statusLine.command, 'curl.exe -s -m 1 -X POST --data-binary "@-" http://127.0.0.1:47615/claude-stoplight/statusline/shown ; exit 0');
+  assert.equal(shown.statusLine.command, 'curl.exe -s -m 1 -X POST --data-binary "@-" http://127.0.0.1:47615/telltale/statusline/shown ; exit 0');
   assert.ok(sl.isOurs(shown.statusLine));
   assert.equal(sl.plan({ statusLine: shown.statusLine }, ctx({ show: true })).current, true);
   const back = sl.plan({ statusLine: shown.statusLine }, ctx());

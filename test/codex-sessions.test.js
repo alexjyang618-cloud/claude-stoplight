@@ -1,0 +1,231 @@
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+
+const codex = require('../lib/codex-sessions');
+const sessions = require('../lib/sessions');
+
+const T = 1_800_000_000_000;
+const SEC = 1000;
+const MIN = 60 * SEC;
+
+const meta = (extra) => Object.assign({ kind: 'meta', at: T, id: 'thread-1', session: 'thread-1', cwd: 'C:\\dev\\alpha', originator: 'codex-tui', source: 'cli', sub: null, version: '0.180.0' }, extra);
+const start = (at, turn = 't1') => ({ kind: 'start', at, turn, window: 258400 });
+const call = (at, id, tool, subject, extra) => Object.assign({ kind: 'call', at, call: id, tool, subject, full: null, question: null, waits: false }, extra);
+const result = (at, id) => ({ kind: 'result', at, call: id });
+const end = (at, extra) => Object.assign({ kind: 'end', at, turn: 't1', said: 'All done.', error: null, ms: 1000 }, extra);
+
+// Plays records through a follower into a session, as main.js does.
+function player(thread = 'thread-1') {
+  const f = codex.follower(thread);
+  const p = { f, s: null, reacts: [], facts: [] };
+  p.apply = (events, at) => {
+    for (const [name, payload] of events || []) {
+      const r = sessions.onEvent(p.s, name, payload, at);
+      if (!r) continue;
+      p.s = r.session;
+      if (r.react) p.reacts.push(r.react);
+    }
+  };
+  p.take = (rec) => {
+    const out = codex.take(f, rec);
+    if (!out) return out;
+    p.facts.push(out);
+    p.apply(out.events, rec.at);
+    return out;
+  };
+  p.view = () => sessions.view('thread-1', p.s, 'alpha');
+  return p;
+}
+
+test('a turn is followed from its start to its end, with what it is doing on the way', () => {
+  const p = player();
+  p.take(meta());
+  assert.equal(p.s, null);
+  p.take(start(T));
+  assert.equal(p.s.state, 'working');
+  assert.equal(p.s.cwd, 'C:\\dev\\alpha');
+  assert.deepEqual(p.take({ kind: 'prompt', at: T + 10, text: '  make it\n faster ', from: 'item' }).asked, 'make it faster');
+  p.take(call(T + 2 * SEC, 'c1', 'Shell', 'npm test'));
+  assert.deepEqual([p.view().tool, p.view().subject], ['Shell', 'npm test']);
+  p.take(result(T + 9 * SEC, 'c1'));
+  assert.equal(p.s.state, 'working');
+  p.take(call(T + 10 * SEC, 'c2', 'Edit', 'main.js'));
+  assert.deepEqual([p.view().tool, p.view().subject], ['Edit', 'main.js']);
+  p.take(result(T + 11 * SEC, 'c2'));
+  p.take(end(T + 2 * MIN));
+  assert.equal(p.s.state, 'ready');
+  assert.equal(p.s.said, 'All done.');
+  assert.equal(p.view().unread, true);
+  assert.deepEqual(p.reacts, ['done']);
+  assert.equal(p.f.turn, null);
+  assert.equal(p.f.endedAt, T + 2 * MIN);
+});
+
+test('a turn that fails says why, and one cut short is neither finished nor failed', () => {
+  const p = player();
+  p.take(meta());
+  p.take(start(T));
+  p.take(end(T + 5 * SEC, { said: null, error: 'usage limit' }));
+  assert.equal(p.s.state, 'ready');
+  assert.equal(p.s.failure, 'usage limit');
+  assert.deepEqual(p.reacts, ['flinch']);
+
+  p.take(start(T + MIN, 't2'));
+  assert.equal(p.s.failure, null);
+  p.take(call(T + MIN + SEC, 'c1', 'Shell', 'sleep 100'));
+  p.take({ kind: 'abort', at: T + MIN + 5 * SEC, turn: 't2', reason: 'interrupted' });
+  assert.equal(p.s.state, 'ready');
+  assert.equal(p.view().unread, false);
+  assert.equal(p.s.failure, null);
+  assert.equal(p.s.tool, null);
+
+  p.take(start(T + 2 * MIN, 't3'));
+  p.take({ kind: 'abort', at: T + 2 * MIN + SEC, turn: 't3', reason: 'budget_limited' });
+  assert.equal(p.s.failure, 'budget used up');
+});
+
+test('a question that holds the turn up is a wait for the user until it is answered', () => {
+  const p = player();
+  p.take(meta());
+  p.take(start(T));
+  p.take(call(T + SEC, 'q1', 'Question', 'Which database?', { question: 'Which database?', waits: true }));
+  assert.equal(p.s.state, 'permission');
+  assert.deepEqual([p.view().wait.kind, p.view().wait.subject], ['question', 'Which database?']);
+  p.take(result(T + 30 * SEC, 'q1'));
+  assert.equal(p.s.state, 'working');
+  // one that does not hold the turn up is only what it is doing
+  p.take(call(T + 31 * SEC, 'q2', 'Question', 'Shall I go on?', { question: 'Shall I go on?' }));
+  assert.equal(p.s.state, 'working');
+  assert.equal(p.view().tool, 'Question');
+});
+
+test('asked for permission, it waits on the user until that call has its result', () => {
+  const p = player();
+  p.take(meta());
+  p.take({ kind: 'turn', at: T, turn: 't1', model: 'gpt-6-luna', cwd: 'C:\\dev\\alpha', reviewer: 'user', policy: 'on-request', effort: 'high' });
+  p.take(start(T));
+  p.take(call(T + SEC, 'c1', 'Shell', 'npm publish'));
+  const hook = { session_id: 'thread-1', tool_name: 'Bash', tool_input: { command: 'npm publish', description: 'Publishes the package' } };
+  const got = codex.asked(p.f, hook);
+  assert.equal(got.review, undefined);
+  assert.equal(got.event[0], 'PermissionRequest');
+  p.s = sessions.onEvent(p.s, got.event[0], got.event[1], T + 2 * SEC, 'q1').session;
+  assert.equal(p.s.state, 'permission');
+  const w = p.view().wait;
+  assert.deepEqual([w.kind, w.tool, w.subject, w.full, w.ask, w.more], ['permission', 'Shell', 'npm publish', 'npm publish', 'q1', false]);
+  // another call's result in the meantime is not its answer
+  p.take(call(T + 3 * SEC, 'c0', 'Web', 'example.com'));
+  p.take(result(T + 4 * SEC, 'c0'));
+  assert.equal(p.s.state, 'permission');
+  p.take(result(T + 40 * SEC, 'c1'));
+  assert.equal(p.s.state, 'working');
+  assert.equal(p.f.awaited, null);
+});
+
+test('answered from the panel, or seen to be running, the wait is over before the file says so', () => {
+  const p = player();
+  p.take(meta());
+  p.take(start(T));
+  p.take(call(T + SEC, 'c1', 'Edit', 'main.js'));
+  const patch = '*** Begin Patch\n*** Update File: src/main.js\n@@\n-a\n+b\n*** Add File: C:\\dev\\alpha\\notes.md\n+x\n*** End Patch';
+  const got = codex.asked(p.f, { tool_name: 'apply_patch', tool_input: { command: patch } });
+  p.s = sessions.onEvent(p.s, got.event[0], got.event[1], T + 2 * SEC, 'q7').session;
+  assert.deepEqual([p.view().wait.tool, p.view().wait.subject], ['Edit', 'main.js +1 more']);
+  assert.equal(p.view().wait.full, patch);
+  const over = codex.answered(p.f);
+  p.apply([over], T + 20 * SEC);
+  assert.equal(p.s.state, 'working');
+  assert.equal(codex.answered(p.f), null);
+  // and the result, when it comes, changes nothing
+  p.take(result(T + 21 * SEC, 'c1'));
+  assert.equal(p.s.state, 'working');
+});
+
+test('with a reviewer of its own, a request is not the user\'s to answer at once; a script is never asked', () => {
+  const p = player();
+  p.take(meta());
+  p.take({ kind: 'turn', at: T, turn: 't1', model: null, cwd: null, reviewer: 'auto_review', policy: 'on-request', effort: null });
+  p.take(start(T));
+  const got = codex.asked(p.f, { tool_name: 'Bash', tool_input: { command: 'git push' } });
+  assert.equal(got.review, true);
+  assert.equal(got.event[0], 'PermissionRequest');
+
+  const script = codex.follower('thread-2');
+  codex.take(script, meta({ id: 'thread-2', session: 'thread-2', source: 'exec', originator: 'codex_exec' }));
+  assert.deepEqual(codex.asked(script, { tool_name: 'Bash', tool_input: { command: 'git push' } }), { skip: true });
+  assert.equal(codex.isScript(script), true);
+});
+
+test('what Codex asks leave for is named as its own calls are', () => {
+  assert.deepEqual(codex.requestOf({ tool_name: 'Bash', tool_input: { command: 'curl example.com', description: 'network-access example.com' } }).tool_name, 'Network');
+  assert.equal(codex.requestOf({ tool_name: 'write_stdin', tool_input: { chars: 'y\n' } }).tool_subject, 'input to a running command');
+  assert.equal(codex.requestOf({ tool_name: 'request_permissions', tool_input: { reason: 'To write outside the workspace' } }).tool_subject, 'To write outside the workspace');
+  const mcp = codex.requestOf({ tool_name: 'mcp__github__create_issue', tool_input: { title: 'x' } });
+  assert.equal(mcp.tool_name, 'mcp__github__create_issue');
+  assert.equal(Object.hasOwn(mcp, 'tool_subject'), false);
+  assert.equal(codex.requestOf({ tool_name: 'Bash', tool_input: 'nonsense' }).tool_input, null);
+  assert.equal(codex.requestOf(null).tool_name, 'Tool');
+});
+
+test('the figures in a file are passed on: how full the context is, the limits, the model', () => {
+  const p = player();
+  p.take(meta());
+  assert.deepEqual(p.take({ kind: 'turn', at: T, turn: 't1', model: 'gpt-6-luna', cwd: null, reviewer: 'user', policy: 'never', effort: null }), { model: 'gpt-6-luna' });
+  const limits = { primary: { used_percent: 12, window_minutes: 300, resets_at: 1 } };
+  const out = p.take({ kind: 'tokens', at: T + SEC, context: { tokens: 51000, window: 258400, percent: 16 }, limits });
+  assert.deepEqual(out, { context: { tokens: 51000, window: 258400, percent: 16 }, limits });
+  assert.equal(p.take({ kind: 'tokens', at: T + SEC, context: null, limits: null }), null);
+  assert.equal(p.take({ kind: 'usage', at: T + SEC }), null);
+  assert.equal(p.take(null), null);
+  assert.equal(p.f.lastAt, T + SEC);
+  // a session that asks for nothing says so
+  p.take(start(T + 2 * SEC));
+  assert.equal(p.s.mode, 'bypassPermissions');
+});
+
+test('a subagent\'s file is its parent\'s subagent, and Codex\'s own helpers are nobody\'s', () => {
+  const parent = player();
+  parent.take(meta());
+  parent.take(start(T));
+  parent.take(call(T + SEC, 'c1', 'Agent', 'look at the tests'));
+
+  const child = codex.follower('thread-9');
+  assert.equal(codex.take(child, meta({ id: 'thread-9', session: 'thread-1', source: 'subagent', sub: { parent: 'thread-1', kind: 'spawn', role: 'explorer', name: 'Ada' } })), null);
+  assert.equal(codex.isAgent(child), true);
+  assert.equal(codex.isSession(child), false);
+  assert.equal(codex.sessionOf(child), 'thread-1');
+  parent.apply(codex.take(child, start(T + 2 * SEC)).events, T + 2 * SEC);
+  parent.apply(codex.take(child, call(T + 3 * SEC, 'k1', 'Shell', 'npm test')).events, T + 3 * SEC);
+  let v = parent.view();
+  assert.equal(v.agents.length, 1);
+  assert.deepEqual([v.agents[0].id, v.agents[0].type, v.agents[0].tool, v.agents[0].subject], ['thread-9', 'explorer', 'Shell', 'npm test']);
+  // the parent's own call is still what the parent is doing
+  assert.equal(v.tool, 'Agent');
+  parent.apply(codex.take(child, end(T + 20 * SEC)).events, T + 20 * SEC);
+  v = parent.view();
+  assert.equal(v.agents.length, 0);
+  assert.equal(parent.s.state, 'working');
+
+  const helper = codex.follower('thread-8');
+  codex.take(helper, meta({ id: 'thread-8', session: 'thread-1', source: 'subagent', sub: { parent: 'thread-1', kind: 'guardian', role: null, name: null } }));
+  assert.equal(codex.isAgent(helper), false);
+  assert.equal(codex.isSession(helper), false);
+});
+
+test('only the calls still open are remembered, and a new turn forgets them', () => {
+  const f = codex.follower('thread-1');
+  codex.take(f, meta());
+  codex.take(f, start(T));
+  for (let i = 0; i < 100; i++) codex.take(f, call(T + i, `c${i}`, 'Shell', `echo ${i}`));
+  assert.equal(f.calls.size, 64);
+  assert.equal(f.calls.has('c99'), true);
+  codex.asked(f, { tool_name: 'Bash', tool_input: { command: 'echo 99' } });
+  assert.equal(f.awaited.call, 'c99');
+  codex.take(f, start(T + MIN, 't2'));
+  assert.equal(f.calls.size, 0);
+  assert.equal(f.awaited, null);
+  // asked with no call on record: any result is taken for its answer
+  codex.asked(f, { tool_name: 'Bash', tool_input: { command: 'x' } });
+  assert.equal(f.awaited.call, null);
+  assert.equal(codex.take(f, result(T + MIN + SEC, 'unknown')).events.length, 1);
+});

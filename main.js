@@ -12,7 +12,8 @@ const registry = require('./lib/registry');
 const contextLib = require('./lib/context');
 const alertsLib = require('./lib/alerts');
 const { shortcutOf } = require('./lib/shortcut');
-const desk = require('./lib/windows').open(); // the desktop's windows and processes
+const windowsLib = require('./lib/windows');
+const desk = windowsLib.open(); // the desktop's windows and processes
 const usageLib = require('./lib/usage');
 const activityLib = require('./lib/activity');
 const dismissLib = require('./lib/dismiss');
@@ -24,20 +25,30 @@ const terminalLib = require('./lib/terminal');
 const statsLib = require('./lib/stats');
 const limitsLib = require('./lib/limits');
 const pushLib = require('./lib/push');
+const { NAME, SLUG, ROUTE, LEGACY } = require('./lib/app');
+const codexLib = require('./lib/codex-sessions');
+const codexWatchLib = require('./lib/codex-watch');
+const codexUsageLib = require('./lib/codex-usage');
+const codexApp = require('./lib/codex-app');
+const codexTrust = require('./lib/codex-trust');
 
 // Software rendering: drops the GPU process / shared textures, a big chunk of
 // the app's memory footprint. Plenty for a tiny widget with CSS animations.
 app.disableHardwareAcceleration();
 
 // Windows shows a toast only for an app id it knows: the installer gives the
-// Start Menu shortcut this one (build.appId in package.json).
+// Start Menu shortcut this one (build.appId in package.json). It is also what
+// the installer knows an earlier copy by, and what "Start with Windows" is
+// filed under, so it has stayed as it was when the widget took its present name.
 const APP_ID = 'com.alexyang.claude-stoplight';
 if (process.platform === 'win32') app.setAppUserModelId(app.isPackaged ? APP_ID : process.execPath);
 
-// CLAWD_DATA_DIR moves the widget's own files, for running a second copy
+// TELLTALE_DATA_DIR moves the widget's own files, for running a second copy
 // under test. Claude Code keeps its files under CLAUDE_CONFIG_DIR when that is
-// set, so the widget looks there too.
-const DATA_DIR = process.env.CLAWD_DATA_DIR || path.join(os.homedir(), '.claude-stoplight');
+// set, and Codex under CODEX_HOME, so the widget looks there too.
+const DATA_DIR = process.env.TELLTALE_DATA_DIR || path.join(os.homedir(), `.${SLUG}`);
+// Where it kept them under its old name: what is there is brought over, once.
+const OLD_DATA_DIR = process.env.TELLTALE_DATA_DIR ? null : path.join(os.homedir(), LEGACY.dataDir);
 const CONFIG_PATH = path.join(DATA_DIR, 'config.json');
 const STATE_PATH = path.join(DATA_DIR, 'state.json');
 const CLAUDE_DIR = process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude');
@@ -45,10 +56,22 @@ const CLAUDE_SETTINGS = path.join(CLAUDE_DIR, 'settings.json');
 // Claude Code's own config file: beside the folder, or in it when the folder
 // has been moved
 const CLAUDE_CONFIG = process.env.CLAUDE_CONFIG_DIR ? path.join(CLAUDE_DIR, '.claude.json') : path.join(os.homedir(), '.claude.json');
+// Codex's folder: its hooks, the trust its user has given them, whether it is
+// signed in (the file is looked for, never read), its sessions as it writes
+// them, and the names it has given them.
+const CODEX_DIR = process.env.CODEX_HOME || path.join(os.homedir(), '.codex');
+const CODEX_HOOKS = path.join(CODEX_DIR, 'hooks.json');
+const CODEX_CONFIG = path.join(CODEX_DIR, 'config.toml');
+const CODEX_AUTH = path.join(CODEX_DIR, 'auth.json');
+const CODEX_SESSIONS = path.join(CODEX_DIR, 'sessions');
+const CODEX_ARCHIVED = path.join(CODEX_DIR, 'archived_sessions');
+const CODEX_INDEX = path.join(CODEX_DIR, 'session_index.jsonl');
+// the script its one hook runs (lib/hooks.js)
+const CODEX_SCRIPT = path.join(DATA_DIR, hooksLib.CODEX_SCRIPT);
 
-// CLAWD_SMOKE=<folder>: play a scripted session at ourselves, save what the
+// TELLTALE_SMOKE=<folder>: play a scripted session at ourselves, save what the
 // widget showed there, and exit (lib/smoke.js). For checking a build unattended.
-const SMOKE = process.env.CLAWD_SMOKE || '';
+const SMOKE = process.env.TELLTALE_SMOKE || '';
 
 // The window has room for the opened panel and the plate beside it, and never
 // resizes: resizes can't animate smoothly on Windows. At rest all of it but the
@@ -78,7 +101,12 @@ const DEFAULTS = {
   theme: 'system', // light or dark with Windows, or one of them always
   hideFullscreen: false, // keep out of the way of a full-screen app, unless Claude needs the user
   idleHours: 0, // put a session away once it has sat unused this long; 0 for never
+  claude: true, // follow Claude Code, where it is installed
+  codex: true, // and Codex
 };
+const AGENTS = ['claude', 'codex'];
+const AGENT_NAMES = { claude: 'Claude', codex: 'Codex' };
+const PROGRAM_NAMES = { claude: 'Claude Code', codex: 'Codex' };
 const THEMES = ['system', 'light', 'dark'];
 
 // Session discovery and liveness. Hook payloads carry no process id, but
@@ -115,7 +143,20 @@ const TAIL_MAX_BYTES = 4 * 1024 * 1024;
 // itself gives up after lib/hooks.js: ASK_HOOK_SEC.)
 const ASK_HOLD_MS = 55 * 60 * 1000;
 const ASK_HOLD_AGENT_MS = 10 * 60 * 1000;
-const DENIED = 'The user denied this from the Clawd panel. Do not try to do the same thing another way: carry on without it, or ask them.';
+const DENIED = `The user denied this from the ${NAME} panel. Do not try to do the same thing another way: carry on without it, or ask them.`;
+// A Codex request is held for the panel only while its user is somewhere
+// else, since Codex shows its own prompt only once the hook has returned; and
+// never longer than this. (The hook itself gives up after lib/hooks.js:
+// CODEX_HOOK_SEC.)
+const CODEX_HOLD_MS = 10 * 60 * 1000;
+const CODEX_FRONT_MS = 300; // how often the window in front is looked at meanwhile
+// A session with a reviewer of Codex's own gets most requests answered in
+// seconds, by that. One still open after this long is taken to be the user's.
+const CODEX_REVIEW_MS = 30 * 1000;
+// A request the user answers in Codex's own window is answered where the
+// widget cannot see. A command that has been running under it this long since
+// is taken for the answer (see watchCodexWaits).
+const CODEX_RUNNING_MS = 1500;
 const SNOOZE_MAX_MS = 24 * 60 * 60 * 1000; // the longest notifications are held off for
 const MORNING_HOUR = 8; // "until tomorrow" ends then
 // Sessions that have ended are kept for a while, to be taken up again from the
@@ -194,7 +235,46 @@ function loadConfig() {
   config.pushUrl = pushLib.addressOf(config.pushUrl) ? String(config.pushUrl).trim() : '';
   config.theme = THEMES.includes(config.theme) ? config.theme : DEFAULTS.theme;
   config.shortcut = shortcutOf(config.shortcut, DEFAULTS.shortcut);
+  for (const agent of AGENTS) config[agent] = config[agent] !== false;
+  config.codexStale = Array.isArray(config.codexStale) ? config.codexStale.filter((h) => typeof h === 'string').slice(-20) : [];
 }
+
+// The widget's own files from when it was Clawd, in the folder it had then.
+// What is there is copied over the first time there is nothing here: the
+// settings (where the lamp is, among them), the sessions, the figures and the
+// books. The old folder is left as it is: a copy of the old widget may still
+// be running out of it.
+const BROUGHT_OVER = ['config.json', 'state.json', 'usage.json', 'activity.json', 'stats.json'];
+
+function moveIn() {
+  if (!OLD_DATA_DIR || fs.existsSync(CONFIG_PATH) || !fs.existsSync(path.join(OLD_DATA_DIR, 'config.json'))) return;
+  try {
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+    for (const name of BROUGHT_OVER) {
+      const from = path.join(OLD_DATA_DIR, name);
+      // (config.json last: with it here, this is not done again)
+      if (name !== 'config.json' && fs.existsSync(from)) fs.copyFileSync(from, path.join(DATA_DIR, name));
+    }
+    fs.copyFileSync(path.join(OLD_DATA_DIR, 'config.json'), CONFIG_PATH);
+    livenessLog(`brought the settings and the books over from ${OLD_DATA_DIR}`);
+  } catch (err) {
+    livenessLog(`could not bring the old files over (${err && err.message})`);
+  }
+}
+
+// Is this agent on this computer, and is it to be followed?
+const agentDir = (agent) => (agent === 'codex' ? CODEX_DIR : CLAUDE_DIR);
+const presence = new Map(); // agent -> { at, there }: asked many times a second, looked up now and then
+function agentPresent(agent) {
+  const now = Date.now();
+  const had = presence.get(agent);
+  if (had && Math.abs(now - had.at) < 30 * 1000) return had.there;
+  const there = fs.existsSync(agentDir(agent));
+  presence.set(agent, { at: now, there });
+  return there;
+}
+const agentOn = (agent) => config[agent] !== false && agentPresent(agent);
+const agentsOn = () => AGENTS.filter(agentOn);
 
 function saveConfig() {
   try {
@@ -229,8 +309,9 @@ function loadSessions() {
   }
 }
 
-// Sessions that have ended, newest first: [{ id, label, cwd, at }]. Kept so
-// that one can be taken up again from the tray menu (claude --resume).
+// Sessions that have ended, newest first: [{ id, label, cwd, at, provider }].
+// Kept so that one can be taken up again from the tray menu (claude --resume,
+// codex resume).
 let ended = [];
 
 function restoreEnded(saved, now) {
@@ -238,7 +319,7 @@ function restoreEnded(saved, now) {
   return saved
     .filter((e) => e && typeof e.id === 'string' && /^[\w-]{1,80}$/.test(e.id) && typeof e.label === 'string' && typeof e.cwd === 'string' && Number.isFinite(e.at))
     .filter((e) => e.at <= now && now - e.at < ENDED_KEEP_MS)
-    .map((e) => ({ id: e.id, label: e.label.slice(0, 80), cwd: e.cwd.slice(0, 400), at: e.at }))
+    .map((e) => ({ id: e.id, label: e.label.slice(0, 80), cwd: e.cwd.slice(0, 400), at: e.at, provider: e.provider === 'codex' ? 'codex' : 'claude' }))
     .slice(0, ENDED_MAX);
 }
 
@@ -248,7 +329,7 @@ function restoreEnded(saved, now) {
 function noteEnded(id, s, label) {
   ended = ended.filter((e) => e.id !== id);
   if (!s || s.registryOnly || !s.cwd || !/^[\w-]{1,80}$/.test(id) || !s.used) return;
-  ended.unshift({ id, label: String(label || folderName(s.cwd) || id.slice(0, 8)).slice(0, 80), cwd: s.cwd, at: Date.now() });
+  ended.unshift({ id, label: String(label || folderName(s.cwd) || id.slice(0, 8)).slice(0, 80), cwd: s.cwd, at: Date.now(), provider: s.provider === 'codex' ? 'codex' : 'claude' });
   ended = ended.slice(0, ENDED_MAX);
 }
 
@@ -271,11 +352,11 @@ function flushSessions() {
 // ---------------------------------------------------------------- aggregation
 
 const LAMP_LABELS = {
-  off: 'No Claude sessions',
-  ready: 'Claude is ready',
-  working: 'Claude is working…',
-  failed: 'Claude stopped on an error',
-  permission: 'Claude needs you!',
+  off: 'No sessions',
+  ready: 'Ready',
+  working: 'Working',
+  failed: 'Stopped on an error',
+  permission: 'Needs you',
 };
 
 function folderName(cwd) {
@@ -285,7 +366,9 @@ function folderName(cwd) {
 // What each session is called in the widget and in notifications: the name
 // given with /rename if there is one, else the project folder. Two sessions in
 // the same folder would read alike, so those show the registry's own names
-// instead (e.g. alex-obsidian-e7 and alex-obsidian-ec).
+// instead (e.g. alex-obsidian-e7 and alex-obsidian-ec). One of Claude's and one
+// of Codex's in the same folder are told apart by whose they are: on the panel
+// each has its mark, and this is also what a notification says.
 function sessionLabels() {
   const base = new Map();
   for (const [id, s] of sessions) {
@@ -293,12 +376,21 @@ function sessionLabels() {
     base.set(id, { chosen, label: chosen ? s.name : folderName(s.cwd) || s.name || `session ${id.slice(0, 8)}` });
   }
   const count = new Map();
-  for (const b of base.values()) count.set(b.label, (count.get(b.label) || 0) + 1);
+  const whose = new Map(); // label -> agent -> how many
+  for (const [id, b] of base) {
+    const agent = sessions.get(id).provider;
+    count.set(b.label, (count.get(b.label) || 0) + 1);
+    if (!whose.has(b.label)) whose.set(b.label, new Map());
+    whose.get(b.label).set(agent, (whose.get(b.label).get(agent) || 0) + 1);
+  }
   const labels = new Map();
   for (const [id, b] of base) {
     const s = sessions.get(id);
     let label = b.label;
-    if (count.get(label) > 1 && !b.chosen) label = s.name && s.name !== label ? s.name : `${label} · ${id.slice(0, 4)}`;
+    if (count.get(label) > 1 && !b.chosen) {
+      if (whose.get(label).get(s.provider) === 1) label = `${label} · ${AGENT_NAMES[s.provider] || AGENT_NAMES.claude}`;
+      else label = s.name && s.name !== label ? s.name : `${label} · ${id.slice(0, 4)}`;
+    }
     labels.set(id, label);
   }
   return labels;
@@ -343,7 +435,8 @@ function sessionList() {
     .sort((a, b) => a.rank - b.rank || a.since - b.since);
 }
 
-// One-shot Clawd reaction in the widget ('done' -> hop, 'flinch').
+// Something for the lamp to mark, once: 'done' (a long turn has finished) or
+// 'flinch' (one was refused, or failed).
 function react(type) {
   if (win && !win.isDestroyed()) win.webContents.send('react', { type });
 }
@@ -353,7 +446,7 @@ function pushState() {
   if (win && !win.isDestroyed()) {
     // (whatever a hook may have put in a session, the rest of this still runs)
     try {
-      win.webContents.send('state', { lamp, sessions: sessionList() });
+      win.webContents.send('state', { lamp, sessions: sessionList(), agents: agentsOn() });
     } catch (err) {
       livenessLog(`state: could not be sent (${err && err.message})`);
     }
@@ -362,7 +455,7 @@ function pushState() {
     const n = sessions.size;
     const suffix = n ? ` (${n} session${n === 1 ? '' : 's'})` : '';
     const quiet = snoozed() ? `\nNotifications snoozed until ${clockTime(config.snoozeUntil)}` : '';
-    tray.setToolTip(`Clawd — ${LAMP_LABELS[lamp]}${suffix}${quiet}`);
+    tray.setToolTip(`${NAME} — ${LAMP_LABELS[lamp]}${suffix}${quiet}`);
     showOnTray(lamp);
   }
   letClicksPass();
@@ -437,7 +530,8 @@ function pruneSessions() {
   const cutoff = Date.now() - config.pruneHours * 60 * 60 * 1000;
   let changed = dismissLib.prune(dismissed, Date.now());
   for (const [id, s] of sessions) {
-    if (s.pid) continue;
+    // (a Codex session is vouched for by its lock, for as long as that is held)
+    if (s.pid || (s.provider === 'codex' && codexWatch.thread(id))) continue;
     if (!s.lastEvent || s.lastEvent < cutoff) {
       sessions.delete(id);
       changed = true;
@@ -465,7 +559,7 @@ function putAwayIdle() {
 
 // ---- permission prompts that can be answered from the panel
 
-const asks = new Map(); // which one -> { res, timer }
+const asks = new Map(); // which one -> { res, timer, codex }: `codex` is the thread it is of, for one of Codex's
 let askCount = 0;
 
 // Only a session with someone at it: a run in a script (claude -p) would wait
@@ -477,18 +571,26 @@ function canAsk(payload) {
   return Boolean(rec && rec.entrypoint && !/^sdk/.test(rec.entrypoint));
 }
 
-// Keep a hook's request open until there is an answer to give it.
-function holdAsk(res, payload) {
+// Keep a hook's request open until there is an answer to give it. `codex`: the
+// thread it is of, when it is Codex's: { t, hwnd }.
+function holdAsk(res, payload, codex = null) {
   const ask = `q${(askCount += 1)}`;
-  const timer = setTimeout(() => letGo(ask), payload.agent_id ? ASK_HOLD_AGENT_MS : ASK_HOLD_MS);
-  asks.set(ask, { res, timer });
-  // closed from the other end: it has been answered in the session's own window
+  const timer = setTimeout(() => letGo(ask), codex ? CODEX_HOLD_MS : payload.agent_id ? ASK_HOLD_AGENT_MS : ASK_HOLD_MS);
+  asks.set(ask, { res, timer, codex });
   res.on('close', () => {
     if (!asks.has(ask)) return;
     clearTimeout(timer);
     asks.delete(ask);
-    settleAsk(ask);
+    // Closed from the other end. For Claude Code that is the prompt answered in
+    // the session's own window. For Codex it is the hook given up on (the turn
+    // was stopped, or it ran out of time): what comes of the request is in its
+    // file, as for one that was never held.
+    if (codex) {
+      for (const s of sessions.values()) sessionLib.unask(s, ask);
+      pushState();
+    } else settleAsk(ask);
   });
+  if (codex) watchCodexFront();
   return ask;
 }
 
@@ -529,6 +631,7 @@ function letGo(ask) {
 // a yes at all: nothing is allowed that was not asked for.
 function answerAsk(ask, allow, always) {
   let decision = allow ? { behavior: 'allow' } : { behavior: 'deny', message: DENIED };
+  const held = asks.get(ask);
   if (allow && always) {
     let update = null;
     for (const s of sessions.values()) update = update || sessionLib.alwaysFor(s, ask);
@@ -537,6 +640,8 @@ function answerAsk(ask, allow, always) {
   }
   if (!endAsk(ask, decision)) return;
   livenessLog(`${allow ? (always ? 'allowed from now on' : 'allowed') : 'denied'} ${ask} from the panel`);
+  // (Codex's file says so only when the call has run: it is over now)
+  if (held && held.codex) codexLib.answered(held.codex.t.f);
   settleAsk(ask);
 }
 
@@ -552,7 +657,7 @@ function handleEvent(event, payload, ask) {
   // without a session id there is nothing to file the event under; a made-up
   // id would be a session no process backs, holding the light for pruneHours
   const id = payload && typeof payload.session_id === 'string' && payload.session_id;
-  if (!id) return;
+  if (!id || !agentOn('claude')) return;
   // our own run of Claude Code (it loads no hooks; a version that did would land here)
   if (renewal.isRunDir(payload.cwd, RENEW_DIR, process.platform)) return;
   // a session the user took off the widget stays off until it is put to use
@@ -612,6 +717,397 @@ function handleEvent(event, payload, ask) {
   pushState();
   if (r.react) react(r.react);
   if (r.usage) refreshUsage('stop'); // the turn has moved the figures only the endpoint has
+}
+
+// --------------------------------------------------------------------- Codex
+
+// A Codex session is followed from the file Codex keeps of it
+// (lib/codex-watch.js finds the ones that are open and reads them;
+// lib/codex-sessions.js puts what is read into the same events as Claude
+// Code's hooks). What comes of those events is decided where Claude's are.
+//
+// (A scripted run has no Codex to hold a lock, so there a lock counts as held
+// when a file beside it says so.)
+const codexWatch = codexWatchLib.create({
+  home: CODEX_DIR,
+  held: SMOKE ? (file) => fs.existsSync(`${file}.held`) : codexWatchLib.isHeld,
+  log: livenessLog,
+  on: { took: codexTook, found: codexFound, gone: codexGone },
+});
+// sessions first met in what was read as history: what ended then is not news
+const codexHistory = new Set();
+let codexPushTimer = null;
+
+// (a file is read many lines at a time: the page is told once)
+function codexChanged() {
+  persistSessions();
+  if (codexPushTimer) return;
+  codexPushTimer = setTimeout(() => {
+    codexPushTimer = null;
+    pushState();
+  }, 30);
+}
+
+// Take one event of a Codex session, as handleEvent takes one of Claude's.
+// `replay`: it was written before the session was being followed.
+function applyCodex(id, event, payload, now, ask, replay) {
+  if (dismissed.has(id)) {
+    // one the user took off the widget stays off until it is put to use
+    if (replay || !dismissLib.wakes(event, payload, sessionLib.BLOCKED)) return null;
+    dismissed.delete(id);
+  }
+  const known = sessions.get(id) || null;
+  const before = replay ? null : statsLib.mark(known);
+  const r = sessionLib.onEvent(known, event, payload, now, ask);
+  if (!r) return null;
+  const s = r.session;
+  if (!known) {
+    s.provider = 'codex';
+    sessions.set(id, s);
+    if (replay) codexHistory.add(id);
+    aboutCodex(id, s);
+  }
+  // a turn of its own: it is a session worth going back to
+  if (event === 'UserPromptSubmit') s.used = true;
+  if (ended.some((e) => e.id === id)) {
+    ended = ended.filter((e) => e.id !== id);
+    s.used = true;
+  }
+  if (!replay) {
+    noteStats(before, s, now);
+    if (r.react) react(r.react);
+  }
+  codexChanged();
+  return s;
+}
+
+// What a record of a thread's file came to (lib/codex-sessions.js: take).
+function codexTook(t, out, rec, { replay }) {
+  if (!agentOn('codex')) return;
+  const now = Date.now();
+  const at = Math.min(rec.at || now, now);
+  if (out.limits) takeCodexLimits(out.limits, at);
+  const id = codexLib.sessionOf(t.f);
+  const own = codexLib.isSession(t.f);
+  for (const [event, payload] of out.events || []) {
+    // its subagents that are still at work when its turn ends, as Claude Code lists them
+    if (event === 'Stop' && own) {
+      payload.background_tasks = codexWatch.agents(id).map((a) => ({ id: a.thread, type: 'subagent', status: 'running', agent_type: (a.f.meta.sub && (a.f.meta.sub.role || a.f.meta.sub.name)) || 'agent' }));
+    }
+    applyCodex(id, event, payload, at, null, replay);
+    if (event === 'Stop' && own && !replay) {
+      refreshCodexNames();
+      checkLimits();
+    }
+  }
+  const s = sessions.get(id);
+  if (!s) return;
+  if (!own) {
+    // what a subagent was told to do is its task
+    const a = out.asked ? s.agents.get(t.thread) : null;
+    if (a && !a.what) {
+      a.what = out.asked.length > 200 ? `${out.asked.slice(0, 199)}\u2026` : out.asked;
+      codexChanged();
+    }
+    return;
+  }
+  if (out.asked) Object.assign(s, { asked: out.asked, used: true });
+  if (out.model || out.context) {
+    const c = Object.assign({ model: null, percent: null, tokens: null, size: null }, s.context);
+    if (out.model) c.model = contextLib.modelName(out.model);
+    if (out.context) Object.assign(c, { percent: out.context.percent, tokens: out.context.tokens, size: out.context.window, exact: out.context.percent !== null });
+    s.context = c;
+  }
+  if (out.asked || out.model || out.context) codexChanged();
+}
+
+// A thread is being followed from here on.
+function codexFound(t) {
+  livenessLog(`codex: following ${t.thread.slice(0, 8)}${codexLib.isAgent(t.f) ? ' (a subagent)' : ''}`);
+  if (!codexLib.isSession(t.f)) return;
+  const s = sessions.get(t.thread);
+  if (!s) return;
+  // what it finished before anyone was following it is not marked as new
+  if (codexHistory.delete(t.thread)) s.unreadAt = null;
+  if (t.f.lastAt) s.lastEvent = Math.min(t.f.lastAt, Date.now());
+  aboutCodex(t.thread, s);
+  codexChanged();
+  putAwayIdle();
+}
+
+// Its lock has been let go of: the session is over, or (a subagent) its work is.
+function codexGone(t) {
+  if (codexLib.isAgent(t.f)) {
+    if (t.f.turn) applyCodex(codexLib.sessionOf(t.f), 'SubagentStop', { agent_id: t.thread, agent_type: 'agent' }, Date.now(), null, false);
+    return;
+  }
+  dropCodex(t.thread, 'its lock was let go of');
+}
+
+function dropCodex(id, why) {
+  const gone = sessions.get(id);
+  if (!gone || gone.provider !== 'codex') return;
+  livenessLog(`codex: drop ${id.slice(0, 8)} (${why})`);
+  noteEnded(id, gone, sessionLabels().get(id));
+  sessions.delete(id);
+  extras.delete(id);
+  persistSessions();
+  pushState();
+}
+
+// What Codex calls its threads (the names in its own list of them), by id.
+let codexNames = { stamp: '', map: new Map() };
+
+function refreshCodexNames() {
+  let stamp;
+  try {
+    const st = fs.statSync(CODEX_INDEX);
+    stamp = `${st.mtimeMs}:${st.size}`;
+  } catch {
+    return;
+  }
+  if (stamp === codexNames.stamp) return;
+  const map = new Map();
+  try {
+    // (a line is added for each change: the last for a thread is its name now)
+    for (const line of fs.readFileSync(CODEX_INDEX, 'utf8').split('\n')) {
+      if (!line.trim()) continue;
+      let o;
+      try {
+        o = JSON.parse(line);
+      } catch {
+        continue;
+      }
+      if (o && typeof o.id === 'string' && typeof o.thread_name === 'string' && o.thread_name.trim()) map.set(o.id.toLowerCase(), o.thread_name.trim().replace(/\s+/g, ' ').slice(0, 60));
+    }
+  } catch {
+    return;
+  }
+  codexNames = { stamp, map };
+  let changed = false;
+  for (const [id, s] of sessions) if (s.provider === 'codex' && nameCodex(id, s)) changed = true;
+  if (changed) codexChanged();
+}
+
+// A thread of the desktop app is known there by the name the app gave it, and
+// is often in a folder made for it, which says nothing. Anywhere else a
+// session is known by its folder, as Claude's are.
+function nameCodex(id, s) {
+  const t = codexWatch.thread(id);
+  const inApp = Boolean(t && t.f.meta && /desktop|vscode/i.test(`${t.f.meta.originator} ${t.f.meta.source}`));
+  const name = codexNames.map.get(id) || null;
+  const source = name ? (inApp ? 'codex' : 'derived') : null;
+  if (s.name === name && s.nameSource === source) return false;
+  s.name = name;
+  s.nameSource = source;
+  return true;
+}
+
+// What is known of a Codex session beyond its file: its name, and the process
+// it is open in, which is whoever holds its lock.
+function aboutCodex(id, s) {
+  refreshCodexNames();
+  nameCodex(id, s);
+  const t = codexWatch.thread(id);
+  if (!t || (s.pid && running(s.pid))) return;
+  let list = [];
+  try {
+    list = desk.holders(t.lock);
+  } catch (err) {
+    livenessLog(`codex: ${id.slice(0, 8)} could not be asked whose it is (${err && err.message})`);
+  }
+  const host = list.find((p) => /^codex/.test(p.name)) || list[0];
+  if (!host) return;
+  s.pid = host.pid;
+  s.pname = host.name || null;
+  s.pstart = null;
+  livenessLog(`codex: ${id.slice(0, 8)} is open in ${host.name} pid=${host.pid}`);
+}
+
+// After a look at the locks: a Codex session with no thread behind it has
+// ended. (One the hook has only just told of may not have been found yet.)
+const CODEX_GRACE_MS = 30 * 1000;
+
+function reconcileCodex() {
+  const now = Date.now();
+  for (const [id, s] of [...sessions]) {
+    if (s.provider !== 'codex' || codexWatch.thread(id) || Math.abs(now - s.lastEvent) < CODEX_GRACE_MS) continue;
+    dropCodex(id, 'no thread of it is open');
+  }
+}
+
+let codexStarted = false;
+
+// Follow Codex, or stop following it, as it stands now.
+function followCodex() {
+  const on = agentOn('codex');
+  if (on === codexStarted) return;
+  codexStarted = on;
+  if (on) {
+    codexWatch.start().then(reconcileCodex);
+    return;
+  }
+  codexWatch.stop();
+  codexWatch.clear();
+  for (const [id, s] of [...sessions]) if (s.provider === 'codex') sessions.delete(id);
+  persistSessions();
+  pushState();
+}
+
+// ---- asked for permission (the one thing Codex tells through a hook)
+
+// The hook has posted: Codex is about to ask leave for something. It waits
+// for what this answers, and shows its own prompt only if that is nothing. So
+// it is answered at once, with nothing, unless the request is one to offer on
+// the panel: the user is being asked (not a reviewer of Codex's own, and not a
+// script), answering from the panel is wanted, and they are not at the
+// session's window, where the prompt would otherwise be waiting for them.
+async function codexHook(event, payload, res) {
+  const nothing = () => {
+    if (res.writableEnded) return;
+    res.statusCode = 204;
+    res.end();
+  };
+  try {
+    const id = payload && typeof payload.session_id === 'string' ? payload.session_id.toLowerCase() : null;
+    if (event !== 'PermissionRequest' || !id || !agentOn('codex')) return nothing();
+    // (it has run, so its user has agreed to it: lib/codex-trust.js cannot always tell)
+    if (!config.codexHeardAt) {
+      config.codexHeardAt = Date.now();
+      saveConfig();
+      refreshSettingsPage();
+    }
+    const thread = typeof payload.agent_id === 'string' && payload.agent_id ? payload.agent_id.toLowerCase() : id;
+    if (thread === id) codexWatch.know(id, payload.transcript_path);
+    let t = codexWatch.thread(thread);
+    if (!t) await codexWatch.sync();
+    // the call it is about is the last thing in the file: read up to it
+    await codexWatch.poll();
+    t = codexWatch.thread(thread);
+    if (!t) {
+      livenessLog(`codex: a request from ${thread.slice(0, 8)}, which is not being followed`);
+      return nothing();
+    }
+    const got = codexLib.asked(t.f, payload);
+    if (got.skip) return nothing();
+    const session = codexLib.sessionOf(t.f);
+    const now = Date.now();
+    if (got.review) {
+      // Codex's own reviewer answers most of these in seconds
+      const awaited = t.f.awaited;
+      setTimeout(() => {
+        if (t.f.awaited !== awaited || codexWatch.thread(thread) !== t) return;
+        applyCodex(session, got.event[0], got.event[1], Date.now(), null, false);
+        watchCodexWaits();
+      }, CODEX_REVIEW_MS);
+      return nothing();
+    }
+    const s = sessions.get(session);
+    const hwnd = config.answer && !res.writableEnded ? codexWindowAway(s) : 0;
+    const ask = hwnd ? holdAsk(res, payload, { t, hwnd }) : null;
+    applyCodex(session, got.event[0], got.event[1], now, ask, false);
+    if (ask) sweepAsks(); // in case nothing came of it
+    else {
+      nothing();
+      watchCodexWaits();
+    }
+  } catch (err) {
+    livenessLog(`codex: the hook's request could not be taken (${err && err.message})`);
+    nothing();
+  }
+}
+
+// The window a session is in, when there is one and the user is not at it; 0
+// when there is none to be found (then nothing is held: a prompt nobody can
+// see would be worse than one answered where it always was).
+function codexWindowAway(s) {
+  if (!s || !s.pid || !desk.available) return 0;
+  try {
+    const hwnd = desk.find(whereabouts(s));
+    return hwnd && desk.front() !== hwnd ? hwnd : 0;
+  } catch {
+    return 0;
+  }
+}
+
+// While a request of Codex's is held for the panel, the window in front is
+// watched: the moment the user is at the session's own, it is let go of, and
+// Codex asks them there.
+let codexFrontTimer = null;
+
+function watchCodexFront() {
+  if (codexFrontTimer) return;
+  codexFrontTimer = setInterval(() => {
+    const held = [...asks].filter(([, a]) => a.codex);
+    if (!held.length) {
+      clearInterval(codexFrontTimer);
+      codexFrontTimer = null;
+      return;
+    }
+    let front = 0;
+    try {
+      front = desk.front();
+    } catch {}
+    for (const [ask, a] of held) {
+      if (a.codex.hwnd !== front) continue;
+      livenessLog(`codex: ${ask} is let go of, its window is in front`);
+      letGo(ask);
+      watchCodexWaits();
+    }
+  }, CODEX_FRONT_MS);
+}
+
+// A request that Codex is asking about in its own window is answered where
+// the widget cannot see, and the file says so only when the call has run,
+// which for a long command is minutes later. But a command that has been
+// allowed is a program started by the session's process: one that was not
+// there when the request came, and is still there a moment later, is taken
+// for the answer. Only where that process has one session at work: with two,
+// there is no telling whose command it is.
+let codexWaitTimer = null;
+
+function codexWaiting() {
+  return codexWatch.threads().filter((t) => t.f.awaited && ![...asks.values()].some((a) => a.codex && a.codex.t === t));
+}
+
+function watchCodexWaits() {
+  if (codexWaitTimer || !desk.available || !codexWaiting().length) return;
+  codexWaitTimer = setInterval(() => {
+    const waiting = codexWaiting();
+    if (!waiting.length) {
+      clearInterval(codexWaitTimer);
+      codexWaitTimer = null;
+      return;
+    }
+    let procs = null;
+    for (const t of waiting) {
+      const id = codexLib.sessionOf(t.f);
+      const s = sessions.get(id);
+      const w = t.f.awaited;
+      if (!s || !s.pid) continue;
+      const others = codexWatch.threads().some((o) => o !== t && o.f.turn && codexLib.sessionOf(o.f) !== id && (sessions.get(codexLib.sessionOf(o.f)) || {}).pid === s.pid);
+      if (others) continue;
+      try {
+        procs = procs || desk.processes();
+      } catch {
+        return;
+      }
+      const now = Date.now();
+      const children = windowsLib.childrenOf(procs, s.pid);
+      if (!w.before) {
+        // (the hook's own shell is among them, and goes)
+        w.before = new Set(children);
+        w.since = new Map();
+        continue;
+      }
+      for (const pid of [...w.since.keys()]) if (!children.includes(pid)) w.since.delete(pid);
+      for (const pid of children) if (!w.before.has(pid) && !w.since.has(pid)) w.since.set(pid, now);
+      if (![...w.since.values()].some((at) => now - at >= CODEX_RUNNING_MS)) continue;
+      const over = codexLib.answered(t.f);
+      livenessLog(`codex: ${id.slice(0, 8)} is running what it asked about`);
+      if (over) applyCodex(id, over[0], over[1], now, null, false);
+    }
+  }, 700);
 }
 
 // ------------------------------------------------------------------- context
@@ -723,11 +1219,16 @@ function salvagePayload(text) {
 function startServer() {
   server = http.createServer((req, res) => {
     const url = req.url || '';
+    // What was registered under the widget's old name is still heard: a session
+    // that started before the hooks were rewritten goes on posting there.
+    const at = url.startsWith(`${LEGACY.route}/`) ? `${ROUTE}${url.slice(LEGACY.route.length)}` : url;
     // (/ask: the hook is prepared to wait for an answer)
-    const match = /^\/claude-stoplight\/event\/([A-Za-z]+)(\/ask)?$/.exec(url);
-    const shown = url === statusline.SHOWN; // what is sent back is shown as the status line
-    const fromStatusLine = shown || url === statusline.ROUTE;
-    if ((!match && !fromStatusLine) || req.method !== 'POST') {
+    const match = at.startsWith(`${ROUTE}/event/`) ? /^\/event\/([A-Za-z]+)(\/ask)?$/.exec(at.slice(ROUTE.length)) : null;
+    // Codex's one hook, which always waits for what comes back
+    const codex = at.startsWith(`${hooksLib.CODEX_ROUTE}/`) ? /^\/([A-Za-z]+)$/.exec(at.slice(hooksLib.CODEX_ROUTE.length)) : null;
+    const shown = at === statusline.SHOWN; // what is sent back is shown as the status line
+    const fromStatusLine = shown || at === statusline.ROUTE;
+    if ((!match && !codex && !fromStatusLine) || req.method !== 'POST') {
       res.statusCode = 404;
       res.end();
       return;
@@ -771,6 +1272,11 @@ function startServer() {
       }
       // (an array is an object too, and no payload)
       const whole = Boolean(payload) && typeof payload === 'object' && !Array.isArray(payload);
+      if (codex) {
+        // (one too big to keep whole is not all there to be read: Codex asks, as it would have)
+        codexHook(codex[1], whole ? payload : null, res);
+        return;
+      }
       if (!whole) payload = salvagePayload(body);
       // one too big to keep whole is not all there to be read, so it is not
       // one to answer from here
@@ -793,9 +1299,10 @@ function startServer() {
   server.on('error', (err) => {
     if (err.code === 'EADDRINUSE') {
       dialog.showErrorBox(
-        'Clawd',
+        NAME,
         `Port ${config.port} is already in use, so hook events can't be received.\n` +
-          `Pick a different port in Settings (tray menu) and hooks will be reinstalled automatically.`
+          `If ${LEGACY.name}, which ${NAME} replaces, is still running, quit it from its tray icon and start ${NAME} again. ` +
+          `Otherwise pick a different port in Settings (tray menu) and the hooks will be reinstalled automatically.`
       );
     } else {
       livenessLog(`server error: ${err && err.message}`);
@@ -965,7 +1472,8 @@ function syncSessions() {
 }
 
 function reconcileSessions() {
-  const reg = readSessionRegistry();
+  // (with Claude Code not followed, its list is not looked at)
+  const reg = agentOn('claude') ? readSessionRegistry() : { byId: new Map(), byPid: new Map() };
   const now = Date.now();
   registryCache = { at: now, reg };
   const bootTime = now - os.uptime() * 1000;
@@ -973,6 +1481,11 @@ function reconcileSessions() {
   const alive = (pid, pname, pstart) =>
     running(pid) && !(pname && names.has(pid) && names.get(pid) !== pname) && !(pstart && pstart < bootTime - 5000);
   for (const [id, s] of [...sessions]) {
+    // (Codex's are kept in line with its locks: reconcileCodex)
+    if (s.provider === 'codex') {
+      if (passTime(id, s, null, now)) changed = true;
+      continue;
+    }
     const rec = reg.byId.get(id);
     const short = String(id).slice(0, 8);
     if (attachable(id, s, rec)) {
@@ -1066,7 +1579,11 @@ function reconcileSessions() {
 // Sync soon after the registry folder changes (a session starts, ends, or
 // flips between idle and busy), so the light follows within a second.
 let watchTimer = null;
+let watchingSessions = false;
 function watchSessionsDir() {
+  // (not where there is no Claude Code: making its folder would be taken for it later)
+  if (watchingSessions || !agentPresent('claude')) return;
+  watchingSessions = true;
   try {
     fs.mkdirSync(CLAUDE_SESSIONS_DIR, { recursive: true });
     const w = fs.watch(CLAUDE_SESSIONS_DIR, { persistent: false }, () => {
@@ -1081,9 +1598,9 @@ function watchSessionsDir() {
 
 // ---------------------------------------------------------------- hooks install
 
-function hookOptions() {
-  return { port: config.port, answer: config.answer };
-}
+// What is asked of each (lib/hooks.js).
+const claudeKit = () => hooksLib.claude({ port: config.port, answer: config.answer });
+const codexKit = () => hooksLib.codex({ script: CODEX_SCRIPT, port: config.port });
 
 function hooksInstalled() {
   return hooksLib.installed(readJson(CLAUDE_SETTINGS));
@@ -1091,24 +1608,31 @@ function hooksInstalled() {
 
 // true when every event we subscribe to carries exactly the hook installHooks
 // writes now (an older install may predate some events, the async tool hooks,
-// or a port change; or one of ours may share a group with a hook of the user's)
+// a port change or the widget's present name; or one of ours may share a group
+// with a hook of the user's)
 function hooksComplete() {
-  return hooksLib.complete(readJson(CLAUDE_SETTINGS), hookOptions());
+  return hooksLib.complete(readJson(CLAUDE_SETTINGS), claudeKit());
 }
 
-// a timestamped copy beside settings.json, before each change we make to it;
-// the newest few are kept
+// a timestamped copy beside a file of someone else's, before each change we
+// make to it; the newest few are kept
 const BACKUPS_KEPT = 10;
-function backupClaudeSettings() {
-  const tag = `${path.basename(CLAUDE_SETTINGS)}.backup-stoplight-`;
+function backup(file) {
+  const dir = path.dirname(file);
+  // (the second is what they were called before the widget took its present name)
+  const tags = [`${path.basename(file)}.backup-${SLUG}-`, `${path.basename(file)}.backup-stoplight-`];
+  const stamp = (name) => {
+    const tag = tags.find((t) => name.startsWith(t));
+    return tag && /^\d+$/.test(name.slice(tag.length)) ? Number(name.slice(tag.length)) : null;
+  };
   try {
-    fs.copyFileSync(CLAUDE_SETTINGS, `${CLAUDE_SETTINGS}.backup-stoplight-${Date.now()}`);
+    fs.copyFileSync(file, `${file}.backup-${SLUG}-${Date.now()}`);
     const old = fs
-      .readdirSync(CLAUDE_DIR)
-      .filter((name) => name.startsWith(tag) && /^\d+$/.test(name.slice(tag.length)))
-      .sort((a, b) => Number(b.slice(tag.length)) - Number(a.slice(tag.length)))
+      .readdirSync(dir)
+      .filter((name) => stamp(name) !== null)
+      .sort((a, b) => stamp(b) - stamp(a))
       .slice(BACKUPS_KEPT);
-    for (const name of old) fs.unlinkSync(path.join(CLAUDE_DIR, name));
+    for (const name of old) fs.unlinkSync(path.join(dir, name));
   } catch {}
 }
 
@@ -1118,26 +1642,26 @@ function installHooks(interactive) {
     settings = readJson(CLAUDE_SETTINGS);
     if (settings === null || typeof settings !== 'object' || Array.isArray(settings)) {
       dialog.showErrorBox(
-        'Clawd',
+        NAME,
         `${CLAUDE_SETTINGS} could not be parsed as JSON, so hooks were NOT installed. ` +
           `Fix the file and use "Install Claude Code hooks" in the tray menu.`
       );
       return false;
     }
-    backupClaudeSettings();
+    backup(CLAUDE_SETTINGS);
   }
   // (only what is ours is replaced: lib/hooks.js)
-  hooksLib.install(settings, hookOptions());
+  hooksLib.install(settings, claudeKit());
   try {
     writeJson(CLAUDE_SETTINGS, settings);
   } catch (err) {
-    dialog.showErrorBox('Clawd', `Could not write ${CLAUDE_SETTINGS}: ${err.message}`);
+    dialog.showErrorBox(NAME, `Could not write ${CLAUDE_SETTINGS}: ${err.message}`);
     return false;
   }
   if (interactive) {
     dialog.showMessageBox({
       type: 'info',
-      title: 'Clawd',
+      title: NAME,
       message: 'Claude Code hooks installed.',
       detail:
         'Claude Code sessions will now report their status to the widget. ' +
@@ -1150,20 +1674,141 @@ function installHooks(interactive) {
 function removeHooks(interactive) {
   const settings = readJson(CLAUDE_SETTINGS);
   if (!settings || !hooksLib.installed(settings)) return;
-  backupClaudeSettings();
+  backup(CLAUDE_SETTINGS);
   hooksLib.remove(settings);
   try {
     writeJson(CLAUDE_SETTINGS, settings);
   } catch (err) {
-    dialog.showErrorBox('Clawd', `Could not write ${CLAUDE_SETTINGS}: ${err.message}`);
+    dialog.showErrorBox(NAME, `Could not write ${CLAUDE_SETTINGS}: ${err.message}`);
     return;
   }
   if (interactive) {
     dialog.showMessageBox({
       type: 'info',
-      title: 'Clawd',
+      title: NAME,
       message: 'Claude Code hooks removed.',
       detail: 'Claude Code will no longer report anything to the widget.',
+    });
+  }
+}
+
+// ---- Codex's one hook
+
+function codexHookInstalled() {
+  return hooksLib.installed(readJson(CODEX_HOOKS));
+}
+
+function codexHookComplete() {
+  return hooksLib.complete(readJson(CODEX_HOOKS), codexKit());
+}
+
+// The script the hook runs. It has the port in it, which the hook's own line
+// has not, so it is written afresh at every start and whenever the port
+// changes; the line in Codex's file stays as its user agreed to it.
+function writeCodexScript() {
+  try {
+    const text = hooksLib.codexScript(config.port);
+    let had = null;
+    try {
+      had = fs.readFileSync(CODEX_SCRIPT, 'utf8');
+    } catch {}
+    if (had === text) return;
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+    fs.writeFileSync(CODEX_SCRIPT, text);
+  } catch (err) {
+    livenessLog(`codex: the hook's script could not be written (${err && err.message})`);
+  }
+}
+
+const readText = (file) => {
+  try {
+    return fs.readFileSync(file, 'utf8');
+  } catch {
+    return '';
+  }
+};
+
+// Codex runs a hook only once its user has agreed to it, and what they agreed
+// to is that hook as it then stood. Whether they have is in Codex's config
+// (lib/codex-trust.js): 'none' (no hook of ours is there), 'untrusted',
+// 'trusted', or 'disabled' (they have turned it off).
+function codexTrustNow() {
+  const places = hooksLib.places(readJson(CODEX_HOOKS));
+  if (!places.length) return 'none';
+  const how = codexTrust.status({ text: readText(CODEX_CONFIG), file: CODEX_HOOKS, places, stale: config.codexStale });
+  // (it has run since it was last changed, which says the same)
+  return how === 'untrusted' && config.codexHeardAt ? 'trusted' : how;
+}
+
+function installCodexHook(interactive) {
+  let settings = { hooks: {} };
+  const say = (message) => {
+    livenessLog(`codex: ${message}`);
+    if (interactive) dialog.showErrorBox(NAME, message);
+  };
+  if (fs.existsSync(CODEX_HOOKS)) {
+    settings = readJson(CODEX_HOOKS);
+    if (settings === null || typeof settings !== 'object' || Array.isArray(settings)) {
+      say(`${CODEX_HOOKS} could not be parsed as JSON, so the hook was not installed. Fix the file and try again.`);
+      return false;
+    }
+    // What was agreed to for a hook of ours that is about to change no longer
+    // holds: it is remembered as out of date, so that it is not taken for
+    // agreement to the new one.
+    if (hooksLib.installed(settings) && !hooksLib.complete(settings, codexKit())) {
+      const had = codexTrust.hashes({ text: readText(CODEX_CONFIG), file: CODEX_HOOKS, places: hooksLib.places(settings) });
+      config.codexStale = [...new Set([...config.codexStale, ...had])].slice(-20);
+      config.codexHeardAt = 0;
+      saveConfig();
+    }
+    backup(CODEX_HOOKS);
+  }
+  writeCodexScript();
+  hooksLib.install(settings, codexKit());
+  try {
+    writeJson(CODEX_HOOKS, settings);
+  } catch (err) {
+    say(`Could not write ${CODEX_HOOKS}: ${err.message}`);
+    return false;
+  }
+  livenessLog('codex: the hook is installed');
+  if (interactive) {
+    dialog.showMessageBox({
+      type: 'info',
+      title: NAME,
+      message: 'The Codex hook is installed.',
+      detail:
+        'Codex runs a hook only once you have agreed to it. It asks the next time it starts ' +
+        '(choose "Trust all and continue"), and in the Codex app it is under Settings, Hooks. ' +
+        'Until then the widget still follows Codex, but cannot tell when it is waiting for your permission.',
+    });
+  }
+  return true;
+}
+
+function removeCodexHook(interactive) {
+  const settings = readJson(CODEX_HOOKS);
+  if (!settings || !hooksLib.installed(settings)) return;
+  backup(CODEX_HOOKS);
+  hooksLib.remove(settings);
+  try {
+    writeJson(CODEX_HOOKS, settings);
+  } catch (err) {
+    if (interactive) dialog.showErrorBox(NAME, `Could not write ${CODEX_HOOKS}: ${err.message}`);
+    return;
+  }
+  try {
+    fs.unlinkSync(CODEX_SCRIPT);
+  } catch {}
+  // any request of its that is held goes back to Codex
+  for (const [ask, a] of [...asks]) if (a.codex) letGo(ask);
+  livenessLog('codex: the hook is removed');
+  if (interactive) {
+    dialog.showMessageBox({
+      type: 'info',
+      title: NAME,
+      message: 'The Codex hook is removed.',
+      detail: 'The widget still follows Codex, but can no longer tell when it is waiting for your permission.',
     });
   }
 }
@@ -1440,7 +2085,7 @@ function createWindow() {
     roundedCorners: false, // the corners are the page's business
     skipTaskbar: true,
     type: 'toolbar', // WS_EX_TOOLWINDOW: hidden from the taskbar and Alt-Tab
-    title: 'Clawd',
+    title: NAME,
     icon: iconImage(),
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
@@ -1534,7 +2179,7 @@ function openSettings() {
     type: 'toolbar',
     alwaysOnTop: true,
     autoHideMenuBar: true,
-    title: 'Clawd Settings',
+    title: `${NAME} Settings`,
     icon: iconImage(),
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
@@ -1576,6 +2221,7 @@ function applySettings(next) {
     if (!url || pushLib.addressOf(url)) config.pushUrl = url;
   }
   config.shortcut = shortcutOf(next.shortcut, was.shortcut);
+  for (const agent of AGENTS) if (typeof next[agent] === 'boolean') config[agent] = next[agent];
   saveConfig();
   if (config.theme !== was.theme) applyTheme();
   if (config.shortcut !== was.shortcut) setShortcut();
@@ -1583,10 +2229,16 @@ function applySettings(next) {
   if (portChanged) restartServer();
   if (!config.answer) for (const ask of [...asks.keys()]) letGo(ask);
   // hooks embed the port in their URL, and one of them whether it waits
-  if ((portChanged || config.answer !== was.answer) && hooksInstalled()) installHooks(false);
+  if ((portChanged || config.answer !== was.answer) && agentOn('claude') && hooksInstalled()) installHooks(false);
+  // Codex's has it in its script, so the line Codex's user agreed to stands
+  if (portChanged && agentOn('codex') && codexHookInstalled()) {
+    writeCodexScript();
+    if (!codexHookComplete()) installCodexHook(false);
+  }
+  for (const agent of AGENTS) if (config[agent] !== was[agent]) switchAgent(agent);
   // so does the status line command, and whether what comes back is shown
   if (!config.statusLine && was.statusLine) removeStatusLine();
-  else if (config.statusLine && hooksInstalled() && (portChanged || !was.statusLine || config.statusLineShow !== was.statusLineShow)) installStatusLine();
+  else if (config.statusLine && agentOn('claude') && hooksInstalled() && (portChanged || !was.statusLine || config.statusLineShow !== was.statusLineShow)) installStatusLine();
   if (config.sizePct !== was.sizePct) applyWidgetSize();
   if (typeof next.autostart === 'boolean' && next.autostart !== autostartEnabled()) setAutostart(next.autostart);
   if (config.hideFullscreen !== was.hideFullscreen) watchFullscreen();
@@ -1594,9 +2246,52 @@ function applySettings(next) {
   pushState();
 }
 
+// An agent has been turned on or off in the settings. Off, nothing of ours is
+// left in its files and nothing of its is shown; on, it is set up as on a
+// first start.
+function switchAgent(agent) {
+  const on = agentOn(agent);
+  livenessLog(`${PROGRAM_NAMES[agent]} is ${on ? 'followed' : 'no longer followed'}`);
+  if (agent === 'claude') {
+    if (on) {
+      if (installHooks(false) && config.statusLine) installStatusLine();
+      config.setupDone = true;
+      syncSessions();
+    } else {
+      if (statusLineInstalled()) removeStatusLine();
+      removeHooks(false);
+      for (const [id, s] of [...sessions]) if (s.provider !== 'codex') sessions.delete(id);
+      for (const ask of [...asks.keys()]) if (!asks.get(ask).codex) letGo(ask);
+    }
+  } else {
+    if (on) {
+      installCodexHook(false);
+      config.codexSetupDone = true;
+    } else removeCodexHook(false);
+    followCodex();
+  }
+  saveConfig();
+  persistSessions();
+  pushState();
+  pushUsage();
+  // (its files are added to the books, or taken off them)
+  activityAt = 0;
+  refreshActivity('open');
+  if (on) refreshUsage('startup');
+}
+
 // What the settings page shows.
 function settingsForPage() {
   return {
+    // each agent: whether it is on this computer, and whether it is followed
+    agents: AGENTS.map((agent) => ({ id: agent, name: PROGRAM_NAMES[agent], present: agentPresent(agent), on: config[agent] !== false })),
+    claude: config.claude !== false,
+    codex: config.codex !== false,
+    // Codex's hook: there or not, and whether its user has agreed to it
+    // ('none', 'untrusted', 'trusted', 'disabled')
+    codexHook: agentPresent('codex') && codexHookInstalled(),
+    codexTrust: agentPresent('codex') ? codexTrustNow() : 'none',
+    name: NAME,
     port: config.port,
     sizePct: config.sizePct,
     pruneHours: config.pruneHours,
@@ -1621,7 +2316,7 @@ function settingsForPage() {
     // 'kept' when the user's own was left alone, otherwise not installed
     statusLineState: statusLineInstalled() ? config.statusLineState || 'plain' : config.statusLineState === 'kept' ? 'kept' : 'off',
     autostart: autostartEnabled(),
-    hooksInstalled: hooksInstalled(),
+    hooksInstalled: agentPresent('claude') && hooksInstalled(),
     updateReady,
     sizeMin: SIZE_MIN,
     sizeMax: SIZE_MAX,
@@ -1651,10 +2346,11 @@ async function settingsAction(name) {
       return {};
     case 'open-claude':
       if (fs.existsSync(CLAUDE_SETTINGS)) shell.showItemInFolder(CLAUDE_SETTINGS);
-      else shell.openPath(CLAUDE_DIR);
+      else if (fs.existsSync(CLAUDE_DIR)) shell.openPath(CLAUDE_DIR);
+      else return { note: 'Claude Code has no folder on this computer.' };
       return {};
     case 'test-push': {
-      const why = await sendToPhone({ title: 'Clawd', body: 'This is what a notification from Clawd looks like.' });
+      const why = await sendToPhone({ title: NAME, body: `This is what a notification from ${NAME} looks like.` });
       return { note: why || 'Sent. It should be on your phone in a moment.' };
     }
     case 'reset-sessions':
@@ -1662,6 +2358,13 @@ async function settingsAction(name) {
       return { note: 'The list has been cleared.' };
     case 'toggle-hooks':
       return { note: toggleHooks(false) };
+    case 'toggle-codex-hook':
+      return { note: toggleCodexHook(false) };
+    case 'open-codex':
+      if (fs.existsSync(CODEX_HOOKS)) shell.showItemInFolder(CODEX_HOOKS);
+      else if (fs.existsSync(CODEX_DIR)) shell.openPath(CODEX_DIR);
+      else return { note: 'Codex has no folder on this computer.' };
+      return {};
     default:
       return {};
   }
@@ -1821,6 +2524,18 @@ function snooze(how) {
 // said once, as a notification of its own that stays until it is dismissed.
 let limitsMemory = limitsLib.createMemory();
 let limitsTimer = null;
+
+// The figures of every agent followed. Codex's are remembered under a name of
+// their own, and with both there, each says whose it is.
+function limitReadings() {
+  const claude = agentOn('claude') ? Object.values(usageState.readings) : [];
+  const codex = agentOn('codex') ? Object.values(codexUsage.readings) : [];
+  const both = claude.length > 0 && codex.length > 0;
+  return [
+    ...claude.map((r) => (both ? Object.assign({}, r, { who: AGENT_NAMES.claude }) : r)),
+    ...codex.map((r) => Object.assign({}, r, { id: `codex:${r.key}` }, both ? { who: AGENT_NAMES.codex } : null)),
+  ];
+}
 const limitsSaid = []; // the titles of the last few, for the scripted run to read
 const limitToasts = new Set();
 
@@ -1828,7 +2543,7 @@ function checkLimits() {
   clearTimeout(limitsTimer);
   limitsTimer = null;
   const now = Date.now();
-  const { list, next, changed } = limitsLib.check(usageState.readings, limitsMemory, now);
+  const { list, next, changed } = limitsLib.check(limitReadings(), limitsMemory, now);
   if (changed) saveUsage();
   // (what comes up while notifications are held off, or turned off, is not
   // saved up for later: by then it is old news)
@@ -1884,10 +2599,20 @@ function noteStats(before, s, now) {
 // ---------------------------------------------------------- recent activity
 
 // Tokens and sessions over the last day, week and 30 days, for the plate beside
-// the usage figures. lib/activity.js reads Claude Code's transcripts and keeps
-// the books; they are looked at when the widget starts and each time the plate
-// opens, and only what has been added since the last look is read.
+// the usage figures. lib/activity.js reads Claude Code's transcripts and
+// Codex's session files and keeps the books; they are looked at when the widget
+// starts and each time the plate opens, and only what has been added since the
+// last look is read.
 let activityState = activityLib.createState();
+
+// Where each agent that is followed keeps what it writes down. (All of them
+// every time: what is under a folder left out is taken off the books.)
+function activityRoots() {
+  const roots = [];
+  if (agentOn('claude')) roots.push({ dir: CLAUDE_PROJECTS, provider: 'claude' });
+  if (agentOn('codex')) roots.push({ dir: CODEX_SESSIONS, provider: 'codex' }, { dir: CODEX_ARCHIVED, provider: 'codex' });
+  return roots;
+}
 let activityBusy = false;
 let activityAt = 0;
 
@@ -1924,7 +2649,7 @@ async function refreshActivity(reason) {
   activityBusy = true;
   const started = Date.now();
   try {
-    const r = await activityLib.refresh(activityState, { root: CLAUDE_PROJECTS, now: started });
+    const r = await activityLib.refresh(activityState, { roots: activityRoots(), now: started });
     if (reason === 'startup') {
       livenessLog(`activity: ${r.files} transcript(s) on the books, ${Math.round(r.read / 1024)} KB read in ${Date.now() - started} ms`);
     }
@@ -1951,10 +2676,14 @@ async function refreshActivity(reason) {
 let usageState = usageLib.createState();
 let usageBusy = false;
 let usageSaveTimer = null;
+// Codex's, which come another way (lib/codex-usage.js)
+let codexUsage = codexUsageLib.createState();
+let codexAsking = false;
 
 function loadUsage() {
   const saved = readJson(USAGE_PATH);
   usageState = usageLib.restore(saved, Date.now());
+  codexUsage = codexUsageLib.restore(saved && saved.codex, Date.now());
   limitsMemory = limitsLib.restore(saved && saved.limits);
 }
 
@@ -1968,20 +2697,114 @@ function flushUsage() {
   clearTimeout(usageSaveTimer);
   usageSaveTimer = null;
   try {
-    writeJson(USAGE_PATH, Object.assign(usageLib.serialize(usageState), { limits: limitsMemory }));
+    writeJson(USAGE_PATH, Object.assign(usageLib.serialize(usageState), { limits: limitsMemory, codex: codexUsageLib.serialize(codexUsage) }));
   } catch {}
 }
 
+// The plan Claude Code is signed in to, as its sign-in names it: "Max", or
+// "Max 20x" when the tier says how much of one.
+let claudePlan = null;
+
+function planOf(json) {
+  const o = json && json.claudeAiOauth;
+  const type = o && typeof o.subscriptionType === 'string' ? o.subscriptionType.trim() : '';
+  if (!/^[a-z][a-z0-9_ -]{1,20}$/i.test(type)) return null;
+  const name = type[0].toUpperCase() + type.slice(1).toLowerCase().replace(/[_-]+/g, ' ');
+  const times = /max_(\d{1,3})x/i.exec(String((o && o.rateLimitTier) || ''));
+  return times && /^max$/i.test(type) ? `${name} ${times[1]}x` : name;
+}
+
+// What the panel draws: for each agent that is followed and has any, its
+// figures and its plan.
+function usageNow() {
+  const now = Date.now();
+  const providers = [];
+  if (agentOn('claude')) {
+    const { bars } = usageLib.snapshot(usageState, now);
+    if (bars.length) providers.push({ id: 'claude', name: AGENT_NAMES.claude, plan: claudePlan, bars });
+  }
+  if (agentOn('codex')) {
+    const { bars, plan } = codexUsageLib.snapshot(codexUsage, now);
+    if (bars.length) providers.push({ id: 'codex', name: AGENT_NAMES.codex, plan, bars });
+  }
+  return { providers };
+}
+
 function pushUsage() {
-  if (win && !win.isDestroyed()) win.webContents.send('usage', usageLib.snapshot(usageState, Date.now()));
+  if (win && !win.isDestroyed()) win.webContents.send('usage', usageNow());
   checkLimits();
+}
+
+// (a file read as history may say the same many times over)
+let usagePushTimer = null;
+function pushUsageSoon() {
+  if (usagePushTimer) return;
+  usagePushTimer = setTimeout(() => {
+    usagePushTimer = null;
+    pushUsage();
+  }, 50);
+}
+
+// The limits as a reply of Codex's had them, read from a session's file.
+function takeCodexLimits(limits, at) {
+  if (!codexUsageLib.apply(codexUsage, codexUsageLib.fromLimits(limits, at))) return;
+  saveUsage();
+  pushUsageSoon();
+}
+
+// Ask Codex itself, if lib/codex-usage.js agrees that now is a time to: its
+// app-server is run for the one question (lib/codex-app.js), with Codex's own
+// sign-in. A failure is not shown; it goes in the log.
+function refreshCodexUsage(reason) {
+  if (codexAsking || !agentOn('codex')) return;
+  const now = Date.now();
+  if (codexUsageLib.settleClock(codexUsage, now)) saveUsage();
+  const active = [...sessions.values()].some((s) => s.provider === 'codex');
+  // (a turn that has just ended has left the figures in its file)
+  const decision = codexUsageLib.decide(codexUsage, { now, reason: reason === 'stop' ? 'timer' : reason, signedIn: fs.existsSync(CODEX_AUTH), active });
+  if (!decision.ask) return;
+  codexUsageLib.onAttempt(codexUsage, now);
+  // Codex as it is on PATH; failing that, the one a session is open in
+  let found = codexApp.find(process.env, process.platform);
+  if (!found) {
+    const images = [...sessions.values()].filter((s) => s.provider === 'codex' && s.pid).map((s) => {
+      try {
+        return desk.imageOf(s.pid);
+      } catch {
+        return null;
+      }
+    });
+    found = codexApp.find(process.env, process.platform, undefined, images.filter(Boolean));
+  }
+  if (!found) {
+    const wait = codexUsageLib.onFailure(codexUsage, now);
+    livenessLog(`codex usage: Codex was not found to ask; next look in ${Math.round(wait / 60000)} min`);
+    saveUsage();
+    return;
+  }
+  codexAsking = true;
+  fs.mkdirSync(DATA_DIR, { recursive: true });
+  codexApp.ask(found, { spawn, env: process.env, cwd: DATA_DIR, version: app.getVersion() }).then((r) => {
+    codexAsking = false;
+    const at = Date.now();
+    if (r.ok) {
+      const got = codexUsageLib.fromLimits(r.result, at);
+      codexUsageLib.onSuccess(codexUsage, at, got);
+      livenessLog(`codex usage: Codex answered in ${at - now} ms, with ${got.readings.length} figure(s)`);
+    } else {
+      const wait = codexUsageLib.onFailure(codexUsage, at);
+      livenessLog(`codex usage: ${r.why}; next try in ${Math.round(wait / 60000)} min`);
+    }
+    saveUsage();
+    pushUsage();
+  });
 }
 
 // Claude Code's status line has run: the session data it was handed, with the
 // 5-hour and weekly figures in it once the API has reported them.
 function handleStatusLine(payload) {
-  if (typeof payload.clawd_selftest === 'string') {
-    const seen = wrapperTrials.get(payload.clawd_selftest);
+  if (typeof payload.telltale_selftest === 'string') {
+    const seen = wrapperTrials.get(payload.telltale_selftest);
     if (seen) seen();
     return null;
   }
@@ -2089,21 +2912,35 @@ function renewSignIn(reason) {
   });
 }
 
+// Bring the figures up to date, each agent's its own way. `reason` is what
+// prompted it: 'startup', 'hover' (the panel was opened), 'stop' (a turn ended)
+// or 'timer'.
+function refreshUsage(reason) {
+  if (agentOn('claude')) refreshClaudeUsage(reason);
+  refreshCodexUsage(reason);
+}
+
 // Ask the endpoint, if lib/usage.js agrees that now is a time to. A failure
 // is not shown: the last figures stay up, and the widget marks them once they
 // are old. It goes in the log instead.
-function refreshUsage(reason) {
+function refreshClaudeUsage(reason) {
   if (usageBusy) return;
   const now = Date.now();
   if (usageLib.settleClock(usageState, now)) saveUsage();
   takeSavedUsage(now);
-  const cred = usageLib.credentials(readJson(CLAUDE_CREDENTIALS), now);
+  const credentials = readJson(CLAUDE_CREDENTIALS);
+  const plan = planOf(credentials);
+  if (plan !== claudePlan) {
+    claudePlan = plan;
+    pushUsageSoon();
+  }
+  const cred = usageLib.credentials(credentials, now);
   const decision = usageLib.decide(usageState, {
     now,
     reason,
     token: cred.token,
     expired: cred.expired,
-    active: sessions.size > 0,
+    active: [...sessions.values()].some((s) => s.provider !== 'codex'),
   });
   if (decision.renew) renewSignIn(reason);
   if (!decision.fetch) return;
@@ -2120,7 +2957,7 @@ function refreshUsage(reason) {
     headers: {
       Authorization: `Bearer ${cred.token}`,
       'anthropic-beta': 'oauth-2025-04-20',
-      'User-Agent': `claude-stoplight/${app.getVersion()}`,
+      'User-Agent': `${SLUG}/${app.getVersion()}`,
     },
   })
     .then(async (res) => {
@@ -2174,7 +3011,7 @@ function writeWrapperFiles(original) {
 }
 
 function removeWrapperFiles() {
-  for (const name of Object.values(statusline.FILES)) {
+  for (const name of [...Object.values(statusline.FILES), ...statusline.OLD_FILES]) {
     try {
       fs.unlinkSync(path.join(DATA_DIR, name));
     } catch {}
@@ -2252,7 +3089,7 @@ function statusLineInstalled() {
 // The status line goes wherever the hooks are, unless it has been turned off:
 // with the hooks gone, nothing would take it out later.
 function statusLineWanted() {
-  return Boolean(config.statusLine) && hooksInstalled();
+  return Boolean(config.statusLine) && agentOn('claude') && hooksInstalled();
 }
 
 // Make settings.json's statusLine ours, if it is not already. Quiet: there is
@@ -2292,7 +3129,7 @@ async function installStatusLine() {
     if (fresh === null) return;
     const again = statusline.plan(fresh, ctx());
     if (again.kind !== plan.kind || JSON.stringify(again.original) !== JSON.stringify(plan.original)) return;
-    if (fs.existsSync(CLAUDE_SETTINGS)) backupClaudeSettings();
+    if (fs.existsSync(CLAUDE_SETTINGS)) backup(CLAUDE_SETTINGS);
     if (plan.kind === 'wrap') config.statusLineOriginal = plan.original;
     else delete config.statusLineOriginal;
     config.statusLineState = plan.kind;
@@ -2325,7 +3162,7 @@ function removeStatusLine() {
       return false;
     }
     if (statusline.remove(settings, savedStatusLine())) {
-      backupClaudeSettings();
+      backup(CLAUDE_SETTINGS);
       writeJson(CLAUDE_SETTINGS, settings);
       livenessLog('status line: removed');
     }
@@ -2439,7 +3276,7 @@ let updateReady = null; // the version downloaded and waiting to be installed
 function sayUpdate(options) {
   if (!manualCheck) return;
   manualCheck = false;
-  dialog.showMessageBox(Object.assign({ type: 'info', title: 'Clawd' }, options));
+  dialog.showMessageBox(Object.assign({ type: 'info', title: NAME }, options));
 }
 
 function initAutoUpdate() {
@@ -2467,8 +3304,8 @@ function initAutoUpdate() {
     refreshSettingsPage();
     if (!Notification.isSupported()) return;
     new Notification({
-      title: `Clawd ${info.version} is ready`,
-      body: 'Restart it from the tray menu, or it installs the next time Clawd quits.',
+      title: `${NAME} ${info.version} is ready`,
+      body: `Restart it from the tray menu, or it installs the next time ${NAME} quits.`,
       icon: iconImage(),
       silent: true,
     }).show();
@@ -2585,14 +3422,14 @@ let sessionMenuAt = 0; // when a session's own menu was last asked for
 // Take up a session that has ended where it left off: a terminal in its folder,
 // with Claude Code resuming it (lib/terminal.js). With no id, a new session in
 // that folder.
-async function resumeSession(id, cwd) {
+async function resumeSession(id, cwd, provider = 'claude') {
   let where = os.homedir();
   try {
     if (cwd && fs.statSync(cwd).isDirectory()) where = cwd;
   } catch {}
-  const how = await terminalLib.open(id, where, spawn);
-  livenessLog(`${id === null ? 'start' : `resume ${String(id).slice(0, 8)}`}: ${how ? `opened with ${how}` : 'no terminal could be opened'}`);
-  if (!how) dialog.showErrorBox('Clawd', `No terminal could be opened. To do it yourself, open one in ${where} and run:\n\n${id === null ? 'claude' : terminalLib.resumeCommand(id) || 'claude --resume'}`);
+  const how = await terminalLib.open(id, where, spawn, process.env, provider);
+  livenessLog(`${id === null ? `start ${provider}` : `resume ${String(id).slice(0, 8)}`}: ${how ? `opened with ${how}` : 'no terminal could be opened'}`);
+  if (!how) dialog.showErrorBox(NAME, `No terminal could be opened. To do it yourself, open one in ${where} and run:\n\n${(id !== null && terminalLib.resumeCommand(id, provider)) || terminalLib.startCommand(provider)}`);
 }
 
 // "5m ago", "3h ago", "2d ago"
@@ -2615,7 +3452,7 @@ function buildSessionMenu(id) {
   try {
     if (s && s.cwd && fs.statSync(s.cwd).isDirectory()) cwd = s.cwd;
   } catch {}
-  const resume = terminalLib.resumeCommand(id);
+  const resume = terminalLib.resumeCommand(id, s ? s.provider : 'claude');
   return Menu.buildFromTemplate([
     { label: 'Go to its window', click: () => goToSession(id) },
     { label: 'Open its folder', enabled: Boolean(cwd), click: () => shell.openPath(cwd) },
@@ -2629,9 +3466,9 @@ function buildSessionMenu(id) {
 const MENU_SESSIONS = 8; // as many as the tray menu lists
 const MENU_FOLDERS = 8; // and as many folders to start a session in
 
-// The folders Claude Code has lately been used in, likeliest first: those of
-// the sessions running, of those that have ended, and of the week's work.
-// Only ones that are still there, on this computer.
+// The folders lately worked in, likeliest first: those of the sessions
+// running, of those that have ended, and of the week's work. Only ones that
+// are still there, on this computer.
 function recentFolders() {
   const seen = new Set();
   const list = [];
@@ -2667,7 +3504,12 @@ function resetSessions() {
   extras.clear();
   persistSessions();
   pushState();
-  syncSessions(); // those still running come back at once
+  // those still running come back at once
+  syncSessions();
+  if (codexStarted) {
+    codexWatch.clear();
+    codexWatch.sync().then(() => codexWatch.poll());
+  }
 }
 
 // Put the hooks in, or take them out, whichever they are not. The status line
@@ -2679,7 +3521,7 @@ function toggleHooks(interactive) {
     // nothing would take it out later
     if (statusLineInstalled() && !removeStatusLine()) {
       const why = `The status line command could not be removed from ${CLAUDE_SETTINGS}, so the hooks were left in place too. Check that the file is valid JSON and try again.`;
-      if (interactive) dialog.showErrorBox('Clawd', why);
+      if (interactive) dialog.showErrorBox(NAME, why);
       return 'They could not be removed: settings.json could not be read.';
     }
     removeHooks(interactive);
@@ -2688,6 +3530,16 @@ function toggleHooks(interactive) {
   if (!installHooks(interactive)) return 'They could not be installed: settings.json could not be read or written.';
   if (config.statusLine) installStatusLine();
   return 'Installed. Sessions already running pick them up by themselves.';
+}
+
+// The same for Codex's one hook.
+function toggleCodexHook(interactive) {
+  if (codexHookInstalled()) {
+    removeCodexHook(interactive);
+    return codexHookInstalled() ? 'It could not be removed.' : 'Removed. Codex is still followed, but not when it asks for permission.';
+  }
+  if (!installCodexHook(interactive)) return 'It could not be installed: hooks.json could not be read or written.';
+  return 'Installed. Codex asks you to trust it the next time it starts.';
 }
 
 // The menu of the tray icon, and for a right-click anywhere else on the widget.
@@ -2699,11 +3551,16 @@ function buildMenu() {
   }));
   if (list.length > MENU_SESSIONS) running.push({ label: `and ${list.length - MENU_SESSIONS} more`, enabled: false });
   const folders = recentFolders();
+  const on = agentsOn();
   const recent = ended
-    .filter((e) => !sessions.has(e.id))
-    .map((e) => ({ label: `${menuText(e.label)} · ${ago(e.at)}`, click: () => resumeSession(e.id, e.cwd) }));
+    .filter((e) => !sessions.has(e.id) && on.includes(e.provider))
+    .map((e) => ({ label: `${menuText(e.label)} · ${ago(e.at)}`, click: () => resumeSession(e.id, e.cwd, e.provider) }));
+  // a new session in one of the folders lately worked in: with both agents
+  // followed, a list of them for each
+  const startIn = (agent) => folders.map((cwd) => ({ label: menuText(folderName(cwd) || cwd), click: () => resumeSession(null, cwd, agent) }));
+  const starts = !folders.length ? [] : on.length > 1 ? on.map((agent) => ({ label: `Start ${PROGRAM_NAMES[agent]} in`, submenu: startIn(agent) })) : on.map((agent) => ({ label: 'Start a session in', submenu: startIn(agent) }));
   return Menu.buildFromTemplate([
-    { label: `Clawd v${app.getVersion()}`, enabled: false },
+    { label: `${NAME} v${app.getVersion()}`, enabled: false },
     { type: 'separator' },
     ...running,
     ...(running.length ? [{ type: 'separator' }] : []),
@@ -2721,8 +3578,7 @@ function buildMenu() {
         },
     // sessions that have ended, to be taken up again where they left off
     ...(recent.length ? [{ label: 'Resume a session', submenu: recent }] : []),
-    // and a new one, in a folder Claude Code has lately been used in
-    ...(folders.length ? [{ label: 'Start a session in', submenu: folders.map((cwd) => ({ label: menuText(folderName(cwd) || cwd), click: () => resumeSession(null, cwd) })) }] : []),
+    ...starts,
     { type: 'separator' },
     // and bring back any that were removed by hand, if they are still running
     { label: 'Reset sessions (clear the lamp)', click: resetSessions },
@@ -2732,11 +3588,8 @@ function buildMenu() {
       checked: autostartEnabled(),
       click: (item) => setAutostart(item.checked),
     },
-    { label: hooksInstalled() ? 'Remove Claude Code hooks' : 'Install Claude Code hooks', click: () => toggleHooks(true) },
-    {
-      label: 'Open Claude settings folder',
-      click: () => (fs.existsSync(CLAUDE_SETTINGS) ? shell.showItemInFolder(CLAUDE_SETTINGS) : shell.openPath(CLAUDE_DIR)),
-    },
+    ...(agentOn('claude') ? [{ label: hooksInstalled() ? 'Remove Claude Code hooks' : 'Install Claude Code hooks', click: () => toggleHooks(true) }] : []),
+    ...(agentOn('codex') ? [{ label: codexHookInstalled() ? 'Remove the Codex hook' : 'Install the Codex hook', click: () => toggleCodexHook(true) }] : []),
     { type: 'separator' },
     updateReady
       ? { label: `Restart to install v${updateReady}`, click: installUpdate }
@@ -2758,7 +3611,7 @@ function openPanel() {
 
 function createTray() {
   tray = new Tray(iconImage());
-  tray.setToolTip('Clawd');
+  tray.setToolTip(NAME);
   tray.on('click', openPanel);
   tray.on('right-click', () => tray.popUpContextMenu(buildMenu()));
 }
@@ -2836,6 +3689,86 @@ ipcMain.handle('settings:save', (_e, s) => {
   applySettings(s && typeof s === 'object' ? s : {});
   return settingsForPage();
 });
+
+// ------------------------------------------------------------- first things
+
+// An agent that is on this computer and has not been set up yet gets its hooks:
+// at the first start, and whenever one is found that was not there before.
+// Done once for each; after that its hooks are the user's to remove and put
+// back.
+function setUpAgents() {
+  if (agentOn('claude') && !config.setupDone) {
+    installHooks(false);
+    config.setupDone = true;
+    saveConfig();
+    if (config.statusLine && hooksInstalled()) statusLineSettled = installStatusLine();
+    watchSessionsDir();
+    syncSessions();
+  }
+  if (agentOn('codex') && !config.codexSetupDone) {
+    const installed = installCodexHook(false);
+    config.codexSetupDone = true;
+    saveConfig();
+    followCodex();
+    if (installed) tellAboutCodex();
+    refreshUsage('startup');
+  }
+}
+
+// Codex will not run the hook until its user has agreed to it, and nothing on
+// the widget would otherwise say so.
+function tellAboutCodex() {
+  if (SMOKE || !Notification.isSupported() || codexTrustNow() === 'trusted') return;
+  const toast = new Notification({
+    title: `${NAME} follows Codex too`,
+    body: 'To see when Codex is waiting for your permission, trust the hook it asks you about the next time it starts.',
+    icon: iconImage(),
+    silent: true,
+  });
+  toast.on('click', openSettings);
+  limitToasts.add(toast); // (kept while it is up, so that a click on it is still heard)
+  toast.on('close', () => limitToasts.delete(toast));
+  toast.show();
+}
+
+// Until 3.0 the widget was Clawd. The installer replaces the program and its
+// shortcuts; what it cannot know about is put right here, once, by the copy
+// that was installed: "Start with Windows" pointing at a program that is gone,
+// and what the old name left behind that nothing reads any more.
+function cleanUpAfterRename() {
+  if (SMOKE || !app.isPackaged || config.renamed) return;
+  const dir = path.dirname(process.execPath);
+  // (only the installed copy: one built and run where it was built is somebody's test)
+  if (!fs.existsSync(path.join(dir, `Uninstall ${NAME}.exe`))) return;
+  try {
+    for (const old of [path.join(dir, `${LEGACY.name}.exe`), path.join(os.homedir(), LEGACY.dataDir, 'build', 'win-unpacked', `${LEGACY.name}.exe`)]) {
+      const item = app.getLoginItemSettings({ path: old }).launchItems.find((i) => i.scope === 'user' && i.name === APP_ID);
+      // (as it was: turned off in Task Manager, it stays off)
+      if (item) app.setLoginItemSettings({ openAtLogin: true, enabled: item.enabled });
+    }
+    // left by the name before that one
+    app.setLoginItemSettings({ openAtLogin: false, name: 'electron.app.Claude Stoplight' });
+  } catch (err) {
+    livenessLog(`rename: the login item could not be looked at (${err && err.message})`);
+  }
+  config.renamed = true;
+  saveConfig();
+  // Later, and not at once: the installer that started this copy may still be
+  // running out of the first of these.
+  setTimeout(() => {
+    const gone = (what) => (err) => {
+      if (!err) livenessLog(`rename: removed ${what}`);
+    };
+    // installers that updates had downloaded, under the old name
+    if (process.env.LOCALAPPDATA) {
+      const cache = path.join(process.env.LOCALAPPDATA, LEGACY.updaterCache);
+      if (fs.existsSync(cache)) fs.rm(cache, { recursive: true, force: true, maxRetries: 5, retryDelay: 2000 }, gone(cache));
+    }
+    // and the old name's browser profile, which held nothing of the user's
+    const profile = path.join(app.getPath('appData'), LEGACY.name);
+    if (fs.existsSync(path.join(profile, 'Local State'))) fs.rm(profile, { recursive: true, force: true, maxRetries: 3, retryDelay: 1000 }, gone(profile));
+  }, 60 * 1000);
+}
 
 // ---------------------------------------------------------------- scripted run
 
@@ -2940,6 +3873,10 @@ if (!app.requestSingleInstanceLock()) {
   Menu.setApplicationMenu(null);
 
   app.whenReady().then(() => {
+    // (a scripted run is given an empty folder for Claude Code's files, which
+    // stands for Claude Code being there)
+    if (SMOKE) fs.mkdirSync(CLAUDE_DIR, { recursive: true });
+    moveIn();
     loadConfig();
     applyTheme();
     loadSessions();
@@ -2950,9 +3887,9 @@ if (!app.requestSingleInstanceLock()) {
     createWindow();
     createTray();
     setInterval(pruneSessions, 60 * 1000);
+    setInterval(setUpAgents, 60 * 1000); // (one may be installed while the widget runs)
     setInterval(syncSessions, LIVENESS_MS);
     syncSessions(); // pick up sessions already running, drop ones that died while we were away
-    watchSessionsDir();
     setInterval(() => refreshUsage('timer'), USAGE_TIMER_MS);
     refreshUsage('startup');
     setTimeout(() => refreshActivity('startup'), ACTIVITY_START_MS);
@@ -2970,24 +3907,30 @@ if (!app.requestSingleInstanceLock()) {
     // (asleep, its timers stand still: look again on waking)
     powerMonitor.on('resume', () => {
       syncSessions();
+      if (codexStarted) codexWatch.sync().then(reconcileCodex);
       checkLimits();
       refreshUsage('timer');
     });
 
-    // First-run setup: install hooks once; enable autostart on the first packaged
-    // run (tracked separately so a prior dev run doesn't skip it). Both stay
-    // user-toggleable from the tray afterwards.
-    if (!config.setupDone) {
-      installHooks(false);
-      config.setupDone = true;
-      saveConfig();
-    } else if (hooksInstalled() && !hooksComplete()) {
-      installHooks(false); // an update added hook events; keep the install current
+    // First-run setup: install each agent's hooks once; enable autostart on the
+    // first packaged run (tracked separately so a prior dev run doesn't skip
+    // it). All stay user-toggleable from the tray afterwards.
+    setUpAgents();
+    watchSessionsDir();
+    if (agentOn('claude')) {
+      // an update added hook events, or gave the widget another name: keep the install current
+      if (hooksInstalled() && !hooksComplete()) installHooks(false);
+      // the status line goes wherever the hooks are, unless it has been turned
+      // off (and if taking it out failed last time, this is the next try)
+      if (config.statusLine && hooksInstalled()) statusLineSettled = installStatusLine();
+      else if (!config.statusLine && statusLineInstalled()) removeStatusLine();
     }
-    // the status line goes wherever the hooks are, unless it has been turned
-    // off (and if taking it out failed last time, this is the next try)
-    if (config.statusLine && hooksInstalled()) statusLineSettled = installStatusLine();
-    else if (!config.statusLine && statusLineInstalled()) removeStatusLine();
+    if (agentOn('codex') && codexHookInstalled()) {
+      writeCodexScript();
+      if (!codexHookComplete()) installCodexHook(false);
+    }
+    followCodex();
+    cleanUpAfterRename();
     if (app.isPackaged && !config.autostartDone && !SMOKE) {
       setAutostart(true);
       config.autostartDone = true;

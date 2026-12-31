@@ -4,7 +4,7 @@ const push = require('../lib/push');
 
 test('an ntfy address is a server and a topic', () => {
   assert.deepEqual(push.addressOf('https://ntfy.sh/my-topic'), { server: 'https://ntfy.sh/', topic: 'my-topic', auth: null });
-  assert.deepEqual(push.addressOf('  http://192.168.1.20:8080/clawd_alerts/ '), { server: 'http://192.168.1.20:8080/', topic: 'clawd_alerts', auth: null });
+  assert.deepEqual(push.addressOf('  http://192.168.1.20:8080/telltale_alerts/ '), { server: 'http://192.168.1.20:8080/', topic: 'telltale_alerts', auth: null });
   // a server kept under a path of its own
   assert.deepEqual(push.addressOf('https://example.com/ntfy/topic1'), { server: 'https://example.com/ntfy/', topic: 'topic1', auth: null });
 });
@@ -40,7 +40,7 @@ test('what is sent is one line and not endless, and never empty', () => {
   assert.equal(r.message.length, 600);
   assert.equal(r.priority, 3);
   assert.equal(JSON.parse(push.request('https://ntfy.sh/t', { title: 'only a title', body: '' }).options.body).message, 'only a title');
-  assert.equal(JSON.parse(push.request('https://ntfy.sh/t', {}).options.body).message, 'Clawd');
+  assert.equal(JSON.parse(push.request('https://ntfy.sh/t', {}).options.body).message, 'Telltale');
   assert.equal(push.request('nonsense', { title: 't', body: 'b' }), null);
 });
 

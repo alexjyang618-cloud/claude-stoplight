@@ -69,13 +69,13 @@ test('the run does not inherit another Claude Code session\'s identity, and does
 });
 
 test('a session in the run\'s folder is the run, however the folder is spelled', () => {
-  const dir = 'C:\\Users\\Al\\.claude-stoplight\\usage-renewal';
-  assert.equal(renew.isRunDir('C:\\Users\\Al\\.claude-stoplight\\usage-renewal', dir, 'win32'), true);
-  assert.equal(renew.isRunDir('c:/users/al/.claude-stoplight/usage-renewal/', dir, 'win32'), true);
-  assert.equal(renew.isRunDir('C:\\Users\\Al\\.claude-stoplight', dir, 'win32'), false);
-  assert.equal(renew.isRunDir('C:\\Users\\Al\\.claude-stoplight\\usage-renewal\\sub', dir, 'win32'), false);
-  assert.equal(renew.isRunDir('/home/al/.claude-stoplight/usage-renewal', '/home/al/.claude-stoplight/usage-renewal', 'linux'), true);
-  assert.equal(renew.isRunDir('/home/al/.claude-stoplight/Usage-Renewal', '/home/al/.claude-stoplight/usage-renewal', 'linux'), false);
+  const dir = 'C:\\Users\\Al\\.telltale\\usage-renewal';
+  assert.equal(renew.isRunDir('C:\\Users\\Al\\.telltale\\usage-renewal', dir, 'win32'), true);
+  assert.equal(renew.isRunDir('c:/users/al/.telltale/usage-renewal/', dir, 'win32'), true);
+  assert.equal(renew.isRunDir('C:\\Users\\Al\\.telltale', dir, 'win32'), false);
+  assert.equal(renew.isRunDir('C:\\Users\\Al\\.telltale\\usage-renewal\\sub', dir, 'win32'), false);
+  assert.equal(renew.isRunDir('/home/al/.telltale/usage-renewal', '/home/al/.telltale/usage-renewal', 'linux'), true);
+  assert.equal(renew.isRunDir('/home/al/.telltale/Usage-Renewal', '/home/al/.telltale/usage-renewal', 'linux'), false);
   for (const cwd of [null, undefined, '', 7]) assert.equal(renew.isRunDir(cwd, dir, 'win32'), false);
 });
 
@@ -87,7 +87,7 @@ function standIn(dir, body) {
 }
 
 test('the run happens in its own folder, is waited for, and says how it ended', async () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'clawd-renew-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'telltale-renew-'));
   try {
     const cwd = path.join(dir, 'made', 'for', 'it');
     const out = path.join(dir, 'seen.json');

@@ -118,7 +118,7 @@ function show(s) {
   $('version').textContent = s.version;
   $('update').textContent = s.updateReady ? `Restart to install ${s.updateReady}` : 'Check for updates';
   $('update').dataset.does = s.updateReady ? 'install-update' : 'check-updates';
-  $('update-note').textContent = s.updateReady ? 'It is downloaded. Otherwise it installs when Clawd quits.' : 'Clawd also looks by itself, once a day.';
+  $('update-note').textContent = s.updateReady ? 'It is downloaded. Otherwise it installs when Telltale quits.' : 'Telltale also looks by itself, once a day.';
   $('hooks').textContent = s.hooksInstalled ? 'Remove' : 'Install';
   $('hooks-note').textContent = s.hooksInstalled ? 'Installed. Claude Code reports to the widget.' : 'Not installed. The widget hears nothing from Claude Code.';
   $('hooks-note').classList.toggle('warn', !s.hooksInstalled);
@@ -136,7 +136,7 @@ function measure() {
   const height = Math.ceil($('groups').getBoundingClientRect().height);
   if (height === told) return;
   told = height;
-  window.stoplight.settingsHeight(height);
+  window.telltale.settingsHeight(height);
 }
 
 // -------------------------------------------------------------------- changing
@@ -153,10 +153,10 @@ function save(change) {
   show(Object.assign({}, settings, change));
   const mine = ++changes;
   const done = (async () => {
-    let s = await window.stoplight.saveSettings(settings).catch(() => null);
+    let s = await window.telltale.saveSettings(settings).catch(() => null);
     if (mine === changes && (!s || missed)) {
       missed = false;
-      s = await window.stoplight.getSettings().catch(() => null);
+      s = await window.telltale.getSettings().catch(() => null);
     }
     if (mine !== changes) return;
     saving = null;
@@ -172,7 +172,7 @@ async function refresh() {
     return;
   }
   const at = changes;
-  const s = await window.stoplight.getSettings().catch(() => null);
+  const s = await window.telltale.getSettings().catch(() => null);
   if (s && at === changes) show(Object.assign({}, settings, s));
 }
 
@@ -270,7 +270,7 @@ $('push').addEventListener('input', () => {
 
 // ----------------------------------------------------------------- the buttons
 
-const canAct = Boolean(window.stoplight.settingsAction);
+const canAct = Boolean(window.telltale.settingsAction);
 const saidTimers = {};
 
 function say(id, text, ms) {
@@ -289,7 +289,7 @@ for (const b of document.querySelectorAll('[data-does]')) {
     let note;
     try {
       await saving; // it is to work with what has just been typed
-      const answer = await window.stoplight.settingsAction(b.dataset.does);
+      const answer = await window.telltale.settingsAction(b.dataset.does);
       note = answer && answer.note;
     } catch {
       note = 'That did not work.';
@@ -330,7 +330,7 @@ function keyOf(e) {
 function waitForKeys(on) {
   if (on === waiting) return;
   waiting = on;
-  window.stoplight.choosingShortcut(on); // so that pressing the present one does not set it off
+  window.telltale.choosingShortcut(on); // so that pressing the present one does not set it off
   showShortcut();
 }
 
@@ -365,14 +365,14 @@ document.addEventListener('keydown', (e) => {
 
 // ------------------------------------------------------------------- beginning
 
-if (window.stoplight.onSettings) {
-  window.stoplight.onSettings((s) => {
+if (window.telltale.onSettings) {
+  window.telltale.onSettings((s) => {
     if (saving) missed = true;
     else if (settings) show(Object.assign({}, settings, s));
   });
 }
 
-window.stoplight.getSettings().then(async (s) => {
+window.telltale.getSettings().then(async (s) => {
   show(s);
   await document.fonts.load('13px Inter').catch(() => {});
   ready = true;

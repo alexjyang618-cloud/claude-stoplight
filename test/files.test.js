@@ -5,7 +5,7 @@ const os = require('os');
 const path = require('path');
 const { readJson, writeJson } = require('../lib/files');
 
-const scratch = () => fs.mkdtempSync(path.join(os.tmpdir(), 'clawd-files-'));
+const scratch = () => fs.mkdtempSync(path.join(os.tmpdir(), 'telltale-files-'));
 
 test('a file is written whole, and nothing is left beside it', () => {
   const dir = scratch();

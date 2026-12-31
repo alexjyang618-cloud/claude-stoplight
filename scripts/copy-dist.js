@@ -10,14 +10,14 @@ const path = require('path');
 
 const { version } = require('../package.json');
 const { NAME: HASH_NAME, sourcesHash } = require('./sources-hash');
-const src = path.join(os.homedir(), '.claude-stoplight', 'build');
+const src = path.join(os.homedir(), '.telltale', 'build');
 const dest = path.join(__dirname, '..', 'dist');
 
 // The installer is named with dashes because GitHub replaces a space in a
 // release file's name, and latest.yml has to name the file as GitHub serves
 // it. Installers from older builds, named with spaces, still count as stale.
-const installer = `Clawd-Setup-${version}.exe`;
-const isInstaller = (name) => /^Clawd[ -]Setup[ -].*\.exe(\.blockmap)?$/.test(name);
+const installer = `Telltale-Setup-${version}.exe`;
+const isInstaller = (name) => /^Telltale[ -]Setup[ -].*\.exe(\.blockmap)?$/.test(name);
 const isCurrent = (name) => [installer, `${installer}.blockmap`, 'latest.yml'].includes(name);
 
 fs.mkdirSync(dest, { recursive: true });

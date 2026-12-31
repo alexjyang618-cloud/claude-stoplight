@@ -120,12 +120,51 @@ td {
 
 /* --------------------------------------------------------------------- usage */
 
-/* Five columns, and the first starts where the sessions' names do. Each is as
-   wide as the most it can hold: a model's name, 100%, +99%, 23h 59m. */
+/* The figures of each agent that has any (app.js). An agent's part is the full
+   width of the panel, like a session's row, so that the pointer on it lights
+   all of it; what is in it starts where the sessions' names do. */
 #usage {
   flex: none;
-  padding: 14px 16px 12px 34px;
+  padding: 8px 0 6px;
 }
+.prov {
+  position: relative;
+  padding: 6px 16px 6px 34px;
+}
+/* Whose figures they are, when that has to be said (two agents followed): the
+   agent's name, and its mark in the margin, where the sessions' marks are. The
+   mark is the agent's shape, in ink: round for Claude, square for Codex. */
+.prov-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  height: 18px;
+  margin-bottom: 1px;
+  white-space: nowrap;
+}
+.pname {
+  font-size: 13px;
+  line-height: 18px;
+}
+.plan {
+  color: var(--ink-2);
+  line-height: 18px;
+}
+.who {
+  position: absolute;
+  left: 16px;
+  top: 11px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--ink-2);
+}
+.who.sq,
+.dot.sq {
+  border-radius: 1.5px;
+}
+/* One agent's: five columns. Each is as wide as the most it can hold: a
+   model's name, 100%, +99%, 23h 59m. */
 .gauge {
   display: grid;
   grid-template-columns: 42px 1fr 36px 38px 50px;
@@ -134,13 +173,31 @@ td {
   height: 20px;
   white-space: nowrap;
 }
-.gauge .label {
+/* Two agents': two figures to a line, each with what it is, its bar and its
+   percentage. How it stands against its pace is in the bar's colour here, and
+   in words on the plate. */
+.pairs .body {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  column-gap: 14px;
+}
+.cell {
+  display: grid;
+  grid-template-columns: 34px 1fr 32px;
+  column-gap: 6px;
+  align-items: center;
+  height: 20px;
+  white-space: nowrap;
+}
+.gauge .label,
+.cell .label {
   overflow: hidden;
   text-overflow: ellipsis;
 }
 .gauge .val,
 .gauge .pace,
-.gauge .rest {
+.gauge .rest,
+.cell .val {
   text-align: right;
 }
 .gauge .rest {
@@ -180,7 +237,7 @@ td {
 .scale .over {
   background: var(--amber);
 }
-#usage.hot .scale .mark {
+.prov.hot .scale .mark {
   outline-color: var(--press);
 }
 /* near the limit the whole of it is coloured: amber from 75% when it is over
@@ -202,15 +259,17 @@ td {
 .pace.over { color: var(--amber-ink); }
 .pace.red { color: var(--red-ink); }
 /* a figure that could not be refreshed: still shown, but plainly old */
-.gauge.stale {
+.gauge.stale,
+.cell.stale {
   color: var(--ink-2);
 }
-.gauge.stale .fill,
-.gauge.stale .over,
-.gauge.stale .pace {
+.stale .fill,
+.stale .over,
+.stale .pace {
   opacity: 0.45;
 }
 #usage-none {
+  padding: 6px 16px 6px 34px;
   color: var(--ink-2);
 }
 
@@ -265,7 +324,7 @@ td {
 .row * {
   cursor: pointer;
 }
-#usage.hot,
+.prov.hot,
 #foot.hot,
 .row.hot {
   background: var(--press);
@@ -277,7 +336,9 @@ td {
   box-shadow: inset 0 0 0 2px var(--ink);
 }
 
-/* the state's colour is never the only signal: the second line says it too */
+/* The state's colour is never the only signal: the second line says it too.
+   The mark's shape says whose session it is: round for Claude's, square for
+   Codex's (as beside their usage figures, above). */
 .dot {
   align-self: start;
   width: 8px;
@@ -529,22 +590,22 @@ td {
 .l.open #lamp { left: 24px; }
 .b.open #lamp { bottom: 18px; }
 .t.open #lamp { top: 18px; }
-#light,
-#window {
+#light {
   position: absolute;
   inset: 0;
   width: 40px;
   height: 40px;
+  overflow: visible; /* (the ring that goes out from it) */
 }
 
 /* The light and the ring are one circle, drawn as a stroke. At rest the stroke
-   is as wide as the circle, which makes a dot of the state's colour. Opening,
-   the circle spreads to the edge of the lamp and its stroke draws in, so the
-   middle opens like an iris on Clawd's window behind it; shutting, it closes
-   over him again. The window grows with it, always a little inside its edge.
+   is as wide as the circle, which makes a dot of the state's colour: the most
+   urgent of the sessions. Opening, the circle spreads to the edge of the lamp
+   and its stroke draws in, so the middle opens like an iris; shutting, it
+   closes again. What it opens on is a light for each session (below).
 
    With no sessions it is a hollow ring to begin with, so unlit is never
-   mistaken for a colour; while Claude works it is smaller, and a hand goes
+   mistaken for a colour; while an agent works it is smaller, and a hand goes
    round it. That is the one thing that moves while the panel is shut, and only
    then: an animation redraws the window sixty times a second for as long as it
    runs. */
@@ -552,7 +613,8 @@ td {
   pointer-events: none;
 }
 #light-dot,
-#light-hand {
+#light-hand,
+#light-ping {
   fill: none;
   stroke: var(--lamp);
 }
@@ -594,22 +656,64 @@ td {
 .urgent:not(.open) #light-dot { stroke: var(--on-red); }
 .urgent.blink:not(.open) #light-dot { visibility: hidden; }
 
-/* Clawd's window: always dark, so his props read in it. */
-#window {
-  border-radius: 50%;
-  background: #141413;
-  clip-path: circle(0 at center);
-  transition: clip-path 0.17s var(--ease);
-}
-
 .open #light-dot {
   r: 18.75px;
   stroke-width: 2.5px;
   transition: r 0.38s var(--iris), stroke-width 0.38s var(--iris), stroke 0.15s linear;
 }
-.open #window {
-  clip-path: circle(19px at center);
-  transition: clip-path 0.38s var(--iris);
+
+/* The lights of the opened lamp: one for each session, in its colour, round
+   for Claude's and square for Codex's (app.js places them; geometry.js says
+   where). They come up as the ring opens, and are gone before it has closed.
+   One that is at work breathes: slowly, and only while the panel is open, since
+   shut there is nothing of them to see. */
+#lights {
+  opacity: 0;
+  transition: opacity 0.06s linear;
+}
+.open #lights {
+  opacity: 1;
+  transition: opacity 0.16s linear 0.2s;
+}
+.light {
+  fill: var(--green);
+}
+.light.is-working {
+  fill: var(--amber);
+}
+.light.is-permission,
+.light.is-failed {
+  fill: var(--red);
+}
+.open .light.is-working {
+  animation: breathe 1.6s ease-in-out infinite;
+}
+@keyframes breathe {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.4; }
+}
+
+/* A long turn has finished: a ring goes out from the lamp, once. One was
+   refused, or failed: its lights start, once. (app.js: oneShot.) */
+#light-ping {
+  stroke-width: 2.5px;
+  opacity: 0;
+}
+.ping #light-ping {
+  animation: ping 0.7s var(--ease);
+}
+@keyframes ping {
+  from { r: 18.75px; stroke-width: 2.5px; opacity: 0.9; }
+  to { r: 25px; stroke-width: 0.5px; opacity: 0; }
+}
+.flinch #lights {
+  animation: flinch 0.32s linear;
+}
+@keyframes flinch {
+  0%, 100% { transform: translateX(0); }
+  20% { transform: translateX(-2px); }
+  50% { transform: translateX(2px); }
+  80% { transform: translateX(-1px); }
 }
 
 /* ----------------------------------------------------------------- the plate */
@@ -788,11 +892,13 @@ td {
   .scale .mark,
   .bars span,
   #thumb,
+  .who,
+  .light,
   #light-dot,
   #light-hand {
     forced-color-adjust: none;
   }
-  #usage.hot,
+  .prov.hot,
   #foot.hot,
   .row.hot {
     outline: 1px solid Highlight;
@@ -804,7 +910,7 @@ td {
   #panel,
   #root.open #panel,
   #rest,
-  #window,
+  #lights,
   #word,
   #status,
   #clock,
@@ -813,7 +919,10 @@ td {
   #light-hand {
     transition: none !important;
   }
-  .lamp-working #light-hand {
+  .lamp-working #light-hand,
+  .open .light.is-working,
+  .ping #light-ping,
+  .flinch #lights {
     animation: none;
   }
 }

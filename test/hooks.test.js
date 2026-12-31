@@ -4,10 +4,12 @@ const assert = require('node:assert');
 const hooks = require('../lib/hooks');
 
 const opts = { port: 47615, answer: true };
+const kit = hooks.claude(opts);
+const other = hooks.claude({ port: 40000, answer: false });
 const theirs = (command) => ({ type: 'command', command });
 
 test('every event gets one hook of ours, and the settings then count as complete', () => {
-  const settings = hooks.install({}, opts);
+  const settings = hooks.install({}, kit);
   for (const spec of hooks.EVENTS) {
     const groups = settings.hooks[spec.event];
     assert.strictEqual(groups.length, 1, spec.event);
@@ -16,7 +18,7 @@ test('every event gets one hook of ours, and the settings then count as complete
     assert.strictEqual(Boolean(groups[0].hooks[0].async), Boolean(spec.async));
   }
   assert.strictEqual(hooks.installed(settings), true);
-  assert.strictEqual(hooks.complete(settings, opts), true);
+  assert.strictEqual(hooks.complete(settings, kit), true);
 });
 
 test('the permission hook waits for an answer only when one can be given from the panel', () => {
@@ -30,18 +32,18 @@ test('the permission hook waits for an answer only when one can be given from th
 });
 
 test('installing again leaves exactly one of ours, whatever was there before', () => {
-  const settings = hooks.install({}, { port: 40000, answer: false });
-  hooks.install(settings, opts);
-  hooks.install(settings, opts);
+  const settings = hooks.install({}, other);
+  hooks.install(settings, kit);
+  hooks.install(settings, kit);
   for (const spec of hooks.EVENTS) assert.strictEqual(settings.hooks[spec.event].length, 1, spec.event);
   assert.match(settings.hooks.Stop[0].hooks[0].command, /:47615\//);
-  assert.strictEqual(hooks.complete(settings, opts), true);
-  assert.strictEqual(hooks.complete(settings, { port: 40000, answer: false }), false);
+  assert.strictEqual(hooks.complete(settings, kit), true);
+  assert.strictEqual(hooks.complete(settings, other), false);
 });
 
 test("the user's own hooks are kept, in their own groups", () => {
   const own = { matcher: 'Bash', hooks: [theirs('node check.js')] };
-  const settings = hooks.install({ hooks: { PreToolUse: [own], Other: [{ hooks: [theirs('echo hi')] }] }, model: 'opus' }, opts);
+  const settings = hooks.install({ hooks: { PreToolUse: [own], Other: [{ hooks: [theirs('echo hi')] }] }, model: 'opus' }, kit);
   assert.deepStrictEqual(settings.hooks.PreToolUse[0], own);
   assert.strictEqual(settings.hooks.PreToolUse.length, 2);
   assert.strictEqual(settings.model, 'opus');
@@ -51,12 +53,12 @@ test("the user's own hooks are kept, in their own groups", () => {
 });
 
 test('a hook of the user\'s that shares a group with ours survives a reinstall and a removal', () => {
-  const settings = hooks.install({}, opts);
+  const settings = hooks.install({}, kit);
   // as when someone adds a hook to the group that is already there
   settings.hooks.Stop[0].hooks.push(theirs('node notify.js'));
   settings.hooks.PreToolUse[0].hooks.unshift(theirs('node audit.js'));
-  assert.strictEqual(hooks.complete(settings, opts), false);
-  hooks.install(settings, opts);
+  assert.strictEqual(hooks.complete(settings, kit), false);
+  hooks.install(settings, kit);
   assert.deepStrictEqual(
     settings.hooks.Stop.map((g) => g.hooks.map((h) => h.command.includes(hooks.MARKER))),
     [[false], [true]]
@@ -64,7 +66,7 @@ test('a hook of the user\'s that shares a group with ours survives a reinstall a
   assert.strictEqual(settings.hooks.Stop[0].hooks[0].command, 'node notify.js');
   assert.strictEqual(settings.hooks.PreToolUse[0].matcher, '*');
   assert.strictEqual(settings.hooks.PreToolUse[0].hooks[0].command, 'node audit.js');
-  assert.strictEqual(hooks.complete(settings, opts), true);
+  assert.strictEqual(hooks.complete(settings, kit), true);
   hooks.remove(settings);
   assert.deepStrictEqual(settings.hooks.Stop, [{ hooks: [theirs('node notify.js')] }]);
   assert.deepStrictEqual(settings.hooks.PreToolUse, [{ matcher: '*', hooks: [theirs('node audit.js')] }]);
@@ -72,21 +74,90 @@ test('a hook of the user\'s that shares a group with ours survives a reinstall a
 });
 
 test('a hook of ours on an event no longer subscribed to is taken out on the next install', () => {
-  const settings = hooks.install({}, opts);
+  const settings = hooks.install({}, kit);
   settings.hooks.Retired = [hooks.entry({ event: 'Retired' }, opts)];
-  assert.strictEqual(hooks.complete(settings, opts), false);
-  hooks.install(settings, opts);
+  assert.strictEqual(hooks.complete(settings, kit), false);
+  hooks.install(settings, kit);
   assert.strictEqual(settings.hooks.Retired, undefined);
-  assert.strictEqual(hooks.complete(settings, opts), true);
+  assert.strictEqual(hooks.complete(settings, kit), true);
 });
 
 test('settings with no hooks, or hooks that are not what they should be, are not ours and do not break', () => {
   assert.strictEqual(hooks.installed(null), false);
   assert.strictEqual(hooks.installed({}), false);
   assert.strictEqual(hooks.installed({ hooks: { Stop: 'nonsense', Other: [null, 3, { hooks: 'x' }] } }), false);
-  assert.strictEqual(hooks.complete({ hooks: {} }, opts), false);
+  assert.strictEqual(hooks.complete({ hooks: {} }, kit), false);
   assert.strictEqual(hooks.remove({ hooks: { Stop: 'nonsense' } }), false);
-  const mended = hooks.install({ hooks: { Stop: 'nonsense' } }, opts);
+  const mended = hooks.install({ hooks: { Stop: 'nonsense' } }, kit);
   assert.strictEqual(mended.hooks.Stop.length, 1);
-  assert.strictEqual(hooks.install({ hooks: [] }, opts).hooks.Stop.length, 1);
+  assert.strictEqual(hooks.install({ hooks: [] }, kit).hooks.Stop.length, 1);
+});
+
+test('a hook from when the widget had another name is ours, and is replaced where it stands', () => {
+  const old = (event) => ({ hooks: [{ type: 'command', command: `curl.exe -s -o NUL -m 1 -X POST --data-binary "@-" http://127.0.0.1:47615/claude-stoplight/event/${event} ; exit 0`, timeout: 5 }] });
+  const own = { hooks: [theirs('node after.js')] };
+  const settings = { hooks: { Stop: [old('Stop'), own], Retired: [old('Retired')] } };
+  assert.strictEqual(hooks.installed(settings), true);
+  assert.strictEqual(hooks.complete(settings, kit), false);
+  hooks.install(settings, kit);
+  assert.match(settings.hooks.Stop[0].hooks[0].command, /\/telltale\/event\/Stop /);
+  assert.deepStrictEqual(settings.hooks.Stop[1], own);
+  assert.strictEqual(settings.hooks.Retired, undefined);
+  assert.strictEqual(hooks.complete(settings, kit), true);
+  assert.doesNotMatch(JSON.stringify(settings), /claude-stoplight/);
+});
+
+const script = 'C:\\Users\\Al\\.telltale\\telltale-codex-hook.cmd';
+const codex = hooks.codex({ script, port: 47615 });
+
+test('Codex is asked for one hook, for when it is about to ask permission', () => {
+  const settings = hooks.install({ hooks: {} }, codex);
+  assert.deepStrictEqual(Object.keys(settings.hooks), ['PermissionRequest']);
+  const hook = settings.hooks.PermissionRequest[0].hooks[0];
+  assert.strictEqual(hook.command, `cmd.exe /d /c "${script}" PermissionRequest`);
+  assert.strictEqual(hook.timeout, hooks.CODEX_HOOK_SEC);
+  assert.strictEqual(typeof hook.statusMessage, 'string');
+  assert.strictEqual(settings.hooks.PermissionRequest[0].matcher, undefined);
+  assert.strictEqual(hooks.complete(settings, codex), true);
+  assert.deepStrictEqual(hooks.places(settings), [{ event: 'PermissionRequest', group: 0, hook: 0 }]);
+});
+
+test("its line does not change with the port, so Codex's user is not asked to trust it again", () => {
+  const before = hooks.codexEntry({ event: 'PermissionRequest' }, { script, port: 47615 });
+  const after = hooks.codexEntry({ event: 'PermissionRequest' }, { script, port: 50000 });
+  assert.deepStrictEqual(before, after);
+  assert.match(hooks.codexScript(50000), /http:\/\/127\.0\.0\.1:50000\/telltale\/codex\/%~1\r\nexit \/b 0\r\n$/);
+  assert.match(hooks.codexScript(50000), /^@echo off\r\n/);
+});
+
+test('a folder whose name the two shells would read differently gets curl called outright', () => {
+  const odd = hooks.codexCommand('PermissionRequest', { script: 'C:\\Users\\100%\\.telltale\\telltale-codex-hook.cmd', port: 47615 });
+  assert.match(odd, /^curl\.exe .*http:\/\/127\.0\.0\.1:47615\/telltale\/codex\/PermissionRequest; exit 0$/);
+  const settings = hooks.install({}, hooks.codex({ script: 'C:\\a$b\\telltale-codex-hook.cmd', port: 47615 }));
+  assert.strictEqual(hooks.installed(settings), true);
+});
+
+test("one of ours that is already in Codex's file keeps its place, and so do the hooks around it", () => {
+  const first = { hooks: [theirs('C:/tools/first.cmd')] };
+  const last = { hooks: [theirs('C:/tools/last.cmd')] };
+  const settings = { hooks: { PermissionRequest: [first, hooks.codexEntry({ event: 'PermissionRequest' }, { script: 'D:\\old\\telltale-codex-hook.cmd', port: 1 }), last], Stop: [first] } };
+  assert.strictEqual(hooks.complete(settings, codex), false);
+  hooks.install(settings, codex);
+  assert.deepStrictEqual(settings.hooks.PermissionRequest[0], first);
+  assert.deepStrictEqual(settings.hooks.PermissionRequest[2], last);
+  assert.deepStrictEqual(hooks.places(settings), [{ event: 'PermissionRequest', group: 1, hook: 0 }]);
+  assert.strictEqual(hooks.complete(settings, codex), true);
+  // and a new one goes after what is there, never ahead of it
+  const fresh = hooks.install({ hooks: { PermissionRequest: [first] } }, codex);
+  assert.deepStrictEqual(hooks.places(fresh), [{ event: 'PermissionRequest', group: 1, hook: 0 }]);
+  hooks.remove(settings);
+  assert.deepStrictEqual(settings.hooks, { PermissionRequest: [first, last], Stop: [first] });
+});
+
+test("Claude Code's hooks and Codex's are told apart from the user's, each in the other's file too", () => {
+  const both = hooks.install(hooks.install({}, kit), codex);
+  // (Codex's one event is one of Claude Code's, so installing for one replaces the other's there)
+  assert.strictEqual(both.hooks.PermissionRequest.length, 1);
+  assert.strictEqual(hooks.remove(both), true);
+  assert.deepStrictEqual(both.hooks, {});
 });
