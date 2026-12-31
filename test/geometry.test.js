@@ -16,9 +16,10 @@ const px = (selector, prop) => {
   return assert.fail(`no ${prop} for ${selector}`);
 };
 
-test('the panel and the plate fit the window side by side', () => {
-  assert.equal(G.MARGIN + G.PANEL_W + G.GAP + G.PLATE_W + G.SLACK, G.WINDOW_W);
-  assert.equal(G.MARGIN + G.PANEL_H + G.SLACK, G.WINDOW_H);
+test('the window has room for the panel at its tallest and the plate over it', () => {
+  assert.equal(G.MARGIN + G.PANEL_W + G.SLACK, G.WINDOW_W);
+  assert.equal(G.MARGIN + G.PANEL_H + G.GAP + G.PLATE_H + G.SLACK, G.WINDOW_H);
+  assert.equal(G.PLATE_W, G.PANEL_W);
 });
 
 test('the style sheet is drawn to the same measurements', () => {
@@ -27,23 +28,54 @@ test('the style sheet is drawn to the same measurements', () => {
   assert.equal(px('#panel', 'width'), G.PANEL_W);
   assert.equal(px('#panel', 'max-height'), G.PANEL_H);
   assert.equal(px('#plate', 'width'), G.PLATE_W);
-  assert.equal(px('#plate', 'max-height'), G.PANEL_H);
+  assert.equal(px('#plate', 'max-height'), G.PLATE_H);
+  assert.equal(px('#plate section', 'max-height'), G.PLATE_H);
   assert.equal(px('.r #panel', 'right'), G.MARGIN);
-  assert.equal(px('.r #plate', 'right'), G.MARGIN + G.PANEL_W + G.GAP);
-  assert.equal(px('#foot', 'height'), G.FOOT);
+  assert.equal(px('.r #plate', 'right'), G.MARGIN);
+  assert.equal(px('#foot', 'width'), G.FOOT);
+  // the plate stands on the panel, the gap between them above it
+  assert.match(css, /\.b #plate \{\s*bottom: calc\(14px \+ var\(--panel-h\)\);/);
+  assert.equal(G.MARGIN + G.GAP, 14);
 });
 
-test('at rest the lamp is in the middle of its housing; opened, it is in line with the panel', () => {
+test('at rest the lamp is in the middle of its housing; opened, it is as far from one edge of the panel as from the other', () => {
   for (const [side, prop] of [['.r', 'right'], ['.l', 'left'], ['.b', 'bottom'], ['.t', 'top']]) {
     assert.equal(px(`${side} #lamp`, prop) + G.LAMP_R, G.LAMP_INSET, `${side} lamp`);
     assert.equal(px(`${side} #rest`, prop) + G.REST_R, G.LAMP_INSET, `${side} rest`);
+    assert.equal(px(`${side}.open #lamp`, prop) + G.LAMP_R, G.MARGIN + G.OPEN_INSET, `${side} opened`);
   }
-  // across, its edge is on the panel's margin, as the times' are; and down, it
-  // is in the middle of the foot
-  for (const [side, prop] of [['.r.open', 'right'], ['.l.open', 'left']]) assert.equal(px(`${side} #lamp`, prop), G.MARGIN + G.EDGE, side);
-  for (const [side, prop] of [['.b.open', 'bottom'], ['.t.open', 'top']]) assert.equal(px(`${side} #lamp`, prop) + G.LAMP_R, G.MARGIN + G.FOOT / 2, side);
   assert.equal(px('#lamp', 'width'), 2 * G.LAMP_R);
   assert.equal(px('#rest', 'height'), 2 * G.REST_R);
+  // (and the lamp's end of the panel is at least as tall as the lamp and its margins)
+  assert.ok(px('#deck', 'min-height') >= 2 * G.OPEN_INSET);
+});
+
+test('the usage columns add up to what the panel has room for, with the needle in the middle of the tracks', () => {
+  const S = require('../renderer/scale.js');
+  const cols = /\.prov \{[^}]*grid-template-columns: ([^;]+);/.exec(css)[1].split(' ').map((v) => parseFloat(v));
+  assert.equal(cols.length, 6);
+  const pad = 16;
+  assert.equal(cols.reduce((sum, v) => sum + v, 0), G.PANEL_W - 2 * pad);
+  assert.equal(cols[2], S.ZONE);
+  // the needle is 2px wide, centred where the tracks say now is
+  assert.equal(px('#needle', 'left') + 1, pad + cols[0] + cols[1] + S.NEEDLE);
+  assert.equal(px('#scale-head .now', 'left') + px('#scale-head .now', 'width') / 2, cols[0] + cols[1] + S.NEEDLE);
+});
+
+test('the opened lamp has a light for each session, all inside its ring and none on another', () => {
+  assert.deepEqual(G.lights(0), []);
+  assert.deepEqual(G.lights(1), [{ x: G.LAMP_R, y: G.LAMP_R, r: 4 }]);
+  for (let n = 1; n <= 30; n++) {
+    const list = G.lights(n);
+    assert.equal(list.length, Math.min(n, G.LIGHTS_MAX), `${n} sessions`);
+    for (const [i, p] of list.entries()) {
+      assert.ok(Math.hypot(p.x - G.LAMP_R, p.y - G.LAMP_R) + p.r <= 16.5, `${n}: light ${i} is inside the ring`);
+      for (const q of list.slice(i + 1)) assert.ok(Math.hypot(p.x - q.x, p.y - q.y) >= p.r + q.r + 0.9, `${n}: two lights touch`);
+    }
+  }
+  // two stand side by side; more go round, the first at the top
+  assert.equal(G.lights(2)[0].y, G.lights(2)[1].y);
+  assert.ok(G.lights(5).every((p) => p.y >= G.lights(5)[0].y - 1e-9));
 });
 
 test('a point is on the widget when it is on one of its parts, or near enough', () => {

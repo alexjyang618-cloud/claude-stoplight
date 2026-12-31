@@ -90,3 +90,15 @@ test('every figure the widget draws has a window', () => {
   assert.equal(Pace.WINDOW_MS.session, 5 * HOUR);
   assert.equal(Pace.WINDOW_MS.weekly, 7 * DAY);
 });
+
+test('a figure that says how long its window is, is paced by that', () => {
+  // a month, as the free plan of Codex has it: ten days in, a third should be used
+  const month = Pace.of({ key: 'monthly', percent: 50, resetsAt: NOW + 20 * DAY, windowMs: 30 * DAY }, NOW);
+  assert.ok(Math.abs(month.expected - 33.333) < 0.01);
+  assert.equal(month.state, 'over');
+  assert.equal(month.points, 17);
+  // without it, a key nobody knows the length of has no pace at all
+  assert.equal(Pace.of({ key: 'monthly', percent: 50, resetsAt: NOW + 20 * DAY }, NOW), null);
+  // and it is the figure's own word that counts, where the key has one too
+  assert.equal(Pace.of({ key: 'session', percent: 10, resetsAt: NOW + 2 * HOUR, windowMs: 4 * HOUR }, NOW).expected, 50);
+});

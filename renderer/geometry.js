@@ -2,8 +2,9 @@
 // process (which places the window and hit-tests the cursor).
 //
 // At rest the widget is a lamp in a corner of the screen. On hover a panel
-// opens out of it: plan usage, the sessions, and a foot that holds the state
-// and the lamp, which opened has a light in it for each session. A second, narrower plate opens beside the panel with the
+// opens out of it, wide and low: plan usage on a scale across it, then the
+// sessions, two abreast, and at their end the lamp with the state beside it. A
+// plate as wide as the panel opens over it (under it, in a top corner) with the
 // detail of whatever the pointer is on. The window has room for both, always,
 // and never changes size: resizing it cannot be done smoothly on Windows.
 //
@@ -14,16 +15,19 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   const MARGIN = 8; // from the panel to the window's two edges nearest the screen's corner
   const SLACK = 2; // and from the furthest thing drawn to its two far ones
-  const PANEL_W = 312;
+  const PANEL_W = 580;
+  const PANEL_H = 372; // the most the panel can be: the usage of two agents, and three rows of sessions
   const GAP = 6; // between the panel and the plate
-  const PLATE_W = 238;
+  const PLATE_W = PANEL_W;
+  const PLATE_H = 196; // the most the plate can be; more than that is scrolled to
   const EDGE = 16; // from the panel's sides to whatever is in it
-  const FOOT = 60; // the panel's foot; the opened lamp ends on the same edge as the times above it
+  const FOOT = 146; // the lamp's end of the panel, across: the state in a word, and the lamp
+  const CELL = 52; // a session, of which two go side by side
   const LAMP_R = 20; // the lamp, opened
   const REST_R = 18; // and at rest
   const LAMP_INSET = 34; // the resting lamp's centre from the window's two near edges
-  const WINDOW_H = 480;
-  const PANEL_H = WINDOW_H - MARGIN - SLACK; // the most the panel, or the plate, can be
+  const OPEN_INSET = 30; // and the opened lamp's from the panel's two
+  const WINDOW_H = MARGIN + PANEL_H + GAP + PLATE_H + SLACK;
 
   // Where the lights of an opened lamp go: one for each session, in the lamp's
   // own box of 40 by 40, as [{ x, y, r }]. One alone is the light the lamp has
@@ -64,14 +68,17 @@
     MARGIN,
     SLACK,
     PANEL_W,
+    PANEL_H,
     GAP,
     PLATE_W,
+    PLATE_H,
     EDGE,
     FOOT,
+    CELL,
     LAMP_R,
     REST_R,
-    PANEL_H,
-    WINDOW_W: MARGIN + PANEL_W + GAP + PLATE_W + SLACK,
+    OPEN_INSET,
+    WINDOW_W: MARGIN + PANEL_W + SLACK,
     WINDOW_H,
     LAMP_INSET,
     LIGHTS_MAX,

@@ -106,3 +106,29 @@ test('what has been said survives a restart, and nonsense on disk does not', () 
     weekly: { name: 'weekly limit', window: null, peak: 100, told: 0 },
   });
 });
+
+test("with two agents' limits, each says whose it is, and each is remembered apart", () => {
+  const memory = limits.createMemory();
+  const list = [
+    reading('session', 82, 2 * HOUR, { who: 'Claude' }),
+    reading('session', 96, 3 * HOUR, { who: 'Codex', id: 'codex:session' }),
+    reading('monthly', 85, 240 * HOUR, { who: 'Codex', id: 'codex:monthly', label: 'Month' }),
+  ];
+  const r = limits.check(list, memory, NOW);
+  assert.deepStrictEqual(r.list.map((a) => a.title), ['Claude 5-hour limit: 82% used', 'Codex 5-hour limit: 96% used', 'Codex monthly limit: 85% used']);
+  assert.deepStrictEqual(Object.keys(memory).sort(), ['codex:monthly', 'codex:session', 'session']);
+  assert.deepStrictEqual(limits.check(list, memory, NOW + MIN).list, []);
+  // what is remembered of each survives being saved, by the name it was saved under
+  const back = limits.restore(JSON.parse(JSON.stringify(memory)));
+  assert.strictEqual(back['codex:session'].told, 95);
+  assert.strictEqual(back.session.told, 80);
+  // and when Codex's has reset, it is Codex's that is said to have
+  const later = limits.check([], back, NOW + 3 * HOUR + MIN);
+  assert.deepStrictEqual(later.list.map((a) => a.title), ['Codex 5-hour limit has reset']);
+});
+
+test('a limit that is a model\'s, or of a length with no name, goes by its label', () => {
+  const memory = limits.createMemory();
+  const r = limits.check([{ key: 'spark:weekly', id: 'codex:spark:weekly', label: 'Spark', percent: 81, resetsAt: NOW + HOUR, asOf: NOW }, { key: 'w720', id: 'codex:w720', label: '12h', percent: 97, resetsAt: NOW + HOUR, asOf: NOW }], memory, NOW);
+  assert.deepStrictEqual(r.list.map((a) => a.title), ['Spark limit: 81% used', '12h limit: 97% used']);
+});

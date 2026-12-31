@@ -370,9 +370,10 @@ function folderName(cwd) {
 // given with /rename if there is one, else the project folder. Two sessions in
 // the same folder would read alike, so those show the registry's own names
 // instead (e.g. alex-obsidian-e7 and alex-obsidian-ec). One of Claude's and one
-// of Codex's in the same folder are told apart by whose they are: on the panel
-// each has its mark, and this is also what a notification says.
-function sessionLabels() {
+// of Codex's in the same folder are told apart by whose they are. On the panel
+// each has its mark, which says so (`marked`: the names as they are shown
+// there); anywhere else, in a notification or a menu, the name says it.
+function sessionLabels(marked = false) {
   const base = new Map();
   for (const [id, s] of sessions) {
     const chosen = Boolean(s.name && s.nameSource && s.nameSource !== 'derived');
@@ -391,7 +392,7 @@ function sessionLabels() {
     const s = sessions.get(id);
     let label = b.label;
     if (count.get(label) > 1 && !b.chosen) {
-      if (whose.get(label).get(s.provider) === 1) label = `${label} · ${AGENT_NAMES[s.provider] || AGENT_NAMES.claude}`;
+      if (whose.get(label).get(s.provider) === 1) label = marked ? label : `${label} · ${AGENT_NAMES[s.provider] || AGENT_NAMES.claude}`;
       else label = s.name && s.name !== label ? s.name : `${label} · ${id.slice(0, 4)}`;
     }
     labels.set(id, label);
@@ -424,7 +425,7 @@ function totalsNow() {
 }
 
 function sessionList() {
-  const labels = sessionLabels();
+  const labels = sessionLabels(true);
   const totals = totalsNow();
   return [...sessions]
     .map(([id, s]) => {
@@ -831,13 +832,15 @@ function codexTook(t, out, rec, { replay }) {
     return;
   }
   if (out.asked) Object.assign(s, { asked: out.asked, used: true });
-  if (out.model || out.context) {
+  // (the model may have been named before the session was here to be told)
+  const model = out.model || (!(s.context && s.context.model) && t.f.model) || null;
+  if (model || out.context) {
     const c = Object.assign({ model: null, percent: null, tokens: null, size: null }, s.context);
-    if (out.model) c.model = contextLib.modelName(out.model);
+    if (model) c.model = contextLib.modelName(model);
     if (out.context) Object.assign(c, { percent: out.context.percent, tokens: out.context.tokens, size: out.context.window, exact: out.context.percent !== null });
     s.context = c;
   }
-  if (out.asked || out.model || out.context) codexChanged();
+  if (out.asked || model || out.context) codexChanged();
 }
 
 // A thread is being followed from here on.
@@ -3825,8 +3828,29 @@ function runSmoke() {
       activity: activityLib.summary(activityState, Date.now()),
       work: statsLib.summary(statsState, Date.now()),
     }),
-    // sessions that have ended and can be taken up again, by name
+    // sessions that have ended and can be taken up again, by name, and what would be typed for each
     resumable: () => ended.map((e) => e.label),
+    resumeCommands: () => ended.map((e) => terminalLib.resumeCommand(e.id, e.provider)),
+    // Codex, which the run brings in part way through: its folder, and what
+    // the widget has made of it
+    codex: {
+      home: CODEX_DIR,
+      // it has just been installed: seen at once, and set up as on a first start
+      appear: () => {
+        fs.mkdirSync(CODEX_DIR, { recursive: true });
+        presence.clear();
+        setUpAgents();
+        followCodex();
+        pushState();
+      },
+      // a look at its locks, and at what has been written since
+      look: async () => {
+        await codexWatch.sync();
+        await codexWatch.poll();
+      },
+      hook: () => readJson(CODEX_HOOKS),
+      trust: () => codexTrustNow(),
+    },
     // the news of the limits that has been given, by its title
     limitsSaid: () => limitsSaid.slice(),
     // the usage figures in Claude Code's own status line, or not
