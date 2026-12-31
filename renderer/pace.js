@@ -35,7 +35,9 @@
   //   expected   what an even pace would have used by now, 0 to 100
   //   elapsed    how much of the window has passed, 0 to 1
   //   points     percent - expected, rounded: above 0 is over the pace
-  //   state      'over' or 'under' by TOLERANCE points or more, else 'even'
+  //   state      'over' or 'under' by TOLERANCE points or more, else 'even':
+  //              by the difference as it is, not as it is said (2.6 points
+  //              over are said as three, and are on the pace)
   //   settled    whether enough of the window has passed to say where it leads
   //   projected  the percent it reaches by the reset going on as it has (it
   //              may be more than 100); null until settled
@@ -51,8 +53,9 @@
     const elapsed = passed / windowMs;
     const expected = elapsed * 100;
     // (half a point either way is a point, over as under)
-    const points = Math.sign(bar.percent - expected) * Math.round(Math.abs(bar.percent - expected)) || 0;
-    const state = points >= TOLERANCE ? 'over' : points <= -TOLERANCE ? 'under' : 'even';
+    const apart = bar.percent - expected;
+    const points = Math.sign(apart) * Math.round(Math.abs(apart)) || 0;
+    const state = apart >= TOLERANCE ? 'over' : apart <= -TOLERANCE ? 'under' : 'even';
     const settled = elapsed >= SETTLED;
     const projected = settled ? Math.round(bar.percent / elapsed) : null;
     let runsOutAt = null;
@@ -134,5 +137,15 @@
     return best;
   }
 
-  return { WINDOW_MS, TOLERANCE, NEAR, of, tone, holders, tightest };
+  // The one of these figures that most wants saying aloud: the most pressing
+  // (as tightest has it) of those at red, whether or not it is the one that
+  // binds first. Half an hour into five hours, 80% of them runs out soonest
+  // and is what the dial shows, in amber; a week at 92% and over its pace is
+  // the one at red. One that is held by another is at nothing. Returns null
+  // when none is at red.
+  function reddest(list) {
+    return tightest((list || []).filter((r) => r && !r.held && tone(r.percent, r.pace) === 'red'));
+  }
+
+  return { WINDOW_MS, TOLERANCE, NEAR, of, tone, holders, tightest, reddest };
 });
