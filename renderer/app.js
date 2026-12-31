@@ -441,8 +441,8 @@ function renderUsage(now) {
     setClass(v.el, classes('prov', hot && hot.usage === p.id && 'hot'));
     setText(v.name, p.name);
     // How old its figures are, once, after the plan, when any of them could
-    // not be refreshed: "Max 5x · as of 2:14 PM". (The oldest of those, which
-    // is how new they all are at the least.)
+    // not be refreshed: "Max 5x, as of 2:14 PM", with a dot between the two.
+    // (The oldest of those, which is how new they all are at the least.)
     const old = p.list.filter((r) => r.stale && r.asOf).map((r) => r.asOf);
     const plan = [p.plan, old.length && `as of ${fmtAsOf(Math.min(...old), now)}`].filter(Boolean).join(' \u00b7 ');
     setText(v.plan, plan);
