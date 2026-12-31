@@ -489,7 +489,8 @@ function renderList(now) {
     if (!open || !expanded) r.up = null;
     else if (!r.up || r.up.ask !== open) r.up = { ask: open, since: now };
     // (answered from the keyboard, the keyboard stays on the session)
-    if (!open && r.acts.contains(document.activeElement)) r.row.focus({ preventScroll: true });
+    // (only from the keyboard: after a click the pointer has it, and it moves on)
+    if (!open && r.acts.contains(document.activeElement) && document.activeElement.matches(':focus-visible')) r.row.focus({ preventScroll: true });
     r.acts.hidden = !open;
     // the yes that holds from now on, when its agent has a rule to offer for it
     r.ever.hidden = !(open && s.wait.always);

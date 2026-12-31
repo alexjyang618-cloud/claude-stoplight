@@ -781,9 +781,6 @@ function applyCodex(id, event, payload, now, ask, replay) {
     dismissed.delete(id);
   }
   const known = sessions.get(id) || null;
-  // (one remembered from before the widget was last shut: what its history
-  // says over again is not news of it. codexFound puts it back.)
-  if (replay && known && !codexHistory.has(id) && !codexRestored.has(id)) codexRestored.set(id, { unreadAt: known.unreadAt, lastEvent: known.lastEvent });
   const before = replay ? null : statsLib.mark(known);
   const r = sessionLib.onEvent(known, event, payload, now, ask);
   if (!r) return null;
@@ -831,6 +828,12 @@ function codexTook(t, out, rec, { replay }) {
   if (out.limits) takeCodexLimits(out.limits, at);
   const id = codexLib.sessionOf(t.f);
   const own = codexLib.isSession(t.f);
+  // (one remembered from before the widget was last shut: what its own history
+  // says over again is not news of it. codexFound puts it back.)
+  if (replay && own && (out.events || []).length && !codexHistory.has(id) && !codexRestored.has(id)) {
+    const known = sessions.get(id);
+    if (known) codexRestored.set(id, { unreadAt: known.unreadAt, lastEvent: known.lastEvent });
+  }
   for (const [event, payload] of out.events || []) {
     // its subagents that are still at work when its turn ends, as Claude Code lists them
     if (event === 'Stop' && own) {
@@ -901,6 +904,8 @@ function dropCodex(id, why) {
   noteEnded(id, gone, sessionLabels().get(id));
   sessions.delete(id);
   extras.delete(id);
+  codexRestored.delete(id);
+  codexHistory.delete(id);
   persistSessions();
   pushState();
 }
@@ -1039,7 +1044,10 @@ async function codexHook(event, payload, res) {
     const thread = typeof payload.agent_id === 'string' && payload.agent_id ? payload.agent_id.toLowerCase() : id;
     if (thread === id) codexWatch.know(id, payload.transcript_path);
     let t = codexWatch.thread(thread);
-    if (!t) await codexWatch.sync();
+    if (!t) {
+      codexWatch.expect(thread);
+      await codexWatch.sync();
+    }
     // the call it is about is the last thing in the file: read up to it
     await codexWatch.poll();
     t = codexWatch.thread(thread);

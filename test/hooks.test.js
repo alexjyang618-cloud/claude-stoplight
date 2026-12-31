@@ -170,7 +170,7 @@ test('no folder name can end the hook\'s line early or start another command', (
   }
   // names with something in them that a shell gives a meaning to: the path is
   // not written into the line at all
-  for (const ch of ['&', '^', '(', ')', '|', '<', '>', ';', ',', '=', '!', '%', '$', '`', '"']) {
+  for (const ch of ['&', '^', '(', ')', '|', '<', '>', ';', ',', '=', '!', '%', '$', '`', '"', '@', '\u201c', '\u201d', '\u201e']) {
     const line = at(`C:\\Users\\Tom${ch}Jerry\\.telltale`);
     assert.match(line, /^curl\.exe -s /, ch);
     assert.ok(!line.includes('Jerry'), ch);
