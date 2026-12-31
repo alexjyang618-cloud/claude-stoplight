@@ -511,11 +511,11 @@ function renderList(now) {
 
 // As many whole rows of sessions as the panel has room for; the rest are
 // scrolled to. The rows are counted from the lamp's end.
-const LIST_PAD = 8; // the list's own margin, above the first row and under the last
+const LIST_PAD = 8; // the margin above the first row and under the last (#sessions, in style.css)
 function fitList() {
   listEl.style.maxHeight = '';
   if (listEl.hidden) return;
-  const room = G.PANEL_H - (usageEl.hidden ? 0 : usageEl.offsetHeight) - 1;
+  const room = G.PANEL_H - (usageEl.hidden ? 0 : usageEl.offsetHeight) - 1 - 2 * LIST_PAD;
   if (listEl.scrollHeight <= room) return;
   const up = cfg.corner[0] === 'b';
   const all = listEl.scrollHeight;
@@ -523,9 +523,9 @@ function fitList() {
   for (const row of listEl.children) {
     // how far this one's far edge is from the lamp's end of the list
     const far = up ? all - row.offsetTop : row.offsetTop + row.offsetHeight;
-    if (far + LIST_PAD <= room && far > fits) fits = far;
+    if (far <= room && far > fits) fits = far;
   }
-  listEl.style.maxHeight = `${Math.max(G.CELL, fits + LIST_PAD)}px`;
+  listEl.style.maxHeight = `${Math.max(G.CELL, fits)}px`;
 }
 
 // Where in the list the panel is, when there is more of it than shows. Drawn

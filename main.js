@@ -6,7 +6,7 @@ const fs = require('fs');
 const path = require('path');
 const os = require('os');
 const G = require('./renderer/geometry.js'); // the opened widget's shape, shared with the page
-const { readJson, writeJson } = require('./lib/files');
+const { readJson, writeJson, bringOver } = require('./lib/files');
 const sessionLib = require('./lib/sessions');
 const registry = require('./lib/registry');
 const contextLib = require('./lib/context');
@@ -261,16 +261,9 @@ function loadConfig() {
 const BROUGHT_OVER = ['config.json', 'state.json', 'usage.json', 'activity.json', 'stats.json'];
 
 function moveIn() {
-  if (!OLD_DATA_DIR || fs.existsSync(CONFIG_PATH) || !fs.existsSync(path.join(OLD_DATA_DIR, 'config.json'))) return;
   try {
-    fs.mkdirSync(DATA_DIR, { recursive: true });
-    for (const name of BROUGHT_OVER) {
-      const from = path.join(OLD_DATA_DIR, name);
-      // (config.json last: with it here, this is not done again)
-      if (name !== 'config.json' && fs.existsSync(from)) fs.copyFileSync(from, path.join(DATA_DIR, name));
-    }
-    fs.copyFileSync(path.join(OLD_DATA_DIR, 'config.json'), CONFIG_PATH);
-    livenessLog(`brought the settings and the books over from ${OLD_DATA_DIR}`);
+    // (config.json is what says it has been done: lib/files.js)
+    if (bringOver(OLD_DATA_DIR, DATA_DIR, BROUGHT_OVER)) livenessLog(`brought the settings and the books over from ${OLD_DATA_DIR}`);
   } catch (err) {
     livenessLog(`could not bring the old files over (${err && err.message})`);
   }

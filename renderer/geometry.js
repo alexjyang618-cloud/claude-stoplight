@@ -22,7 +22,7 @@
   const PLATE_H = 196; // the most the plate can be; more than that is scrolled to
   const EDGE = 16; // from the panel's sides to whatever is in it
   const FOOT = 146; // the lamp's end of the panel, across: the state in a word, and the lamp
-  const CELL = 52; // a session, of which two go side by side
+  const CELL = 44; // how high a session is; two go side by side
   const LAMP_R = 20; // the lamp, opened
   const REST_R = 18; // and at rest
   const LAMP_INSET = 34; // the resting lamp's centre from the window's two near edges
