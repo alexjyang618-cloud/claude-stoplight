@@ -1,15 +1,13 @@
-const G = window.ClawdGeometry; // the widget's measurements, shared with main.js
-const Pace = window.ClawdPace; // how a usage figure stands against an even pace
+const G = window.WidgetGeometry; // the widget's measurements, shared with main.js
+const Pace = window.WidgetPace; // how a usage figure stands against an even pace
 
 const URGENT_MS = 5 * 60 * 1000; // red this long, the housing turns red too
-const SLEEPY_MS = 3 * 60 * 1000; // green this long, Clawd dozes off
-const SCENE_HOLD_MS = 1400; // a tool pose stays at least this long, so rapid tool calls don't flicker
 // A background command says nothing until it ends. One that has been running
-// this long (a dev server) no longer keeps Clawd up.
+// this long (a dev server) is no longer worth a word on its session's row.
 const BG_STALE_MS = 60 * 60 * 1000;
 // A usage figure this old is drawn dim, with its age in place of its reset
-// time. While Claude Code is replying in a terminal the figures arrive with
-// every reply, so only one that could not be refreshed gets this far.
+// time. While an agent is replying the figures arrive with every reply, so
+// only one that could not be refreshed gets this far.
 const USAGE_STALE_MS = 15 * 60 * 1000;
 // The panel opens once the pointer has rested on the lamp this long, so it
 // stays shut when the pointer merely crosses it, and shuts a moment after the
@@ -17,7 +15,8 @@ const USAGE_STALE_MS = 15 * 60 * 1000;
 const OPEN_DELAY_MS = 90;
 const CLOSE_DELAY_MS = 180;
 // The plate waits a little before it first appears, then follows the pointer
-// from one thing to the next at once, like a menu's submenus.
+// from one thing to the next at once, like a menu's submenus (unless the
+// pointer is on its way to the plate: see towardsPlate).
 const PLATE_OPEN_MS = 160;
 const PLATE_CLOSE_MS = 160;
 const NOTE_MS = 4000;
@@ -38,6 +37,8 @@ const root = $('root');
 const panel = $('panel');
 const usageEl = $('usage');
 const usageNone = $('usage-none');
+const scaleHead = $('scale-head');
+const needleEl = $('needle');
 const listEl = $('list');
 const listNone = $('list-none');
 const thumbEl = $('thumb');
@@ -48,29 +49,23 @@ const plate = $('plate');
 const restEl = $('rest');
 const wordEl = $('word');
 const lampEl = $('lamp');
-const clawdEl = document.querySelector('.clawd');
-const scenes = Object.fromEntries(
-  [...document.querySelectorAll('.scene')].map((el) => [el.id.replace('scene-', ''), el])
-);
 
 const LAMP_LABEL = {
-  off: 'No Claude sessions',
-  ready: 'Claude is ready',
-  working: 'Claude is working',
-  failed: 'Claude stopped on an error',
-  permission: 'Claude needs you',
+  off: 'No sessions',
+  ready: 'Ready',
+  working: 'Working',
+  failed: 'Stopped on an error',
+  permission: 'Needs you',
 };
 
-// from main: { lamp, sessions } (lib/sessions.js: view), most urgent first
-let data = { lamp: 'off', sessions: [] };
-// plan usage: { bars: [{ key, label, percent, resetsAt, asOf }] }
-let usage = { bars: [] };
-// recent activity: { ready, windows: [{ key, tokens, sessions, ... }] }
+// from main: { lamp, sessions, agents }: the sessions (lib/sessions.js: view),
+// most urgent first, and which agents are followed ('claude', 'codex')
+let data = { lamp: 'off', sessions: [], agents: [] };
+// plan usage: { providers: [{ id, name, plan, bars: [{ key, label, percent, resetsAt, asOf }] }] }
+let usage = { providers: [] };
+// recent activity: { ready, windows: [{ key, tokens, sessions, ... }], providers: { <agent>: the same of its own } }
 let activity = { ready: false, windows: [] };
 let cfg = { scale: 1, dimIdle: false, clickThroughIdle: false, corner: 'br' };
-// Sessions restored from disk can be hours old, which would put Clawd to sleep
-// the instant the widget launches. He wakes up on launch and dozes SLEEPY_MS later.
-const bootedAt = Date.now();
 
 // ------------------------------------------------------------------- wording
 
@@ -104,14 +99,6 @@ function fmtAt(t, now) {
   const d = new Date(t);
   const time = d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
   return d.toDateString() === new Date(now).toDateString() ? time : `${d.toLocaleDateString([], { weekday: 'short' })} ${time}`;
-}
-
-// "40m" / "3h" / "2d" since a figure was read
-function fmtAge(ms) {
-  const m = Math.floor(ms / MIN);
-  if (m < 60) return `${Math.max(1, m)}m`;
-  const h = Math.floor(m / 60);
-  return h < 48 ? `${h}h` : `${Math.floor(h / 24)}d`;
 }
 
 // 62M, 453M, 2B: three figures at most, and a decimal only below ten
@@ -156,7 +143,7 @@ function words(s) {
   return { doing: s.unread ? 'Finished' : 'Ready' };
 }
 
-// "$1.24", "$0.03", "$12": what Claude Code says a session has cost
+// "$1.24", "$0.03", "$12": what a session's agent says it has cost
 function fmtUsd(v) {
   return `$${v >= 100 ? Math.round(v) : v.toFixed(2)}`;
 }
@@ -166,11 +153,12 @@ function fmtDay(t) {
   return new Date(t).toLocaleDateString([], { day: 'numeric', month: 'short' });
 }
 
-// Claude Code's names for its permission modes, in words; null for the usual one
-const MODES = { plan: 'Plan', acceptEdits: 'Accepts edits', auto: 'Auto', dontAsk: 'Does not ask', bypassPermissions: 'Asks for nothing' };
+// The permission modes, by Claude Code's names for them (Codex's are put in
+// the same: lib/codex-sessions.js), in words; null for the usual one
+const MODES = { plan: 'Plan', acceptEdits: 'Accepts edits', auto: 'Auto', dontAsk: 'Refuses instead of asking', bypassPermissions: 'Allows everything' };
 
 // The state of them all in a word, and since when: the oldest wait, the
-// longest turn still running, or how long Claude has been ready.
+// longest turn still running, or how long it has been since anything changed.
 function summary() {
   const of = (state) => data.sessions.filter((s) => s.state === state);
   const first = (list) => Math.min(...list.map((s) => s.since));
@@ -184,10 +172,11 @@ function summary() {
   if (data.lamp === 'working') return { word: 'Working', since: first(of('working')) };
   if (data.lamp === 'ready') {
     const done = data.sessions.filter((s) => s.unread).length;
-    const word = done > 1 ? `${done} finished` : done ? 'Finished' : 'Ready';
+    // (the same word as beside the resting lamp, which this takes the place of)
+    const word = done > 1 ? `${done} done` : done ? 'Done' : 'Ready';
     return { word, since: last(data.sessions) };
   }
-  return { word: 'No sessions', since: null };
+  return { word: 'Idle', since: null };
 }
 
 // ----------------------------------------------------------------------- DOM
@@ -214,81 +203,168 @@ const classes = (...list) => list.filter(Boolean).join(' ');
 
 // --------------------------------------------------------------------- usage
 
-const GAUGES = ['session', 'weekly', 'model', 'spend'];
-const gauges = GAUGES.map((key) => {
-  const g = { key, row: el('div', 'gauge'), label: el('span', 'label'), scale: el('span', 'scale'), fill: el('span', 'fill'), over: el('span', 'over'), mark: el('span', 'mark'), val: el('span', 'val'), pace: el('span', 'pace'), rest: el('span', 'rest') };
+// Plan usage, on a scale: every limit of every agent on a track of its own, all
+// under one needle (scale.js says how, and why). Beside each track, three
+// figures: what has been used, how that stands against an even pace, and how
+// long until it resets.
+//
+// Whose a limit or a session is, is said by a mark: round for Claude's, square
+// for Codex's. (Not by a colour. Colour says how much attention something
+// wants, and nothing else.)
+const Scale = window.WidgetScale;
+const AGENTS = { claude: 'Claude', codex: 'Codex' };
+const agentName = (id) => (Object.hasOwn(AGENTS, id) ? AGENTS[id] : AGENTS.claude);
+const isSquare = (id) => id === 'codex';
+const SVG = 'http://www.w3.org/2000/svg';
+// As many of one agent's limits as the panel has room for. The plate beside
+// them has them all.
+const LIMITS_MAX = 4;
+const TRACK_H = 20;
+
+const limitsEl = $('limits');
+const provs = new Map(); // agent -> its part of the usage, and the pieces of it
+
+function makeProv(id) {
+  const v = { id, el: el('div', 'prov'), who: el('div', 'who'), name: el('span', 'pname'), plan: el('span', 'plan'), limits: new Map(), sig: '' };
+  v.el.dataset.id = id;
+  v.el.setAttribute('role', 'group');
+  v.el.tabIndex = 0; // (its plate is for the keyboard too)
+  const mark = el('i');
+  mark.setAttribute('aria-hidden', 'true');
+  v.who.append(mark, v.name, v.plan);
+  v.el.append(v.who);
+  return v;
+}
+
+function makeLimit() {
+  const g = { row: el('div', 'limit'), label: el('span', 'label'), track: document.createElementNS(SVG, 'svg'), val: el('span', 'val'), pace: el('span', 'pace'), rest: el('span', 'rest'), drawn: '' };
   g.row.setAttribute('role', 'meter');
   g.row.setAttribute('aria-valuemin', '0');
   g.row.setAttribute('aria-valuemax', '100');
-  g.scale.append(g.fill, g.over, g.mark);
-  g.row.append(g.label, g.scale, g.val, g.pace, g.rest);
-  usageEl.append(g.row);
+  g.track.setAttribute('class', 'track');
+  g.track.setAttribute('viewBox', `0 0 ${Scale.ZONE} ${TRACK_H}`);
+  g.track.setAttribute('aria-hidden', 'true');
+  g.row.append(g.label, g.track, g.val, g.pace, g.rest);
   return g;
-});
+}
 
-// Each figure as it stands now, for the panel and the plate.
-function readings(now) {
-  const byKey = new Map((usage.bars || []).map((b) => [b.key, b]));
-  return GAUGES.map((key) => byKey.get(key))
-    .filter(Boolean)
-    .map((b) => {
-      // a window that has reset since it was read starts again from nothing
-      const rolled = Boolean(b.resetsAt && now >= b.resetsAt);
-      return {
-        key: b.key,
-        label: b.label,
-        percent: rolled ? 0 : b.percent,
-        resetsAt: rolled ? null : b.resetsAt,
-        asOf: b.asOf || 0,
-        stale: !rolled && now - (b.asOf || 0) >= USAGE_STALE_MS,
-        // (a spend limit says what has been spent, and of how much)
-        spent: !rolled && Number.isFinite(b.usedUsd) && Number.isFinite(b.limitUsd) ? `${fmtUsd(b.usedUsd)} of ${fmtUsd(b.limitUsd)}` : '',
-        pace: rolled ? null : Pace.of(b, now),
-      };
-    });
+// Each figure of one agent as it stands now, for the panel and the plate.
+function readings(bars, now) {
+  return (bars || []).map((b) => {
+    // a window that has reset since it was read starts again from nothing
+    const rolled = Boolean(b.resetsAt && now >= b.resetsAt);
+    const pace = rolled ? null : Pace.of(b, now);
+    return {
+      key: b.key,
+      label: b.label,
+      title: b.title || '', // (in full, where there is room for it)
+      percent: rolled ? 0 : b.percent,
+      resetsAt: rolled ? null : b.resetsAt,
+      asOf: b.asOf || 0,
+      stale: !rolled && now - (b.asOf || 0) >= USAGE_STALE_MS,
+      // (a spend limit says what has been spent, and of how much)
+      spent: !rolled && Number.isFinite(b.usedUsd) && Number.isFinite(b.limitUsd) ? `${fmtUsd(b.usedUsd)} of ${fmtUsd(b.limitUsd)}` : '',
+      pace,
+      // how much of its window has passed, and how many parts the window is in
+      elapsed: pace ? pace.expected / 100 : rolled ? 0 : null,
+      parts: Scale.partsFor(b.windowMs > 0 ? b.windowMs : Pace.WINDOW_MS[b.key] || 0),
+    };
+  });
+}
+
+// The agents that have figures, each with them: [{ id, name, plan, list }].
+function usageNow(now) {
+  return (usage.providers || []).map((p) => ({ id: p.id, name: p.name || agentName(p.id), plan: p.plan || '', list: readings(p.bars, now) })).filter((p) => p.list.length);
+}
+
+// "40m", "3h", "2d": how long, in the room there is for it
+function fmtShort(ms) {
+  const m = Math.max(1, Math.ceil(ms / MIN));
+  if (m < 60) return `${m}m`;
+  const h = Math.floor(m / 60);
+  return h < 48 ? `${h}h` : `${Math.floor(h / 24)}d`;
 }
 
 // Against an even pace: a figure (+18% is 18% over it), its colour, and where it
 // leads.
 function paceWords(r, now) {
   const { pace } = r;
+  // (in a line: what has been spent, how old the figure is, where it leads, when it resets)
   const more = [];
   if (r.spent) more.push(r.spent);
   if (r.stale) more.push(`As of ${fmtAt(r.asOf, now)}`);
   if (pace && pace.runsOutAt) more.push(`Runs out in ${fmtUntil(pace.runsOutAt, now)}`);
-  more.push(r.resetsAt ? `Resets ${fmtAt(r.resetsAt, now)}` : 'Not begun');
+  if (r.resetsAt) more.push(`Resets ${fmtAt(r.resetsAt, now)}`);
+  // (a window with nothing used and no end is one that has yet to start)
+  else if (!r.percent && !r.spent) more.push('Not begun');
   const short = !pace ? '' : pace.state === 'even' ? '\u00b10%' : `${pace.state === 'over' ? '+' : '\u2212'}${Math.abs(pace.points)}%`;
   const said = !pace ? '' : pace.state === 'even' ? 'on an even pace' : `${Math.abs(pace.points)}% ${pace.state} an even pace`;
   return { short, said, cls: classes('pace', r.percent >= RED_PERCENT ? 'red' : pace && pace.state), more };
 }
 
+// What would bring figures, when there are none: only a terminal session of
+// Claude Code reports its usage (lib/usage.js), so the hint must not promise
+// any from a reply in the Claude app. Codex writes its down with every reply.
+function usageHint() {
+  const on = data.agents || [];
+  if (on.length > 1) return 'Usage appears with the next reply';
+  if (on[0] === 'codex') return 'Usage appears when Codex next replies';
+  return on.length ? 'Usage appears when Claude replies in a terminal' : '';
+}
+
 function renderUsage(now) {
-  const list = readings(now);
-  usageNone.hidden = list.length > 0;
-  for (const g of gauges) {
-    const r = list.find((x) => x.key === g.key);
-    g.row.hidden = !r;
-    if (!r) continue;
-    const over = Boolean(r.pace && r.pace.state === 'over');
-    const w = paceWords(r, now);
-    const near = r.percent >= RED_PERCENT ? 'gone-red' : r.percent >= AMBER_PERCENT && over ? 'near' : '';
-    setClass(g.row, classes('gauge', near, r.stale && 'stale'));
-    setText(g.label, r.label);
-    setText(g.val, `${r.percent}%`);
-    setText(g.rest, r.stale ? `${fmtAge(now - r.asOf)} ago` : r.resetsAt ? fmtUntil(r.resetsAt, now) : '');
-    g.fill.style.width = `${Math.min(100, r.percent)}%`;
-    g.over.hidden = !over;
-    if (over) {
-      g.over.style.left = `${r.pace.expected}%`;
-      g.over.style.width = `${Math.min(100, r.percent) - r.pace.expected}%`;
+  const all = usageNow(now);
+  setText(usageNone, usageHint());
+  usageNone.hidden = all.length > 0 || !usageNone.textContent;
+  scaleHead.hidden = needleEl.hidden = limitsEl.hidden = !all.length;
+  usageEl.hidden = !all.length && usageNone.hidden;
+  all.forEach((p, i) => {
+    let v = provs.get(p.id);
+    if (!v) provs.set(p.id, (v = makeProv(p.id)));
+    if (limitsEl.children[i] !== v.el) limitsEl.insertBefore(v.el, limitsEl.children[i] || null);
+    const list = p.list.slice(0, LIMITS_MAX);
+    setClass(v.el, classes('prov', hot && hot.usage === p.id && 'hot'));
+    setClass(v.who, classes('who', isSquare(p.id) && 'sq'));
+    setText(v.name, p.name);
+    // (the plan goes under the name, where a second limit gives it a line)
+    setText(v.plan, list.length > 1 ? p.plan : '');
+    v.who.style.gridRow = `1 / span ${list.length}`;
+    v.el.setAttribute('aria-label', `${p.name} usage${p.plan ? `, ${p.plan}` : ''}`);
+    const sig = list.map((r) => r.key).join();
+    if (sig !== v.sig) {
+      v.sig = sig;
+      v.limits = new Map(list.map((r) => [r.key, makeLimit()]));
+      v.el.replaceChildren(v.who, ...[...v.limits.values()].map((g) => g.row));
     }
-    setText(g.pace, w.short);
-    setClass(g.pace, w.cls);
-    g.mark.hidden = !r.pace;
-    if (r.pace) g.mark.style.left = `round(${r.pace.expected}%, 1px)`;
-    g.row.setAttribute('aria-label', `${r.label} usage`);
-    g.row.setAttribute('aria-valuenow', String(r.percent));
-    g.row.setAttribute('aria-valuetext', classes(`${r.percent}%`, w.said));
+    for (const r of list) {
+      const g = v.limits.get(r.key);
+      const over = Boolean(r.pace && r.pace.state === 'over');
+      const w = paceWords(r, now);
+      const near = r.percent >= RED_PERCENT ? 'gone-red' : r.percent >= AMBER_PERCENT && over ? 'near' : '';
+      setClass(g.row, classes('limit', near, r.stale && 'stale'));
+      setText(g.label, r.label);
+      setText(g.val, `${r.percent}%`);
+      setText(g.pace, w.short || '\u2013');
+      setClass(g.pace, w.cls);
+      // (when it resets is known however old the figure is: its age is on the plate)
+      setText(g.rest, r.resetsAt ? fmtShort(r.resetsAt - now) : '\u2013');
+      // (drawn again only when it would come out differently: to the pixel)
+      // (one that reads as on its pace is drawn on it, and not a pixel to either side)
+      const used = r.pace && r.pace.state === 'even' ? r.elapsed : r.percent / 100;
+      const drawn = `${Math.round(used * Scale.LENGTH)}:${r.elapsed === null ? '' : Math.round(r.elapsed * Scale.LENGTH)}:${r.parts}`;
+      if (drawn !== g.drawn) {
+        g.drawn = drawn;
+        g.track.innerHTML = Scale.draw({ used, elapsed: r.elapsed, parts: r.parts }, TRACK_H);
+      }
+      g.row.setAttribute('aria-label', `${p.name} ${r.title || r.label} usage`);
+      g.row.setAttribute('aria-valuenow', String(r.percent));
+      g.row.setAttribute('aria-valuetext', [`${r.percent}%`, w.said, ...w.more].filter(Boolean).join(', '));
+    }
+  });
+  for (const [id, v] of provs) {
+    if (all.some((p) => p.id === id)) continue;
+    v.el.remove();
+    provs.delete(id);
   }
 }
 
@@ -317,18 +393,18 @@ function makeRow(id) {
       // `up` is the request the buttons were drawn for, and since when
       if (!r.up || now - r.up.since < ARM_MS) return;
       quietUntil = now + SETTLE_MS;
-      window.stoplight.answer(r.up.ask, e.target !== r.no, e.target === r.ever);
+      window.telltale.answer(r.up.ask, e.target !== r.no, e.target === r.ever);
       return;
     }
     if (gone.has(id)) {
       gone.delete(id);
-      window.stoplight.restore(id);
-    } else if (e.target === r.drop) window.stoplight.remove(id);
-    else window.stoplight.focusSession(id);
+      window.telltale.restore(id);
+    } else if (e.target === r.drop) window.telltale.remove(id);
+    else window.telltale.focusSession(id);
   });
   r.row.addEventListener('contextmenu', (e) => {
     e.preventDefault();
-    if (!gone.has(id)) window.stoplight.sessionMenu(id);
+    if (!gone.has(id)) window.telltale.sessionMenu(id);
   });
   return r;
 }
@@ -338,16 +414,23 @@ let quietUntil = 0; // see SETTLE_MS
 // Sessions taken off while the panel is open: id -> its name. Each leaves its
 // row behind, saying so, until the panel shuts.
 const gone = new Map();
-window.stoplight.onRemoved(({ id, label }) => {
+window.telltale.onRemoved(({ id, label }) => {
   if (expanded) gone.set(id, label);
 });
 
 // Something to say on a session's row for a few seconds.
 const notes = new Map(); // session id -> { text, until }
-window.stoplight.onNote(({ id, text }) => {
+window.telltale.onNote(({ id, text }) => {
   notes.set(id, { text, until: Date.now() + NOTE_MS });
   render();
 });
+
+// The list at the lamp's end, where the most urgent is: where it opens, and
+// where it goes back to when the panel shuts. (From a bottom corner the rows
+// run upwards, and the browser may count their scrolling from either end.)
+function toLampEnd() {
+  listEl.scrollTop = cfg.corner[0] === 'b' ? listEl.scrollHeight : 0;
+}
 
 function renderList(now) {
   const byId = new Map(data.sessions.map((s) => [s.id, s]));
@@ -357,9 +440,9 @@ function renderList(now) {
   }
   for (const [id, note] of notes) if (now >= note.until) notes.delete(id);
   // Most urgent first, but not while the pointer or the keyboard is on the
-  // list: a row must not change places as it is about to be clicked. A new one
-  // goes to the far end till then.
-  // (a row moved in the list would also drop the keyboard it has)
+  // list: a session must not change places as it is about to be clicked. A new
+  // one goes to the far end till then.
+  // (one moved in the list would also drop the keyboard it has)
   if ((hot && hot.id) || gone.size || listEl.contains(document.activeElement)) order = order.filter((id) => byId.has(id)).concat([...byId.keys()].filter((id) => !order.includes(id)));
   else order = [...byId.keys()];
 
@@ -369,6 +452,7 @@ function renderList(now) {
     if (!r) rows.set(id, (r = makeRow(id)));
     if (s.gone) {
       setClass(r.row, classes('row', 'gone', isHot(id) && 'hot'));
+      setClass(r.dot, 'dot');
       setText(r.name, s.label);
       setText(r.time, '');
       setText(r.doing, 'Removed. Click to undo');
@@ -382,21 +466,36 @@ function renderList(now) {
     if (notes.has(id)) Object.assign(w, { doing: notes.get(id).text, count: '' });
     const ask = w.ask ? unbroken(w.ask) : '';
     const state = s.wait ? 'permission' : s.failure && s.unread ? 'failed' : s.state;
-    setClass(r.row, classes('row', `is-${state}`, s.unread && 'unread', isHot(id) && 'hot'));
+    // one that is waiting on the user has the whole width, for what it asks
+    setClass(r.row, classes('row', `is-${state}`, s.wait && 'asks', s.unread && 'unread', isHot(id) && 'hot'));
+    setClass(r.dot, classes('dot', isSquare(s.provider) && 'sq'));
+    // (whose it is, which is the mark's shape, in words: with one agent followed there is nothing to tell apart)
+    if ((data.agents || []).length > 1) {
+      r.dot.setAttribute('role', 'img');
+      r.dot.setAttribute('aria-label', agentName(s.provider));
+    } else {
+      r.dot.removeAttribute('role');
+      r.dot.removeAttribute('aria-label');
+    }
     setText(r.name, s.label);
     setText(r.time, fmtDur(now - s.since));
     setText(r.doing, w.doing);
     // a context nearly full is worth a word before it is compacted
-    setText(r.count, w.count || (s.context && s.context.percent >= FULL_PERCENT ? `${s.context.percent}% full` : ''));
+    setText(r.count, w.count || (s.context && s.context.percent >= FULL_PERCENT ? `Context ${s.context.percent}%` : ''));
     r.ask.hidden = !ask;
     setText(r.ask, ask);
     // it can be answered here, if all of it can be read here
     const open = s.wait && s.wait.ask && !s.wait.more ? s.wait.ask : null;
     if (!open || !expanded) r.up = null;
     else if (!r.up || r.up.ask !== open) r.up = { ask: open, since: now };
+    // (answered from the keyboard, the keyboard stays on the session)
+    // (only from the keyboard: after a click the pointer has it, and it moves on)
+    if (!open && r.acts.contains(document.activeElement) && document.activeElement.matches(':focus-visible')) r.row.focus({ preventScroll: true });
     r.acts.hidden = !open;
-    // the yes that holds from now on, when Claude Code has a rule to offer for it
+    // the yes that holds from now on, when its agent has a rule to offer for it
     r.ever.hidden = !(open && s.wait.always);
+    if (open && s.wait.always) r.ever.setAttribute('aria-description', String(s.wait.always.text || s.wait.always));
+    else r.ever.removeAttribute('aria-description');
     if (listEl.children[i] !== r.row) listEl.insertBefore(r.row, listEl.children[i] || null);
   });
   for (const [id, r] of rows) {
@@ -406,38 +505,55 @@ function renderList(now) {
   }
   listEl.hidden = !order.length;
   listNone.hidden = order.length > 0;
-  // as many whole rows as there is room for; the rest are scrolled to
-  const room = G.PANEL_H - usageEl.offsetHeight - G.FOOT - 2;
-  let tall = 0;
-  for (const row of listEl.children) {
-    if (tall && tall + row.offsetHeight > room) break;
-    tall += row.offsetHeight;
-  }
-  listEl.style.maxHeight = `${tall + 2}px`; // (its two rules)
-  // A button that has moved since it was last drawn (a row above it has gone,
-  // or changed its height) is one the pointer did not go to: it has to be in
-  // sight, where it now is, for a moment before it takes an answer.
+  fitList();
+  // A button that has moved since it was last drawn (a session before it has
+  // gone, or changed its size) is one the pointer did not go to: it has to be
+  // in sight, where it now is, for a moment before it takes an answer.
   for (const r of rows.values()) {
     if (!r.up) continue;
-    const at = Math.round(r.yes.getBoundingClientRect().top);
+    const box = r.yes.getBoundingClientRect();
+    const at = `${Math.round(box.left)},${Math.round(box.top)}`;
     if (r.up.at !== undefined && r.up.at !== at) r.up.since = now;
     r.up.at = at;
   }
   // shut, it goes back to the lamp's end, so it always opens on the most urgent
-  if (!expanded) listEl.scrollTop = 0;
+  if (!expanded) toLampEnd();
   drawThumb();
 }
 
+// As many whole rows of sessions as the panel has room for; the rest are
+// scrolled to. The rows are counted from the lamp's end.
+const LIST_PAD = 8; // the margin above the first row and under the last (#sessions, in style.css)
+function fitList() {
+  if (listEl.hidden) return;
+  const room = G.PANEL_H - (usageEl.hidden ? 0 : usageEl.offsetHeight) - 1 - 2 * LIST_PAD;
+  const up = cfg.corner[0] === 'b';
+  // (measured as the list stands, never by letting it out to its full height
+  // first: that would put it back at its start, wherever it had been scrolled to)
+  const box = listEl.clientHeight;
+  let all = 0;
+  let fits = 0;
+  for (const row of listEl.children) {
+    // how far this one's far edge is from the lamp's end of the list
+    const far = up ? box - row.offsetTop : row.offsetTop + row.offsetHeight;
+    if (far > all) all = far;
+    if (far <= room && far > fits) fits = far;
+  }
+  const most = all <= room ? '' : `${Math.max(G.CELL, fits)}px`;
+  if (listEl.style.maxHeight !== most) listEl.style.maxHeight = most;
+}
+
 // Where in the list the panel is, when there is more of it than shows. Drawn
-// over the edge of the rows rather than beside them, so they keep their width.
+// over the edge of the sessions rather than beside them, so they keep their
+// width.
 function drawThumb() {
   const { scrollHeight: all, clientHeight: part, scrollTop } = listEl;
   thumbEl.hidden = listEl.hidden || all <= part + 1;
   if (thumbEl.hidden) return;
-  // (a list that runs upwards counts its scrolling down from nothing)
-  const past = cfg.corner[0] === 'b' ? all - part + scrollTop : scrollTop;
-  thumbEl.style.top = `${listEl.offsetTop + 1 + (past / all) * part}px`;
-  thumbEl.style.height = `${(part / all) * part}px`;
+  // (a list that runs upwards may count its scrolling down from nothing)
+  const past = scrollTop < 0 ? all - part + scrollTop : scrollTop;
+  thumbEl.style.top = `${listEl.offsetTop + 2 + (past / all) * (part - 4)}px`;
+  thumbEl.style.height = `${(part / all) * (part - 4)}px`;
 }
 
 // Finished turns are marked until they have been in view for a moment. One
@@ -458,9 +574,9 @@ listEl.addEventListener('scroll', () => {
   const now = Date.now();
   watchSeen(now);
   drawThumb();
-  // another row is under the pointer now, and the buttons have moved with theirs
+  // another session is under the pointer now, and the buttons have moved with theirs
   for (const r of rows.values()) if (r.up) Object.assign(r.up, { since: now, at: undefined });
-  if (pointer) pointAt(pointer.x, pointer.y);
+  if (pointer) pointAt(pointer.x, pointer.y, true);
   if (shown) renderPlate(now);
 });
 
@@ -468,14 +584,14 @@ function reportSeen() {
   const now = Date.now();
   const ids = [...inView].filter(([, since]) => now - since >= SEEN_MS).map(([id]) => id);
   inView.clear();
-  if (ids.length) window.stoplight.seen(ids);
+  if (ids.length) window.telltale.seen(ids);
 }
 
 // ----------------------------------------------------------------- the plate
 
-// What the pointer (or the keyboard) is on: { id } for a session's row,
-// { usage: true } for the usage figures, { foot: true } for the state in the
-// foot, or null.
+// What the pointer (or the keyboard) is on: { id } for a session, { usage } for
+// an agent's usage figures (which agent's), { foot: true } for the state at the
+// lamp's end, or null.
 let hot = null;
 let shown = null; // what the plate is showing, the same way
 let plateTimer = null;
@@ -487,7 +603,7 @@ function setHot(next) {
   if (same(hot, next)) return;
   hot = next;
   for (const [id, r] of rows) r.row.classList.toggle('hot', isHot(id));
-  usageEl.classList.toggle('hot', Boolean(hot && hot.usage));
+  for (const [id, v] of provs) v.el.classList.toggle('hot', Boolean(hot && hot.usage === id));
   footEl.classList.toggle('hot', Boolean(hot && hot.foot));
   clearTimeout(plateTimer);
   if (hot && shown) show(hot);
@@ -500,7 +616,7 @@ function show(what) {
   shown = what && expanded ? what : null;
   renderPlate(Date.now());
   // (what the last one was scrolled to says nothing of this one)
-  if (!same(was, shown)) plate.scrollTop = 0;
+  if (!same(was, shown)) for (const column of plate.children) column.scrollTop = 0;
   reportLive();
 }
 
@@ -514,15 +630,27 @@ function item(top, right, sub, cls) {
   return e;
 }
 
-function section(...children) {
-  const s = el('section');
-  s.append(...children.filter(Boolean));
+// The plate is in columns, each a matter of its own; and a column is in parts.
+// (One with nothing in it is no column.)
+function column(cls, ...parts) {
+  const list = parts.filter(Boolean);
+  if (!list.length) return null;
+  const s = el('section', cls);
+  s.append(...list);
   return s;
 }
 
+function part(...children) {
+  const list = children.filter(Boolean);
+  if (!list.length) return null;
+  const p = el('div', 'part');
+  p.append(...list);
+  return p;
+}
+
 // a line that says what the lines under it are, with a figure at its far end
-function head(text, right) {
-  const e = el('div', 'head');
+function head(text, right, cls) {
+  const e = el('div', classes('head', cls));
   e.append(el('span', '', text));
   if (right) e.append(el('span', '', right));
   return e;
@@ -541,63 +669,77 @@ function figures(pairs) {
   return table;
 }
 
+// Over a session: what it is asking, or was asked and said; what it and its
+// subagents are doing; and the session in figures.
 function sessionPlate(s, now) {
-  const out = [];
   const r = rows.get(s.id);
   const w = words(s);
-  // What the yes that holds from now on would add: first, and all of it, so
-  // that it is in sight, to its last word, whenever its button is.
-  if (s.wait && s.wait.always && !s.wait.more) out.push(section(head('Always allow'), el('div', 'whole', unbroken(s.wait.always))));
-  // what it is asking for: which tool and whose, when the row had no room for
-  // all of that, and then all of it, when there is more than the row shows
-  if (s.wait && r && r.doing.scrollWidth > r.doing.clientWidth) out.push(section(el('div', 'full', w.doing)));
-  const full = s.wait && (s.wait.full || s.wait.subject);
-  if (s.wait && r && (s.wait.more || (full && (full !== s.wait.subject || r.ask.scrollHeight > r.ask.clientHeight + 1)))) {
-    // (why it has no buttons comes first: the rest may run to pages)
-    out.push(section(s.wait.more && el('div', 'note', 'Too long to show in full. Answer it in its own window.'), full && el('div', 'whole', unbroken(full))));
+  const first = [];
+  if (s.wait) {
+    // What the yes that holds from now on would add: first, and all of it, so
+    // that it is in sight, to its last word, whenever its button is.
+    if (s.wait.always && !s.wait.more) first.push(part(head('Always allow'), el('div', 'whole', unbroken(s.wait.always))));
+    // what it is asking for: which tool and whose, when its row had no room
+    // for all of that, and then all of it
+    const full = s.wait.full || s.wait.subject;
+    first.push(
+      part(
+        head(w.doing),
+        // (why a request has no buttons comes first: the rest may run to pages)
+        s.wait.more && el('div', 'note', 'Too long to show in full. Answer it in its own window.'),
+        !s.wait.ask && !s.wait.more && s.wait.kind === 'permission' && s.provider === 'codex' && el('div', 'note', 'Codex is asking in its own window.'),
+        full && el('div', 'whole', unbroken(full))
+      )
+    );
+  } else {
+    // what it was asked, and how it answered: what tells one session from the next
+    if (s.asked) first.push(part(head('You asked'), el('div', 'full few', s.asked)));
+    if (s.said && s.state === 'ready' && !s.failure) first.push(part(head(`${agentName(s.provider)} said`, s.turnMs >= MIN ? `after ${fmtDur(s.turnMs)}` : ''), el('div', 'full few', s.said)));
+    if (s.failure) first.push(part(head('Stopped'), el('div', 'full', `The turn ended in an error: ${s.failure}.`)));
   }
+  const doing = [];
+  if (s.wait && s.asked) doing.push(part(head('You asked'), el('div', 'full few', s.asked)));
   // the call it is on, in full, and how long that has taken
   if (!s.wait && s.state === 'working' && !s.compacting && s.tool && !(s.stopped && s.agents.length)) {
-    out.push(section(item(s.tool, s.toolSince ? fmtDur(now - s.toolSince) : ''), s.subject && el('div', 'full sub', unbroken(s.subject))));
+    doing.push(part(item(s.tool, s.toolSince ? fmtDur(now - s.toolSince) : ''), s.subject && el('div', 'full sub', unbroken(s.subject))));
   }
   if (s.agents.length) {
-    const most = 6;
+    const most = 5;
     const list = s.agents.slice(0, most).map((a) => {
-      const doing = a.waiting ? 'Needs you' : call(a.tool, a.subject) || 'Thinking';
-      return item(a.what || a.type, fmtDur(now - a.since), a.what && !a.waiting ? `${a.type} \u00b7 ${doing}` : doing, a.waiting ? 'waiting' : '');
+      const what = a.waiting ? 'Needs you' : call(a.tool, a.subject) || 'Thinking';
+      return item(a.what || a.type, fmtDur(now - a.since), a.what && !a.waiting ? `${a.type} \u00b7 ${what}` : what, a.waiting ? 'waiting' : '');
     });
     if (s.agents.length > most) list.push(el('div', 'item note', `and ${s.agents.length - most} more`));
-    out.push(section(...list));
+    doing.push(part(...list));
   }
-  // what it was asked, and how it answered: what tells one session from the next
-  if (s.asked) out.push(section(head('You asked'), el('div', 'full few', s.asked)));
-  if (s.said && s.state === 'ready' && !s.failure) {
-    out.push(section(head('Claude said', s.turnMs >= MIN ? `after ${fmtDur(s.turnMs)}` : ''), el('div', 'full few', s.said)));
-  }
+  if (s.bg) doing.push(part(head('In the background'), ...s.bg.slice(0, 4).map((b) => el('div', 'full few', unbroken(b)))));
+  // the session in figures: what there are any of
+  const about = [];
   const c = s.context;
+  let model = null;
   if (c && (c.model || c.tokens || c.percent !== null)) {
     const known = c.percent !== null && c.percent !== undefined;
-    const e = item(c.model || 'Context', known ? `${c.percent}% full` : c.tokens ? `${fmtTokens(c.tokens)} tokens` : '');
+    model = item(c.model || 'Context', known ? `Context ${c.percent}%` : c.tokens ? `${fmtTokens(c.tokens)} tokens` : '');
     if (known) {
       const scale = el('div', 'scale');
       const fill = el('span', 'fill');
       fill.style.width = `${c.percent}%`;
       scale.append(fill);
-      e.append(scale);
+      model.append(scale);
     }
-    out.push(section(e));
   }
-  // the session in figures: what there are any of
-  const about = [];
   if (s.tokens) about.push(['Tokens', fmtTokens(s.tokens)]);
   if (Number.isFinite(s.cost) && s.cost > 0) about.push(['Cost', fmtUsd(s.cost)]);
   if (s.added || s.removed) about.push(['Lines', `+${s.added || 0} \u2212${s.removed || 0}`]);
   if (s.mode && Object.hasOwn(MODES, s.mode)) about.push(['Mode', MODES[s.mode]]);
   if (s.branch) about.push(['Branch', s.branch]);
-  if (about.length) out.push(section(figures(about)));
-  if (s.bg) out.push(section(head('In the background'), ...s.bg.slice(0, 5).map((b) => el('div', 'full', unbroken(b)))));
-  out.push(section(el('div', 'note full', s.cwd || 'Folder not known')));
-  return out;
+  // (which of the two it is, in a word: on its row only its mark says so)
+  if ((data.agents || []).length > 1) about.unshift(['Agent', agentName(s.provider)]);
+  return [
+    column('wide', ...first),
+    column('', ...doing),
+    column('', part(model), part(figures(about)), part(el('div', 'note full few', s.cwd || 'Folder not known'))),
+  ];
 }
 
 const SPANS = { '24h': '24 hours', '7d': '7 days', '30d': '30 days' };
@@ -618,24 +760,22 @@ function dayBars(days) {
   });
   const axis = el('div', 'axis');
   axis.append(el('span', '', fmtDay(days[0].at)), el('span', '', 'Today'));
-  return section(head('Tokens a day', `${fmtTokens(most)} at most`), bars, axis);
+  return part(head('Tokens a day', `${fmtTokens(most)} at most`), bars, axis);
 }
 
-function usagePlate(now) {
-  const out = [];
-  const list = readings(now);
-  if (list.length) {
-    out.push(
-      section(
-        ...list.map((r) => {
-          const w = paceWords(r, now);
-          const e = item(r.label, w.short, w.more);
-          if (w.short) e.querySelector('.top > :last-child').className = w.cls;
-          return e;
-        })
-      )
-    );
-  }
+// Over an agent's figures: each in words, what its sessions have used, and the
+// last fortnight day by day.
+function usagePlate(now, id) {
+  const p = usageNow(now).find((x) => x.id === id);
+  if (!p) return [];
+  // its own tokens and sessions; with one agent followed, those are all there are
+  const mine = (activity.ready && activity.providers && activity.providers[id]) || ((data.agents || []).length > 1 ? {} : activity);
+  const limits = p.list.map((r) => {
+    const w = paceWords(r, now);
+    const e = item(`${r.title || r.label} \u00b7 ${r.percent}%`, w.said ? w.said.replace(/ an even pace$/, ' pace').replace(/^on an even pace$/, 'on pace') : '', w.more);
+    if (w.said) e.querySelector('.top > :last-child').className = w.cls;
+    return e;
+  });
   const table = el('table');
   const hd = el('thead');
   const hr = el('tr');
@@ -643,33 +783,31 @@ function usagePlate(now) {
   hd.append(hr);
   const body = el('tbody');
   for (const [key, name] of Object.entries(SPANS)) {
-    const w = activity.ready ? (activity.windows || []).find((x) => x.key === key) : null;
+    const w = activity.ready ? (mine.windows || []).find((x) => x.key === key) : null;
     const tr = el('tr');
     tr.append(el('th', '', name), el('td', '', w ? fmtTokens(w.tokens) : '\u2013'), el('td', '', w ? String(w.sessions) : '\u2013'));
     body.append(tr);
   }
   table.append(hd, body);
-  out.push(section(table));
-  if (activity.ready && Array.isArray(activity.days) && activity.days.length) out.push(dayBars(activity.days));
   // which models the week's tokens went to, when it was more than one
-  const models = (activity.ready && activity.models) || [];
-  if (models.length > 1) {
-    const all = models.reduce((sum, m) => sum + m.tokens, 0);
-    out.push(section(head('By model, 7 days'), figures(models.map((m) => [m.name, fmtTokens(m.tokens), `${Math.round((m.tokens / all) * 100)}%`]))));
-  }
-  return out.filter(Boolean);
+  const models = (activity.ready && mine.models) || [];
+  const all = models.reduce((sum, m) => sum + m.tokens, 0);
+  return [
+    column('wide', part(head(p.name, p.plan, 'strong')), part(...limits)),
+    column('', part(table), models.length > 1 && part(head('By model, 7 days'), figures(models.map((m) => [m.name, fmtTokens(m.tokens), `${Math.round((m.tokens / all) * 100)}%`])))),
+    column('', activity.ready && Array.isArray(mine.days) && mine.days.length ? dayBars(mine.days) : null),
+  ];
 }
 
-// The day's work, beside the state in the foot: what Claude finished, how long
-// it worked, how often it waited for the user; the week; and where the week's
-// tokens went.
+// The day's work, over the state at the lamp's end: the turns finished, how
+// long they took, how often the user was waited for; the week; and where the
+// week's tokens went.
 function todayPlate() {
-  const out = [];
   const work = activity.work || { today: {}, week: {} };
   const rowsOf = (d, tokens) => {
     const list = [
       ['Turns finished', String(d.turns || 0)],
-      ['Claude worked', d.workMs >= MIN ? fmtDur(d.workMs) : d.workMs ? '<1m' : '\u2013'],
+      ['Time worked', d.workMs >= MIN ? fmtDur(d.workMs) : d.workMs ? '<1m' : '\u2013'],
     ];
     if (d.waits) list.push(['Waited for you', `${d.waits} \u00d7 ${fmtClock(d.waitMs / d.waits)}`]);
     if (d.errors) list.push(['Stopped on an error', String(d.errors)]);
@@ -677,38 +815,45 @@ function todayPlate() {
     return list;
   };
   const week = (activity.windows || []).find((x) => x.key === '7d');
-  out.push(section(head('Today'), figures(rowsOf(work.today || {}, activity.ready && activity.today ? activity.today.tokens : null))));
-  out.push(section(head('Last 7 days'), figures(rowsOf(work.week || {}, activity.ready && week ? week.tokens : null))));
+  // whose the week's tokens were, when they were more than one agent's
+  const whose = Object.entries((activity.ready && activity.providers) || {})
+    .map(([id, a]) => [agentName(id), ((a.windows || []).find((x) => x.key === '7d') || {}).tokens || 0])
+    .filter(([, tokens]) => tokens > 0);
   const projects = (activity.ready && activity.projects) || [];
-  if (projects.length) out.push(section(head('By project, 7 days'), figures(projects.map((p) => [p.name, fmtTokens(p.tokens)]))));
-  return out;
+  return [
+    column('', part(head('Today'), figures(rowsOf(work.today || {}, activity.ready && activity.today ? activity.today.tokens : null)))),
+    column('', part(head('Last 7 days'), figures(rowsOf(work.week || {}, activity.ready && week ? week.tokens : null)))),
+    column(
+      '',
+      whose.length > 1 && part(head('By agent, 7 days'), figures(whose.map(([name, tokens]) => [name, fmtTokens(tokens)]))),
+      projects.length > 0 && part(head('By project, 7 days'), figures(projects.map((p) => [p.name, fmtTokens(p.tokens)])))
+    ),
+  ];
 }
 
 let plateKey = '';
 
 function renderPlate(now) {
   const s = shown && shown.id ? data.sessions.find((x) => x.id === shown.id) : null;
-  if (!shown || (shown.id && !s)) {
+  // (a session that has gone, or an agent whose figures have, has nothing to show)
+  if (!shown || (shown.id && !s) || (shown.usage && !provs.has(shown.usage))) {
     if (!shown || !gone.has(shown.id)) shown = null;
     plate.hidden = true;
     plateKey = '';
     return;
   }
-  const parts = s ? sessionPlate(s, now) : shown.usage ? usagePlate(now) : todayPlate();
-  const key = parts.map((p) => p.outerHTML).join('');
+  const columns = (s ? sessionPlate(s, now) : shown.usage ? usagePlate(now, shown.usage) : todayPlate()).filter(Boolean);
+  const key = columns.map((p) => p.outerHTML).join('');
   if (key !== plateKey) {
+    // (a column being read keeps its place when only a figure in it has changed)
+    const at = [...plate.children].map((c) => c.scrollTop);
     plateKey = key;
-    plate.replaceChildren(...parts);
+    plate.replaceChildren(...columns);
+    [...plate.children].forEach((c, i) => {
+      c.scrollTop = at[i] || 0;
+    });
   }
-  plate.hidden = false;
-  // level with what it is about, but never past either end of the panel
-  // (offsets are in the page's own units, whatever the widget's size)
-  const about = s ? rows.get(s.id).row : shown.usage ? usageEl : footEl;
-  const top = panel.offsetTop + about.offsetTop - (s ? listEl.scrollTop : 0);
-  const lowest = panel.offsetTop + panel.offsetHeight - plate.offsetHeight;
-  const highest = cfg.corner[0] === 'b' ? G.WINDOW_H - G.MARGIN - G.PANEL_H : G.MARGIN;
-  const furthest = cfg.corner[0] === 'b' ? lowest : G.MARGIN + G.PANEL_H - plate.offsetHeight;
-  plate.style.top = `${Math.max(highest, Math.min(top, furthest))}px`;
+  plate.hidden = !columns.length;
 }
 
 // ------------------------------------------------------------- pointer, keys
@@ -716,20 +861,49 @@ function renderPlate(now) {
 // Where the pointer is, in window px: from main, which sees it everywhere, and
 // from the page's own events, which are quicker where there are any.
 let pointer = null; // where it last was, while it is what decides
-function pointAt(x, y) {
+let trail = []; // and where it has just been: [{ x, y, at }]
+let aimTimer = null;
+const AIM_MS = 140; // how far back its way is looked at
+const AIM_WAIT_MS = 220; // and how long it is given to get there
+
+// Is the pointer on its way to the plate? The plate stands over the panel (or
+// under it), so to reach it from a session the pointer crosses the usage, or
+// other sessions. Those are not what it is after, and must not have the plate
+// change under it as it arrives.
+function towardsPlate(x, y, now) {
+  trail = trail.filter((p) => now - p.at <= AIM_MS);
+  const from = trail[0];
+  trail.push({ x, y, at: now });
+  if (!from || !shown || plate.hidden) return false;
+  const rise = cfg.corner[0] === 'b' ? from.y - y : y - from.y;
+  return rise >= 5 && rise >= Math.abs(x - from.x) * 0.5;
+}
+
+// `settled`: it is asked about where it has come to rest, not about a move.
+function pointAt(x, y, settled) {
   if (!expanded) return;
   pointer = { x, y };
+  clearTimeout(aimTimer);
+  // (its way is followed all the time, so that it is known the moment it matters)
+  const heading = towardsPlate(x, y, Date.now());
   const at = document.elementFromPoint(x, y);
   // Reading the plate: it stays. (On its way there the pointer crossed the gap
-  // beside the panel, which is nothing, and that began to shut it.)
+  // between the two, which is nothing, and that began to shut it.)
   if (at && at.closest('#plate')) {
     if (shown) setHot(shown);
     return;
   }
   const row = at && at.closest('.row');
-  setHot(row ? { id: row.dataset.id } : at && at.closest('#usage') ? { usage: true } : at && at.closest('#foot') ? { foot: true } : null);
+  const prov = at && at.closest('.prov');
+  const next = row ? { id: row.dataset.id } : prov ? { usage: prov.dataset.id } : at && at.closest('#foot') ? { foot: true } : null;
+  if (!settled && !same(next, hot) && heading) {
+    // looked at again once it has stopped, should it stop short of the plate
+    aimTimer = setTimeout(() => pointer && pointAt(pointer.x, pointer.y, true), AIM_WAIT_MS);
+    return;
+  }
+  setHot(next);
 }
-window.stoplight.onPointer(({ x, y }) => pointAt(x, y));
+window.telltale.onPointer(({ x, y }) => pointAt(x, y));
 window.addEventListener('pointermove', (e) => pointAt(e.clientX, e.clientY));
 
 listEl.addEventListener('focusin', (e) => {
@@ -738,6 +912,46 @@ listEl.addEventListener('focusin', (e) => {
   pointer = null; // the keyboard has it now
   setHot({ id: row.dataset.id });
 });
+limitsEl.addEventListener('focusin', (e) => {
+  const prov = e.target.closest('.prov');
+  if (!prov) return;
+  pointer = null;
+  setHot({ usage: prov.dataset.id });
+});
+footEl.tabIndex = 0;
+footEl.addEventListener('focus', () => {
+  pointer = null;
+  setHot({ foot: true });
+});
+
+// The session next to this one in the direction of an arrow key, as they lie on
+// the screen; or null when there is none that way.
+function neighbour(row, key) {
+  const a = row.getBoundingClientRect();
+  const upDown = key === 'ArrowUp' || key === 'ArrowDown';
+  const sign = key === 'ArrowUp' || key === 'ArrowLeft' ? -1 : 1;
+  let best = null;
+  let least = Infinity;
+  for (const other of listEl.children) {
+    if (other === row) continue;
+    const b = other.getBoundingClientRect();
+    const dx = b.left + b.width / 2 - (a.left + a.width / 2);
+    const dy = b.top + b.height / 2 - (a.top + a.height / 2);
+    const along = (upDown ? dy : dx) * sign;
+    // (one that lies across the way, as a session that is asking does over the
+    // two under it, is straight ahead and not off to one side)
+    const lap = upDown ? Math.min(a.right, b.right) - Math.max(a.left, b.left) : Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
+    const across = lap > 1 ? 0 : Math.abs(upDown ? dx : dy);
+    // (beside it, or above it: not both at once, unless nothing else is that way)
+    if (along < 4) continue;
+    const far = along + across * 3;
+    if (far < least) {
+      least = far;
+      best = other;
+    }
+  }
+  return best;
+}
 
 document.addEventListener('keydown', (e) => {
   if (!expanded) return;
@@ -752,15 +966,14 @@ document.addEventListener('keydown', (e) => {
     row.click();
   } else if (row && e.key === 'Delete') {
     e.preventDefault();
-    if (!gone.has(row.dataset.id)) window.stoplight.remove(row.dataset.id);
-  } else if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+    if (!gone.has(row.dataset.id)) window.telltale.remove(row.dataset.id);
+  } else if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.key)) {
     e.preventDefault();
-    const list = [...listEl.children];
-    if (!list.length) return;
-    // up is up on the screen: the list runs upwards from a lamp at the bottom
-    const step = (e.key === 'ArrowDown') === (cfg.corner[0] === 't') ? 1 : -1;
-    const next = row ? list.indexOf(row) + step : 0;
-    list[Math.max(0, Math.min(list.length - 1, next))].focus();
+    // (with the keyboard on none of them yet, it goes to the most urgent)
+    const to = row ? neighbour(row, e.key) : listEl.firstElementChild;
+    if (!to) return;
+    to.focus({ preventScroll: true });
+    to.scrollIntoView({ block: 'nearest' });
   }
 });
 
@@ -783,6 +996,8 @@ function setExpanded(next, pin) {
     if (!next) {
       reportSeen();
       gone.clear();
+      clearTimeout(aimTimer);
+      trail = [];
       setHot(null);
       show(null);
       if (document.activeElement) document.activeElement.blur();
@@ -793,7 +1008,7 @@ function setExpanded(next, pin) {
   render();
 }
 
-window.stoplight.onHover((over) => {
+window.telltale.onHover((over) => {
   hovering = Boolean(over);
   clearTimeout(closeTimer);
   clearTimeout(openTimer);
@@ -806,7 +1021,7 @@ window.stoplight.onHover((over) => {
   }
 });
 
-window.stoplight.onHold((on) => {
+window.telltale.onHold((on) => {
   held = Boolean(on);
   // the keyboard went elsewhere while a menu was up (to the window a session
   // was gone to from it): that was not looked into then, so it is now
@@ -814,9 +1029,9 @@ window.stoplight.onHold((on) => {
 });
 
 // (Alt+F4 with the keyboard on the panel: main.js)
-if (window.stoplight.onShut) window.stoplight.onShut(() => setExpanded(false));
+if (window.telltale.onShut) window.telltale.onShut(() => setExpanded(false));
 
-window.stoplight.onToggle(() => {
+window.telltale.onToggle(() => {
   // A click on the tray icon takes the keyboard off an open panel first, which
   // shuts it: that click was to shut it, not to open it again.
   if (pinned || Date.now() - blurredAt < TOGGLE_GUARD_MS) {
@@ -853,119 +1068,60 @@ function reportLive() {
   const key = JSON.stringify(region);
   if (key === lastLive) return;
   lastLive = key;
-  window.stoplight.live(region);
+  window.telltale.live(region);
 }
-
-// --------------------------------------------------------------------- Clawd
-
-// He is a 12 x 8 grid of pixels drawn 8 viewBox units to a cell, sized so that
-// a cell is a whole number of device pixels (2 at 100% on a 1x display), and
-// placed on a whole device pixel, so every cell comes out the same size.
-// clawd.css rounds each of his moves to device pixels the same way, using --dp
-// (a device pixel in his viewBox) and --cp (one in CSS px under #root's zoom).
-// All of it changes with the widget size and the display's scale.
-const CLAWD_MID_X = 52; // the middle of his body, in his 100-unit box
-const CLAWD_MID_Y = 64;
-
-function setPixelGrid() {
-  const devPerPx = cfg.scale * (window.devicePixelRatio || 1);
-  const cell = Math.max(1, Math.round(2 * devPerPx));
-  const size = (12.5 * cell) / devPerPx; // his 100 units
-  const unit = size / 100;
-  const snap = (v) => Math.round(v * devPerPx) / devPerPx;
-  clawdEl.style.width = `${size}px`;
-  clawdEl.style.height = `${size}px`;
-  clawdEl.style.left = `${snap(G.LAMP_R - CLAWD_MID_X * unit)}px`;
-  clawdEl.style.top = `${snap(G.LAMP_R - CLAWD_MID_Y * unit)}px`;
-  clawdEl.style.setProperty('--dp', `${8 / cell}px`);
-  clawdEl.style.setProperty('--cp', `${1 / devPerPx}px`);
-  clawdEl.style.setProperty('--eye-shut', String(1 / cell));
-}
-
-// dragging the widget to a display with another scale changes the ratio
-function watchPixelRatio() {
-  window.matchMedia(`(resolution: ${window.devicePixelRatio}dppx)`).addEventListener(
-    'change',
-    () => {
-      setPixelGrid();
-      watchPixelRatio();
-    },
-    { once: true }
-  );
-}
-
-// which pose a tool earns while working; anything else swings the hammer
-const TOOL_SCENES = {
-  Edit: 'type',
-  Write: 'type',
-  MultiEdit: 'type',
-  NotebookEdit: 'type',
-  Read: 'read',
-  Grep: 'read',
-  Glob: 'read',
-  LS: 'read',
-  WebSearch: 'read',
-  WebFetch: 'read',
-};
-
-// scenes within one group swap with a minimum hold; across groups the change
-// is immediate (a permission prompt must never wait behind a tool pose)
-const WORKING = new Set(['think', 'work', 'type', 'read']);
-const groupOf = (scene) => (WORKING.has(scene) ? 'working' : scene === 'stop' || scene === 'question' ? 'permission' : scene);
-
-let shownScene = null;
-let sceneShownAt = 0;
-let sceneTimer = null;
-
-function sceneFor(now) {
-  const list = data.sessions;
-  if (list.some((s) => s.wait)) return list.every((s) => !s.wait || s.wait.kind === 'question') ? 'question' : 'stop';
-  // whatever the most recently active working session is doing
-  const busy = list.filter((s) => s.state === 'working').sort((a, b) => b.lastEvent - a.lastEvent)[0];
-  if (busy) return busy.pose ? (Object.hasOwn(TOOL_SCENES, busy.pose) ? TOOL_SCENES[busy.pose] : 'work') : 'think';
-  // background commands keep him up
-  if (list.some(activeBg)) return 'stopwatch';
-  return list.length && now - Math.max(bootedAt, ...list.map((s) => s.since)) >= SLEEPY_MS ? 'sleep' : 'idle';
-}
-
-function updateScene(now) {
-  const want = sceneFor(now);
-  clearTimeout(sceneTimer);
-  sceneTimer = null;
-  if (want === shownScene) return;
-  const wait = groupOf(want) === groupOf(shownScene) ? SCENE_HOLD_MS - (now - sceneShownAt) : 0;
-  if (wait > 0 && expanded) {
-    sceneTimer = setTimeout(() => updateScene(Date.now()), wait);
-    return;
-  }
-  const woke = shownScene === 'sleep';
-  for (const [key, e] of Object.entries(scenes)) e.classList.toggle('on', key === want);
-  shownScene = want;
-  sceneShownAt = now;
-  if (woke) oneShot('hop'); // startled awake
-}
-
-// One-shot moves of the whole of him; the class comes off when the animation
-// ends so the next one can play.
-const REACTIONS = { done: 'hop', flinch: 'flinch' };
-
-function oneShot(cls) {
-  if (!expanded) return;
-  clawdEl.classList.remove('hop', 'flinch');
-  void clawdEl.offsetWidth; // restart the animation if it is already running
-  clawdEl.classList.add(cls);
-}
-clawdEl.addEventListener('animationend', (e) => {
-  if (e.target === clawdEl) clawdEl.classList.remove('hop', 'flinch');
-});
-window.stoplight.onReact(({ type }) => {
-  if (REACTIONS[type]) oneShot(REACTIONS[type]);
-});
 
 // ------------------------------------------------------------------ the lamp
 
+// At rest the lamp is one light, the most urgent of the sessions. Opened, the
+// light spreads into a ring, and inside it there is a light for each session:
+// in its colour, and in its agent's shape. So the opened lamp says at a glance
+// what the list says row by row, the rows out of sight included.
+const lightsEl = $('lights');
+let lightsKey = '';
+
+// what a session's light says: needing the user, stopped, at work, or ready
+const lightOf = (s) => (s.wait ? 'permission' : s.failure && s.unread ? 'failed' : s.state);
+
+function renderLights() {
+  const list = data.sessions.slice(0, G.LIGHTS_MAX);
+  const key = list.map((s) => `${isSquare(s.provider) ? 's' : 'r'}:${lightOf(s)}`).join();
+  if (key === lightsKey) return;
+  lightsKey = key;
+  const places = G.lights(list.length);
+  lightsEl.replaceChildren(
+    ...list.map((s, i) => {
+      const { x, y, r } = places[i];
+      // a square as heavy to the eye as the round light it stands beside
+      const half = isSquare(s.provider) ? r * 0.9 : r;
+      const e = document.createElementNS(SVG, 'rect');
+      for (const [name, value] of Object.entries({ x: x - half, y: y - half, width: 2 * half, height: 2 * half, rx: isSquare(s.provider) ? r * 0.34 : half })) e.setAttribute(name, value.toFixed(2));
+      e.setAttribute('class', `light is-${lightOf(s)}`);
+      return e;
+    })
+  );
+}
+
+// Something for the lamp to mark, once: a long turn has finished (a ring goes
+// out from it), or one was refused or failed (its lights start). The class
+// comes off when the animation ends so the next one can play.
+const REACTIONS = { done: 'ping', flinch: 'flinch' };
+
+function oneShot(cls) {
+  if (!expanded) return;
+  lampEl.classList.remove('ping', 'flinch');
+  void lampEl.offsetWidth; // restart the animation if it is already running
+  lampEl.classList.add(cls);
+}
+lampEl.addEventListener('animationend', (e) => {
+  if (e.animationName === 'ping' || e.animationName === 'flinch') lampEl.classList.remove('ping', 'flinch');
+});
+window.telltale.onReact(({ type }) => {
+  if (REACTIONS[type]) oneShot(REACTIONS[type]);
+});
+
 // A light that blinks once a wait is urgent. (The hand that goes round it while
-// Claude works is in style.css.)
+// an agent works is in style.css.)
 let blinking = null;
 
 function setBlink(on) {
@@ -977,6 +1133,16 @@ function setBlink(on) {
 const stillness = window.matchMedia('(prefers-reduced-motion: reduce)');
 
 // -------------------------------------------------------------------- render
+
+// What would bring sessions, when there are none.
+function listHint() {
+  const on = data.agents || [];
+  if (on.length > 1) return 'Sessions appear here when Claude Code or Codex starts';
+  if (on[0] === 'codex') return 'Sessions appear here when Codex starts';
+  if (on.length) return 'Sessions appear here when Claude Code starts';
+  // (there to be followed, and turned off: that is another matter from not being there)
+  return (data.found || []).length ? 'No agent is being followed. Settings has them, under Agents' : 'Neither Claude Code nor Codex was found on this computer';
+}
 
 let renderTimer = null;
 
@@ -1009,16 +1175,19 @@ function render() {
   if (!expanded) root.style.setProperty('--rest-w', `${restEl.offsetWidth}px`);
   const names = data.sessions.filter((s) => (data.lamp === 'failed' ? s.failure : s.state === data.lamp)).map((s) => s.label);
   lampEl.setAttribute('aria-label', `${LAMP_LABEL[data.lamp]}${names.length ? `: ${names.join(', ')}` : ''}`);
+  setText(listNone, listHint());
 
   // The panel is kept current while it is shut, so it opens already right.
   setText(statusEl, sum.word);
   setText(clockEl, sum.since === null ? '' : fmtClock(held));
   renderUsage(now);
   renderList(now);
+  // (the plate stands on the panel, however tall that is just now)
+  root.style.setProperty('--panel-h', `${panel.offsetHeight}px`);
   // something may have moved under a pointer that has not
   if (pointer) pointAt(pointer.x, pointer.y);
   if (shown) renderPlate(now);
-  updateScene(now);
+  renderLights();
   watchSeen(now);
   reportLive();
 
@@ -1031,25 +1200,22 @@ function render() {
   if (next !== null) renderTimer = setTimeout(render, next + 10);
 }
 
-window.stoplight.onState((d) => {
+window.telltale.onState((d) => {
   data = d;
   render();
 });
-window.stoplight.onUsage((u) => {
-  usage = u || { bars: [] };
+window.telltale.onUsage((u) => {
+  usage = u || { providers: [] };
   render();
 });
-window.stoplight.onActivity((a) => {
+window.telltale.onActivity((a) => {
   activity = a || { ready: false, windows: [] };
   render();
 });
-window.stoplight.onConfig((c) => {
+window.telltale.onConfig((c) => {
   cfg = Object.assign({}, cfg, c);
   root.style.zoom = cfg.scale;
-  setPixelGrid();
   render();
 });
 
-setPixelGrid();
-watchPixelRatio();
 render();

@@ -2,7 +2,7 @@ const { contextBridge, ipcRenderer } = require('electron');
 
 const on = (channel) => (cb) => ipcRenderer.on(channel, (_event, data) => cb(data));
 
-contextBridge.exposeInMainWorld('stoplight', {
+contextBridge.exposeInMainWorld('telltale', {
   // widget
   onState: on('state'),
   onConfig: on('config'),

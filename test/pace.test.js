@@ -90,3 +90,25 @@ test('every figure the widget draws has a window', () => {
   assert.equal(Pace.WINDOW_MS.session, 5 * HOUR);
   assert.equal(Pace.WINDOW_MS.weekly, 7 * DAY);
 });
+
+test('a figure that says how long its window is, is paced by that', () => {
+  // a month, as the free plan of Codex has it: ten days in, a third should be used
+  const month = Pace.of({ key: 'monthly', percent: 50, resetsAt: NOW + 20 * DAY, windowMs: 30 * DAY }, NOW);
+  assert.ok(Math.abs(month.expected - 33.333) < 0.01);
+  assert.equal(month.state, 'over');
+  assert.equal(month.points, 17);
+  // without it, a key nobody knows the length of has no pace at all
+  assert.equal(Pace.of({ key: 'monthly', percent: 50, resetsAt: NOW + 20 * DAY }, NOW), null);
+  // and it is the figure's own word that counts, where the key has one too
+  assert.equal(Pace.of({ key: 'session', percent: 10, resetsAt: NOW + 2 * HOUR, windowMs: 4 * HOUR }, NOW).expected, 50);
+});
+
+test('half a point is a point, over an even pace as under it', () => {
+  // halfway through the week an even pace has used 50%
+  const at = (percent) => week(percent, 3.5 * DAY);
+  assert.deepEqual([at(50.5).points, at(50.5).state], [1, 'over']);
+  assert.deepEqual([at(49.5).points, at(49.5).state], [-1, 'under']);
+  assert.deepEqual([at(50.4).points, at(50.4).state], [0, 'even']);
+  assert.deepEqual([at(49.6).points, at(49.6).state], [0, 'even']);
+  assert.equal(Object.is(at(50).points, -0), false);
+});

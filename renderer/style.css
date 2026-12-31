@@ -1,4 +1,4 @@
-/* The widget: a lamp at rest, a panel opened out of it, and a plate beside the
+/* The widget: a lamp at rest, a panel opened out of it, and a plate over the
    panel. Sizes are in geometry.js; app.js sets the corner and the state on
    #root. See tokens.css for the colours and why there are so few. */
 
@@ -27,9 +27,10 @@ body {
   --ease: cubic-bezier(0.2, 0, 0, 1);
   --iris: cubic-bezier(0.45, 0, 0.15, 1);
   --rest-w: 36px; /* the housing's width, with a word in it or without (app.js) */
+  --panel-h: 60px; /* how tall the panel is now, for the plate to stand on (app.js) */
   position: relative;
-  width: 566px;
-  height: 480px;
+  width: 590px;
+  height: 584px;
   color: var(--ink);
   font: 400 12px/16px var(--font);
 }
@@ -82,11 +83,12 @@ td {
   pointer-events: none;
 }
 
-/* Everything hangs from the window's corner nearest the screen's, and nothing
-   is mirrored but the ends of the foot: words read the same way in all four. */
+/* Everything hangs from the window's corner nearest the screen's. What is in
+   the panel reads the same way in all four; only where the lamp is, and what
+   is nearest it, changes with the corner. */
 #panel {
-  width: 312px;
-  max-height: 470px;
+  width: 580px;
+  max-height: 372px;
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -120,144 +122,251 @@ td {
 
 /* --------------------------------------------------------------------- usage */
 
-/* Five columns, and the first starts where the sessions' names do. Each is as
-   wide as the most it can hold: a model's name, 100%, +99%, 23h 59m. */
+/* Plan usage, on a scale (scale.js). Each limit has a track the length of its
+   window, in blocks that are the window's own parts, and every track is slid
+   along until the present moment in it is under the needle that runs down
+   through them all. So what is left of the needle has passed and what is right
+   of it is to come; a track filled short of the needle is in hand, and one
+   filled past it is ahead of an even pace, by the part in amber.
+
+   Six columns: whose it is, which limit, its track, and three figures (used,
+   against the pace, time left), each as wide as the most it can hold. */
 #usage {
   flex: none;
-  padding: 14px 16px 12px 34px;
+  position: relative;
+  padding: 12px 16px 7px;
 }
-.gauge {
-  display: grid;
-  grid-template-columns: 42px 1fr 36px 38px 50px;
-  column-gap: 6px;
-  align-items: center;
-  height: 20px;
+#scale-head {
+  position: relative;
+  height: 16px;
+  margin-bottom: 7px;
+  color: var(--ink-2);
   white-space: nowrap;
 }
-.gauge .label {
+#scale-head span {
+  position: absolute;
+  top: 0;
+}
+/* (the needle is 274px into the columns: 78 + 46 + half of the tracks' 300) */
+#scale-head .past { right: 304px; }
+#scale-head .now {
+  left: 244px;
+  width: 60px;
+  text-align: center;
+  color: var(--ink);
+}
+#scale-head .come { left: 304px; }
+#scale-head .h-used { right: 84px; }
+#scale-head .h-pace { right: 44px; }
+#scale-head .h-left { right: 0; }
+#needle {
+  position: absolute;
+  left: 289px;
+  top: 31px;
+  bottom: 7px;
+  width: 2px;
+  background: var(--ink);
+  pointer-events: none;
+}
+
+/* One agent's limits. Its part is lit as a whole under the pointer, a little
+   wider than what is in it. */
+.prov {
+  display: grid;
+  grid-template-columns: 78px 46px 300px 40px 40px 44px;
+  grid-auto-rows: 20px;
+  align-items: center;
+  margin: 0 -10px;
+  padding: 3px 10px;
+  border-radius: 6px;
+  white-space: nowrap;
+}
+.prov + .prov {
+  margin-top: 2px;
+}
+/* Whose they are: the agent's mark, its name, and under it the plan. The mark
+   is the agent's shape, in ink: round for Claude, square for Codex, here and
+   on every session of its. */
+.who {
+  grid-column: 1;
+  align-self: start;
+  position: relative;
+  padding-left: 18px;
+  overflow: hidden;
+}
+.who i {
+  position: absolute;
+  left: 0;
+  top: 6px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--ink-2);
+}
+.who.sq i,
+.dot.sq {
+  border-radius: 1.5px;
+}
+.pname {
+  display: block;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 20px;
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.gauge .val,
-.gauge .pace,
-.gauge .rest {
+.plan {
+  display: block;
+  line-height: 20px;
+  color: var(--ink-2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.limit {
+  display: contents;
+}
+.limit .label {
+  grid-column: 2;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.limit .track {
+  grid-column: 3;
+  display: block;
+  width: 300px;
+  height: 20px;
+}
+.limit .val,
+.limit .pace,
+.limit .rest {
   text-align: right;
 }
-.gauge .rest {
-  color: var(--ink-2);
-}
-.scale {
-  position: relative;
-  height: 9px;
-}
-.scale::before,
-.scale .fill,
-.scale .over {
-  content: '';
-  position: absolute;
-  top: 3px;
-  left: 0;
-  height: 3px;
-  background: var(--track);
-}
-.scale::before {
-  right: 0;
-}
-.scale .fill {
-  background: var(--ink);
-}
-/* where an even pace would have it by now (pace.js); what has been used beyond
-   that is amber */
-.scale .mark {
-  position: absolute;
-  top: 0;
-  width: 2px;
-  height: 9px;
-  margin-left: -1px;
-  background: var(--ink);
-  outline: 1.5px solid var(--shell);
-}
-.scale .over {
-  background: var(--amber);
-}
-#usage.hot .scale .mark {
-  outline-color: var(--press);
-}
-/* near the limit the whole of it is coloured: amber from 75% when it is over
-   its pace, and red from 90% whatever its pace */
-.near .fill {
-  background: var(--amber);
-}
-.gone-red .fill,
-.gone-red .over {
-  background: var(--red);
-}
-/* against an even pace: what is in hand, or what has been overspent. The same
-   figure in the panel and on the plate. */
-.pace {
+.limit .val {
+  grid-column: 4;
   font-weight: 600;
+}
+.limit .pace {
+  grid-column: 5;
+}
+.limit .rest {
+  grid-column: 6;
   color: var(--ink-2);
 }
-.pace.under { color: var(--green-ink); }
-.pace.over { color: var(--amber-ink); }
-.pace.red { color: var(--red-ink); }
+.s-track,
+.s-ahead { fill: var(--track); }
+.s-used { fill: var(--ink); }
+.s-over { fill: var(--amber); }
+/* near the limit the whole of it is coloured, and its figure with it: amber
+   from 75% when it is over its pace, and red from 90% whatever its pace */
+.near .s-used { fill: var(--amber); }
+.gone-red .s-used,
+.gone-red .s-over { fill: var(--red); }
+.near .val { color: var(--amber-ink); }
+.gone-red .val { color: var(--red-ink); }
+/* against an even pace: what has been overspent is said in amber; what is in
+   hand wants no attention, and is said quietly */
+.pace {
+  color: var(--ink-2);
+}
+.pace.over {
+  font-weight: 600;
+  color: var(--amber-ink);
+}
+.pace.red {
+  font-weight: 600;
+  color: var(--red-ink);
+}
 /* a figure that could not be refreshed: still shown, but plainly old */
-.gauge.stale {
+.limit.stale .label,
+.limit.stale .val {
   color: var(--ink-2);
 }
-.gauge.stale .fill,
-.gauge.stale .over,
-.gauge.stale .pace {
+.limit.stale .track,
+.limit.stale .pace {
   opacity: 0.45;
 }
 #usage-none {
+  padding: 2px 0 5px;
   color: var(--ink-2);
 }
 
 /* ------------------------------------------------------------------ sessions */
 
-#list,
-#list-none {
-  flex: 0 1 auto;
-  min-height: 0;
-  border-top: 1px solid var(--line);
-  border-bottom: 1px solid var(--line);
+/* Under the usage: the sessions, and at their end the lamp. */
+#deck {
+  flex: none;
+  display: flex;
+  min-height: 60px;
 }
-#list {
+.b #deck { border-top: 1px solid var(--line); }
+.t #deck { border-bottom: 1px solid var(--line); }
+.l #deck { flex-direction: row-reverse; }
+/* (with no usage to show, there is nothing for the line to part them from) */
+#usage[hidden] + #deck {
+  border: 0;
+}
+#sessions {
+  flex: 1;
+  min-width: 0;
+  position: relative;
   display: flex;
   flex-direction: column;
+  /* (the list's margin is here and not in the list, so that what is scrolled
+     out of sight is cut off at the edge of a row and never through one) */
+  padding: 8px 0;
+}
+/* (what is in it starts at the lamp's end) */
+.b #sessions {
+  justify-content: flex-end;
+}
+
+/* The sessions go two abreast, and are laid out from the lamp outward: the
+   most urgent is the one nearest it, the next is beside that, and the rows
+   after them are further off. With more rows than there is room for, the rest
+   are scrolled to. */
+#list {
+  /* (what its rows measure themselves from: fitList in app.js) */
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  align-content: flex-start;
+  /* (with one row of them, a session is level with the lamp) */
+  padding: 0 4px;
   overflow-y: auto;
   overscroll-behavior: contain;
 }
-/* the most urgent is always the one nearest the lamp */
-.b #list {
-  flex-direction: column-reverse;
-}
+.r #list { flex-direction: row-reverse; }
+.b #list { flex-wrap: wrap-reverse; }
 #list::-webkit-scrollbar {
   display: none;
 }
 #thumb {
   position: absolute;
-  right: 3px;
   width: 3px;
   background: var(--ink-2);
   pointer-events: none;
 }
+.r #thumb { left: 2px; }
+.l #thumb { right: 2px; }
 #list-none {
-  padding: 13px 16px 14px 34px;
+  padding: 14px 16px;
   color: var(--ink-2);
 }
 
-/* Every row is the full width of the panel and touches the next: no gaps to
-   fall into, no overlaps, one shape under the pointer. */
+/* A session: its mark, its name and how long it has been as it is; under the
+   name, what it is doing. Each is one shape under the pointer, and all are the
+   same size, so nothing is hunted for. */
 .row {
-  flex: none;
+  flex: 0 0 50%;
+  min-width: 0;
   display: grid;
   position: relative;
-  grid-template-columns: 8px minmax(0, 1fr) minmax(24px, auto);
-  column-gap: 10px;
-  align-items: baseline;
-  padding: 8px 16px 9px;
+  grid-template-columns: 9px minmax(0, 1fr) minmax(20px, auto);
+  column-gap: 9px;
+  align-content: start;
+  /* (its name is level with the word beside the lamp: #foot, below) */
+  padding: 5px 10px 5px 12px;
+  border-radius: 6px;
   white-space: nowrap;
   outline: none;
 }
@@ -265,7 +374,7 @@ td {
 .row * {
   cursor: pointer;
 }
-#usage.hot,
+.prov.hot,
 #foot.hot,
 .row.hot {
   background: var(--press);
@@ -273,15 +382,23 @@ td {
 .row:active {
   background: var(--line);
 }
+.prov,
+#foot {
+  outline: none;
+}
+.prov:focus-visible,
+#foot:focus-visible,
 .row:focus-visible {
   box-shadow: inset 0 0 0 2px var(--ink);
 }
 
-/* the state's colour is never the only signal: the second line says it too */
+/* The state's colour is never the only signal: the second line says it too.
+   The mark's shape says whose session it is: round for Claude's, square for
+   Codex's (as beside their usage figures, above). */
 .dot {
   align-self: start;
-  width: 8px;
-  height: 8px;
+  width: 9px;
+  height: 9px;
   margin-top: 5px;
   border-radius: 50%;
   background: var(--green);
@@ -306,6 +423,9 @@ td {
   text-align: right;
   color: var(--ink-2);
 }
+.time {
+  line-height: 18px;
+}
 .doing {
   grid-column: 2;
   overflow: hidden;
@@ -317,18 +437,18 @@ td {
    covers (how many subagents) is on the plate meanwhile. */
 .drop {
   position: absolute;
-  right: 7px;
-  top: 22px;
-  width: 26px;
-  height: 26px;
+  right: 3px;
+  top: 20px;
+  width: 24px;
+  height: 24px;
   visibility: hidden;
 }
 .drop::before,
 .drop::after {
   content: '';
   position: absolute;
-  left: 7.5px;
-  top: 12.25px;
+  left: 6.5px;
+  top: 11.25px;
   width: 11px;
   height: 1.5px;
   background: var(--ink-2);
@@ -347,8 +467,8 @@ td {
 .drop:hover::after {
   background: var(--ink);
 }
-/* taken off: it keeps its place until the panel shuts, so the rows below the
-   pointer stay where they are, and a click takes it back */
+/* taken off: it keeps its place until the panel shuts, so the others stay
+   where they are under the pointer, and a click takes it back */
 .gone .name,
 .gone .doing {
   color: var(--ink-2);
@@ -364,10 +484,16 @@ td {
 .unread .doing {
   color: var(--ink);
 }
-/* what it is asking for, in full: the one thing on the panel to be read */
+
+/* One that is waiting on the user has the whole width: what it is asking for,
+   in full, is the one thing on the panel to be read. */
+.row.asks {
+  flex-basis: 100%;
+  padding-bottom: 8px;
+}
 .ask {
   grid-column: 2 / -1;
-  margin-top: 3px;
+  margin-top: 2px;
   display: -webkit-box;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 3;
@@ -378,20 +504,23 @@ td {
   line-height: 18px;
 }
 
-/* The answer to it, under it. The rest of the row still goes to the session's
-   window, so these are plainly buttons, a clear step apart. */
+/* The answer to it, under it, at the lamp's end, which is where the pointer
+   came from. The rest of the row still goes to the session's window, so these
+   are plainly buttons, a clear step apart. */
 .acts {
   grid-column: 2 / -1;
   display: flex;
-  gap: 8px;
-  margin-top: 9px;
-  padding-bottom: 2px;
+  gap: 6px;
+  margin-top: 8px;
+}
+.r .acts {
+  justify-content: flex-end;
 }
 .act {
   height: 26px;
   padding: 0 14px;
   border: 1px solid var(--edge);
-  border-radius: 3px;
+  border-radius: 4px;
   background: transparent;
   color: var(--ink);
   font: 500 12px/24px var(--font);
@@ -418,33 +547,50 @@ td {
 
 /* ---------------------------------------------------------------------- foot */
 
-/* The state in a word, and how long it has held, set like the rows above: the
-   word where their names start, one size, the figure in the second ink. The
-   lamp ends where their times do. This is what the widget is dragged by. */
+/* The lamp's end of the panel: the state of it all in a word, how long it has
+   held, and the lamp. This is what the widget is dragged by. */
 #foot {
   flex: none;
-  height: 60px;
+  width: 146px;
   display: flex;
-  align-items: center;
-  justify-content: space-between;
+  flex-direction: column;
   white-space: nowrap;
   -webkit-app-region: drag;
 }
-.r #foot { padding: 0 72px 0 34px; }
-.l #foot {
-  padding: 0 16px 0 72px;
-  flex-direction: row-reverse;
+.r #foot {
+  padding: 0 58px 0 14px;
+  border-left: 1px solid var(--line);
 }
-#status,
-#clock {
-  font-size: 13px;
-  line-height: 18px;
+.l #foot {
+  padding: 0 14px 0 58px;
+  border-right: 1px solid var(--line);
+}
+/* (level with the lamp, whose middle is 30px in from the panel's corner) */
+.b #foot {
+  justify-content: flex-end;
+  padding-bottom: 13px;
+}
+.t #foot {
+  padding-top: 13px;
 }
 #status {
+  font-size: 13px;
   font-weight: 650;
+  line-height: 18px;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 #clock {
+  line-height: 16px;
   color: var(--ink-2);
+}
+/* (with nothing running there is no time to say, and the word alone is level
+   with the lamp's middle, as the line beside it is) */
+.b #foot:has(#clock:empty) {
+  padding-bottom: 21px;
+}
+.t #foot:has(#clock:empty) {
+  padding-top: 21px;
 }
 /* The word beside the resting lamp goes first, and these come after it: the two
    may say the same thing in two places. */
@@ -512,9 +658,10 @@ td {
   border-radius: 50%;
   -webkit-app-region: drag;
 }
-/* At rest it is close in the corner; opened, it is in line with what is above it
-   in the panel. It glides from one to the other. (By its place, not by a
-   transform, so that it always comes to rest on a whole pixel.) */
+/* At rest it is close in the corner; opened, it is a little further in, with
+   the panel's edge the same distance from it on both sides. It glides from one
+   to the other. (By its place, not by a transform, so that it always comes to
+   rest on a whole pixel.) */
 #lamp {
   transition: right 0.17s var(--ease), left 0.17s var(--ease), bottom 0.17s var(--ease), top 0.17s var(--ease);
 }
@@ -525,26 +672,26 @@ td {
 #root.open #lamp {
   transition: right 0.38s var(--iris), left 0.38s var(--iris), bottom 0.38s var(--iris), top 0.38s var(--iris);
 }
-.r.open #lamp { right: 24px; }
-.l.open #lamp { left: 24px; }
+.r.open #lamp { right: 18px; }
+.l.open #lamp { left: 18px; }
 .b.open #lamp { bottom: 18px; }
 .t.open #lamp { top: 18px; }
-#light,
-#window {
+#light {
   position: absolute;
   inset: 0;
   width: 40px;
   height: 40px;
+  overflow: visible; /* (the ring that goes out from it) */
 }
 
 /* The light and the ring are one circle, drawn as a stroke. At rest the stroke
-   is as wide as the circle, which makes a dot of the state's colour. Opening,
-   the circle spreads to the edge of the lamp and its stroke draws in, so the
-   middle opens like an iris on Clawd's window behind it; shutting, it closes
-   over him again. The window grows with it, always a little inside its edge.
+   is as wide as the circle, which makes a dot of the state's colour: the most
+   urgent of the sessions. Opening, the circle spreads to the edge of the lamp
+   and its stroke draws in, so the middle opens like an iris; shutting, it
+   closes again. What it opens on is a light for each session (below).
 
    With no sessions it is a hollow ring to begin with, so unlit is never
-   mistaken for a colour; while Claude works it is smaller, and a hand goes
+   mistaken for a colour; while an agent works it is smaller, and a hand goes
    round it. That is the one thing that moves while the panel is shut, and only
    then: an animation redraws the window sixty times a second for as long as it
    runs. */
@@ -552,7 +699,8 @@ td {
   pointer-events: none;
 }
 #light-dot,
-#light-hand {
+#light-hand,
+#light-ping {
   fill: none;
   stroke: var(--lamp);
 }
@@ -594,59 +742,129 @@ td {
 .urgent:not(.open) #light-dot { stroke: var(--on-red); }
 .urgent.blink:not(.open) #light-dot { visibility: hidden; }
 
-/* Clawd's window: always dark, so his props read in it. */
-#window {
-  border-radius: 50%;
-  background: #141413;
-  clip-path: circle(0 at center);
-  transition: clip-path 0.17s var(--ease);
-}
-
 .open #light-dot {
   r: 18.75px;
   stroke-width: 2.5px;
   transition: r 0.38s var(--iris), stroke-width 0.38s var(--iris), stroke 0.15s linear;
 }
-.open #window {
-  clip-path: circle(19px at center);
-  transition: clip-path 0.38s var(--iris);
+
+/* The lights of the opened lamp: one for each session, in its colour, round
+   for Claude's and square for Codex's (app.js places them; geometry.js says
+   where). They come up as the ring opens, and are gone before it has closed. */
+#lights,
+#light-bead {
+  opacity: 0;
+  transition: opacity 0.06s linear;
+}
+.open #lights {
+  opacity: 1;
+  transition: opacity 0.16s linear 0.2s;
+}
+.light {
+  fill: var(--green);
+}
+.light.is-working {
+  fill: var(--amber);
+}
+.light.is-permission,
+.light.is-failed {
+  fill: var(--red);
+}
+
+/* While an agent works, the hand that goes round the resting light is a bead
+   going round the ring: the same turn, at the same pace. It moves only while
+   the panel is open; shut, there is nothing of it to see. */
+#light-bead {
+  transform-box: view-box;
+  transform-origin: 20px 20px;
+}
+#light-bead .seat { fill: var(--shell); }
+#light-bead .pip { fill: var(--ink); }
+.lamp-working.open #light-bead {
+  opacity: 1;
+  transition: opacity 0.16s linear 0.3s;
+  animation: round 2.4s linear infinite;
+}
+
+/* A long turn has finished: a ring goes out from the lamp, once. One was
+   refused, or failed: its lights start, once. (app.js: oneShot.) */
+#light-ping {
+  stroke-width: 2.5px;
+  opacity: 0;
+}
+.ping #light-ping {
+  animation: ping 0.7s var(--ease);
+}
+@keyframes ping {
+  from { r: 18.75px; stroke-width: 2.5px; opacity: 0.9; }
+  to { r: 25px; stroke-width: 0.5px; opacity: 0; }
+}
+.flinch #lights {
+  animation: flinch 0.32s linear;
+}
+@keyframes flinch {
+  0%, 100% { transform: translateX(0); }
+  20% { transform: translateX(-2px); }
+  50% { transform: translateX(2px); }
+  80% { transform: translateX(-1px); }
 }
 
 /* ----------------------------------------------------------------- the plate */
 
+/* More about whatever the pointer is on, on a plate as wide as the panel that
+   stands over it (under it, in a top corner). It is in columns, each a matter
+   of its own, so that most of it can be read without scrolling; a column with
+   more than fits is scrolled by itself. Nothing in the panel moves for it. */
 #plate {
-  width: 238px;
-  max-height: 470px;
-  overflow: hidden auto;
-  padding: 4px 0;
+  width: 580px;
+  max-height: 196px;
+  display: flex;
+  overflow: hidden;
 }
-#plate::-webkit-scrollbar {
+.r #plate { right: 8px; }
+.l #plate { left: 8px; }
+.b #plate { bottom: calc(14px + var(--panel-h)); }
+.t #plate { top: calc(14px + var(--panel-h)); }
+#plate section {
+  flex: 1 1 0;
+  min-width: 0;
+  max-height: 196px;
+  padding: 11px 16px 12px;
+  overflow: hidden auto;
+}
+#plate section.wide {
+  flex-grow: 1.5;
+}
+#plate section + section {
+  border-left: 1px solid var(--line);
+}
+#plate section::-webkit-scrollbar {
   width: 5px;
 }
-#plate::-webkit-scrollbar-thumb {
+#plate section::-webkit-scrollbar-thumb {
   background: var(--edge);
+}
+/* the matters within a column */
+#plate .part + .part {
+  margin-top: 10px;
 }
 /* all of what is being asked for, as it is */
 #plate .whole {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
-#plate .pace {
-  color: var(--ink-2);
-}
-#plate .pace.under { color: var(--green-ink); }
-#plate .pace.over { color: var(--amber-ink); }
-#plate .pace.red { color: var(--red-ink); }
-.r #plate { right: 326px; }
-.l #plate { left: 326px; }
-#plate section {
-  padding: 8px 14px;
-}
-#plate section + section {
-  border-top: 1px solid var(--line);
-}
 #plate .scale {
-  margin-top: 3px;
+  position: relative;
+  height: 3px;
+  margin-top: 6px;
+  background: var(--track);
+}
+#plate .scale .fill {
+  position: absolute;
+  left: 0;
+  top: 0;
+  height: 3px;
+  background: var(--ink);
 }
 .item + .item {
   margin-top: 8px;
@@ -729,6 +947,12 @@ td {
 #plate .head + table {
   margin-top: 2px;
 }
+/* the name over a column of an agent's own figures */
+#plate .head.strong > :first-child {
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 600;
+}
 /* what was asked and what was said: the start of each */
 #plate .few {
   -webkit-line-clamp: 4;
@@ -744,12 +968,17 @@ td {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  color: var(--ink-2);
 }
 #plate .figures td {
   padding-left: 12px;
   white-space: nowrap;
 }
 #plate .figures td + td {
+  color: var(--ink-2);
+}
+/* how a limit stands, in words: the same as its figure on the panel */
+#plate .pace.under {
   color: var(--ink-2);
 }
 
@@ -760,7 +989,7 @@ td {
   display: flex;
   align-items: flex-end;
   gap: 3px;
-  height: 36px;
+  height: 64px;
   margin-top: 6px;
   border-bottom: 1px solid var(--line);
 }
@@ -782,21 +1011,39 @@ td {
    drawn with nothing but a background (the bars, the dots) would be gone. */
 @media (forced-colors: active) {
   .dot,
-  .scale::before,
-  .scale .fill,
-  .scale .over,
-  .scale .mark,
+  .who i,
+  #needle,
+  #plate .scale,
+  #plate .scale .fill,
   .bars span,
   #thumb,
+  .light,
+  .s-track,
+  .s-ahead,
+  .s-used,
+  .s-over,
   #light-dot,
-  #light-hand {
+  #light-hand,
+  #light-bead circle {
     forced-color-adjust: none;
   }
-  #usage.hot,
+  .prov.hot,
   #foot.hot,
   .row.hot {
     outline: 1px solid Highlight;
     outline-offset: -1px;
+  }
+  /* (shadows are not drawn here, and the edges and the keyboard's ring are shadows) */
+  #panel::after,
+  #plate::after,
+  #rest::after {
+    border: 1px solid CanvasText;
+  }
+  .prov:focus-visible,
+  #foot:focus-visible,
+  .row:focus-visible {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
   }
 }
 
@@ -804,7 +1051,8 @@ td {
   #panel,
   #root.open #panel,
   #rest,
-  #window,
+  #lights,
+  #light-bead,
   #word,
   #status,
   #clock,
@@ -813,7 +1061,10 @@ td {
   #light-hand {
     transition: none !important;
   }
-  .lamp-working #light-hand {
+  .lamp-working #light-hand,
+  .lamp-working.open #light-bead,
+  .ping #light-ping,
+  .flinch #lights {
     animation: none;
   }
 }

@@ -1,8 +1,8 @@
 {
-  "name": "claude-stoplight",
-  "productName": "Clawd",
-  "version": "2.0.0",
-  "description": "A lamp in the corner of your screen that shows what Claude Code is doing: green = idle, yellow = working, red = waiting on you.",
+  "name": "telltale",
+  "productName": "Telltale",
+  "version": "3.0.0",
+  "description": "A lamp in the corner of your screen that shows what your coding agents (Claude Code, Codex) are doing: green = ready, amber = working, red = waiting on you.",
   "main": "main.js",
   "author": "Alex Yang",
   "license": "MIT",
@@ -10,7 +10,7 @@
     "start": "electron .",
     "test": "node --test --test-reporter=spec",
     "icon": "node scripts/make-icon.js",
-    "dist": "npm run icon && electron-builder --win --publish never \"-c.directories.output=%USERPROFILE%\\.claude-stoplight\\build\" && node scripts/copy-dist.js",
+    "dist": "npm run icon && electron-builder --win --publish never \"-c.directories.output=%USERPROFILE%\\.telltale\\build\" && node scripts/copy-dist.js",
     "release": "node scripts/release.js"
   },
   "dependencies": {
@@ -24,7 +24,7 @@
   },
   "build": {
     "appId": "com.alexyang.claude-stoplight",
-    "productName": "Clawd",
+    "productName": "Telltale",
     "directories": {
       "output": "dist"
     },
@@ -50,7 +50,8 @@
       "perMachine": false,
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
-      "artifactName": "Clawd-Setup-${version}.exe"
+      "artifactName": "Telltale-Setup-${version}.exe",
+      "include": "build/installer.nsh"
     }
   }
 }

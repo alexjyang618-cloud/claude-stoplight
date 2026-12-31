@@ -1,5 +1,48 @@
 # Changelog
 
+## 3.0.0 (2026-12-31)
+
+**Clawd is now Telltale, and follows Codex as well as Claude Code.** Both at once, or whichever of them you use: an agent that is not on the computer is simply not there, and one installed later is picked up within a minute. **Settings → Agents** turns either off.
+
+**Codex**
+
+- **Its sessions are on the panel**, in a terminal or in the desktop app: what each is doing, the call it is on, its subagents, its model and how full its context is, its tokens. A click goes to its window; the tray menu resumes one that has ended (`codex resume …`) or starts one in a recent folder.
+- **Nothing is installed to follow them.** Codex writes each session down as it goes, and holds a lock on a small file while the session is open. Telltale reads those.
+- **One hook, for permission prompts**, which is the one thing the files do not say in time. Codex asks you to trust it the next time it starts; until you do, everything works but the red lamp while Codex waits for your permission. Settings says how the hook stands.
+- **Allow and Deny from the panel** for a Codex request too, for its first 20 seconds and only while you are away from that session's window. Codex shows its own prompt only once its hook has answered, so a request is never held longer than that, and never while you are sitting at it.
+- **Its usage** beside Claude's: the windows your plan has (5-hour and weekly on most), read from its session files and, when those have grown old, asked of Codex itself. Its sign-in is never read.
+- **Its tokens** in the activity figures, by agent, by model and by project, from the same files.
+
+**A new panel.** It is wider and lower, and lies along the edge of the screen.
+
+- **Usage on a scale.** Each limit is a track the length of its window, in blocks (the hours of five, the days of a week), slid along until the present moment is under one needle that every track shares. What you have used is filled in from the start: short of the needle is in hand, past it is ahead of an even pace, in amber. One look down the needle says how every limit of both agents stands. Beside each: used, how far over or under the pace, and how long until it resets.
+- **Sessions two abreast**, the most urgent nearest the lamp. One that is waiting on you has the whole width, with what it is asking and the buttons under it.
+- **The plate stands over the panel** (under it, at the top of the screen), in columns, and keeps to what it shows while the pointer is on its way there.
+- **Round is Claude's, square is Codex's**: the marks beside the usage, on each session, and in the lamp.
+- **The lamp, opened, has a light for each session**, and a bead goes round it while anything is working. A ring goes out from it when a long turn finishes.
+- The lamp at rest is as it was.
+
+**Clawd, the character, is gone.** The lamp says what he said.
+
+**The icon by the clock** says the state and each agent's usage when the pointer rests on it.
+
+**Coming from Clawd**
+
+- An installed Clawd updates to Telltale by itself. This one update is a full download.
+- Settings, sessions, usage figures and the books are copied from `%USERPROFILE%\.claude-stoplight\` to `%USERPROFILE%\.telltale\` the first time Telltale starts. The old folder is left as it was and can be deleted.
+- "Start with Windows" carries over. The hooks in Claude Code's settings are rewritten under the new name; hooks and a status line command left from Clawd go on working until then.
+- A desktop shortcut you had deleted stays deleted. One pinned to the taskbar may need pinning again.
+- Uninstalling now also removes the "Start with Windows" entry.
+
+**Fixed**
+
+- **The list of sessions is cut off between two sessions**, never through one, when there are more than fit.
+- **A session's name is level with the state beside the lamp.**
+- A limit's reset time is shown however old its figure is; the figure's age is on its plate.
+- Half a point over an even pace and half a point under are both a point.
+
+**For those who build it**: the scripted run is started with `TELLTALE_SMOKE`, and keeps to the folder it is given (its own data, a stand-in for Claude Code's settings, a stand-in for Codex's home). `TELLTALE_DATA_DIR`, `CLAUDE_CONFIG_DIR` and `CODEX_HOME` move the three for a second copy under test.
+
 ## 2.0.0 (2026-12-30)
 
 **Always allow.** When Claude Code has a rule to offer for what it is asking ("Yes, and don't ask again for…"), the row has **Always allow** between **Allow** and **Deny**. It allows the request and adds that rule, where Claude Code would keep it. The plate says what the rule is and how far it reaches before you press it. Only a rule that allows something is ever offered; a change of mode is still chosen in the session's own window.

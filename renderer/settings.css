@@ -95,6 +95,18 @@ section.shown {
 .row + .row {
   border-top: 1px solid var(--line);
 }
+[hidden] {
+  display: none !important;
+}
+/* a row that belongs to the one above it: what an agent has been given, under
+   whether it is followed */
+.row.sub {
+  padding-left: 20px;
+}
+.row + .row.sub {
+  border-top: 0;
+  padding-top: 0;
+}
 .text {
   min-width: 0;
 }
@@ -141,6 +153,13 @@ small {
 /* (what is in the row, and not the rule above it) */
 .row:has(input:disabled) > * {
   opacity: 0.45;
+}
+/* (but a row that says why it cannot be turned on is to be read) */
+.row:has(input:disabled) > .text:has(small:not(:empty)) {
+  opacity: 1;
+}
+.row:has(input:disabled) > .text:has(small:not(:empty)) > span {
+  color: var(--ink-2);
 }
 /* a control as wide as the row goes under its name */
 .row.under {

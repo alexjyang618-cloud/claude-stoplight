@@ -1,4 +1,4 @@
-// Reads the report of a scripted run (CLAWD_SMOKE, see lib/smoke.js) and exits
+// Reads the report of a scripted run (TELLTALE_SMOKE, see lib/smoke.js) and exits
 // non-zero if the run failed, never finished, or left the status line in a
 // state other than the one expected.
 //   node scripts/check-smoke.js <folder> [plain|wrap|kept|none]
@@ -24,9 +24,9 @@ const extra = report.extra || {};
 if (expectStatusLine) {
   const sl = extra.statusLine;
   const command = sl && typeof sl.command === 'string' ? sl.command.replace(/\\/g, '/') : '';
-  const is = command.includes('/clawd-statusline.ps1')
+  const is = command.includes('/telltale-statusline.ps1')
     ? 'wrap'
-    : command.includes('/claude-stoplight/statusline')
+    : command.includes('/telltale/statusline')
       ? 'plain'
       : extra.statusLineState === 'kept'
         ? 'kept'

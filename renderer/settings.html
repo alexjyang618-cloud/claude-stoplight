@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <title>Clawd Settings</title>
+  <title>Telltale Settings</title>
   <link rel="stylesheet" href="tokens.css">
   <link rel="stylesheet" href="settings.css">
 </head>
@@ -15,6 +15,7 @@
   <main>
     <div id="nav" role="tablist" aria-label="Settings" aria-orientation="vertical">
       <button type="button" role="tab" id="tab-widget" aria-controls="widget" aria-selected="true">Widget</button>
+      <button type="button" role="tab" id="tab-agents" aria-controls="agents" aria-selected="false" tabindex="-1">Agents</button>
       <button type="button" role="tab" id="tab-notifications" aria-controls="notifications" aria-selected="false" tabindex="-1">Notifications</button>
       <button type="button" role="tab" id="tab-usage" aria-controls="usage" aria-selected="false" tabindex="-1">Plan usage</button>
       <button type="button" role="tab" id="tab-sessions" aria-controls="sessions" aria-selected="false" tabindex="-1">Sessions</button>
@@ -53,7 +54,7 @@
           </label>
           <label class="row">
             <span class="text"><span id="hideFull-name">Hide over full-screen apps</span>
-              <small id="hideFull-note">The lamp stays out of the way of a film or a game. It comes back when Claude needs you.</small>
+              <small id="hideFull-note">The lamp stays out of the way of a film or a game. It comes back when an agent needs you.</small>
             </span>
             <input type="checkbox" id="hideFull" aria-labelledby="hideFull-name" aria-describedby="hideFull-note">
           </label>
@@ -61,6 +62,53 @@
             <span class="text" id="autostart-name">Start with Windows</span>
             <input type="checkbox" id="autostart" aria-labelledby="autostart-name">
           </label>
+        </section>
+
+        <!-- Which agents are followed, and what each has been given to tell the
+             widget by. One that is not on this computer cannot be turned on. -->
+        <section id="agents" role="tabpanel" aria-labelledby="tab-agents">
+          <label class="row">
+            <span class="text"><span id="claudeOn-name">Follow Claude Code</span>
+              <small id="claudeOn-note"></small>
+            </span>
+            <input type="checkbox" id="claudeOn" aria-labelledby="claudeOn-name" aria-describedby="claudeOn-note">
+          </label>
+          <div class="row sub" id="hooks-row">
+            <span class="text"><span id="hooks-name">Claude Code's hooks</span>
+              <small class="note">
+                <span id="hooks-note"></span>
+                <span class="said" id="hooks-said" role="status"></span>
+              </small>
+            </span>
+            <button type="button" class="act" id="hooks" data-does="toggle-hooks" data-says="hooks-said" aria-labelledby="hooks hooks-name" aria-describedby="hooks-note"></button>
+          </div>
+          <label class="row">
+            <span class="text"><span id="codexOn-name">Follow Codex</span>
+              <small id="codexOn-note"></small>
+            </span>
+            <input type="checkbox" id="codexOn" aria-labelledby="codexOn-name" aria-describedby="codexOn-note">
+          </label>
+          <div class="row sub" id="codexHook-row">
+            <span class="text"><span id="codexHook-name">Codex's hook</span>
+              <small class="note">
+                <span id="codexHook-note"></span>
+                <span class="said" id="codexHook-said" role="status"></span>
+              </small>
+            </span>
+            <button type="button" class="act" id="codexHook" data-does="toggle-codex-hook" data-says="codexHook-said" aria-labelledby="codexHook codexHook-name" aria-describedby="codexHook-note"></button>
+          </div>
+          <div class="row">
+            <span class="text"><span id="agentFiles-name">The agents' files</span>
+              <small class="note">
+                <span id="agentFiles-note">Where each keeps its settings, and the hooks among them.</span>
+                <span class="said" id="agentFiles-said" role="status"></span>
+              </small>
+            </span>
+            <span class="control" role="group" aria-labelledby="agentFiles-name">
+              <button type="button" class="act" data-does="open-claude" data-says="agentFiles-said">Claude Code</button>
+              <button type="button" class="act" data-does="open-codex" data-says="agentFiles-said">Codex</button>
+            </span>
+          </div>
         </section>
 
         <section id="notifications" role="tabpanel" aria-labelledby="tab-notifications">
@@ -105,8 +153,13 @@
         </section>
 
         <section id="usage" role="tabpanel" aria-labelledby="tab-usage">
+          <div class="row">
+            <span class="text"><span>Codex</span>
+              <small>Nothing to set up. Its usage is read from its session files, and asked of Codex itself when they have grown old.</small>
+            </span>
+          </div>
           <label class="row">
-            <span class="text"><span id="statusLine-name">Read usage from the status line</span>
+            <span class="text"><span id="statusLine-name">Read Claude's usage from its status line</span>
               <small id="statusLine-note"></small>
             </span>
             <input type="checkbox" id="statusLine" aria-labelledby="statusLine-name" aria-describedby="statusLine-note">
@@ -134,7 +187,7 @@
           </div>
           <label class="row">
             <span class="text"><span id="answer-name">Allow and deny from the panel</span>
-              <small id="answer-note">Claude Code's own prompt stays up too. The first answer counts.</small>
+              <small id="answer-note">Claude Code's own prompt stays up too, and the first answer counts. Codex asks in its own window once you are at it, or after twenty seconds.</small>
             </span>
             <input type="checkbox" id="answer" aria-labelledby="answer-name" aria-describedby="answer-note">
           </label>
@@ -152,7 +205,7 @@
           </label>
           <label class="row">
             <span class="text"><span id="port-name">Port</span>
-              <small id="port-note">Changing it reinstalls the Claude Code hooks.</small>
+              <small id="port-note">Changing it rewrites the hooks.</small>
             </span>
             <span class="control"><input type="number" id="port" min="1024" max="65535" aria-labelledby="port-name" aria-describedby="port-note"></span>
           </label>
@@ -160,7 +213,7 @@
 
         <section id="about" role="tabpanel" aria-labelledby="tab-about">
           <div class="row">
-            <span class="text"><strong>Clawd</strong>
+            <span class="text"><strong>Telltale</strong>
               <small>Version <span id="version"></span></small>
             </span>
           </div>
@@ -172,15 +225,6 @@
               </small>
             </span>
             <button type="button" class="act" id="update" data-does="check-updates" data-says="update-said" aria-describedby="update-note"></button>
-          </div>
-          <div class="row">
-            <span class="text"><span id="hooks-name">Claude Code hooks</span>
-              <small class="note">
-                <span id="hooks-note"></span>
-                <span class="said" id="hooks-said" role="status"></span>
-              </small>
-            </span>
-            <button type="button" class="act" id="hooks" data-does="toggle-hooks" data-says="hooks-said" aria-labelledby="hooks hooks-name" aria-describedby="hooks-note"></button>
           </div>
           <div class="row">
             <span class="text"><span id="reset-name">Sessions</span>
@@ -198,7 +242,6 @@
             <span class="control" role="group" aria-labelledby="files-name">
               <button type="button" class="act" data-does="open-data" data-says="files-said">Data folder</button>
               <button type="button" class="act" data-does="open-log" data-says="files-said">Log</button>
-              <button type="button" class="act" data-does="open-claude" data-says="files-said">Claude settings</button>
             </span>
           </div>
         </section>

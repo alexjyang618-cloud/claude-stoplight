@@ -84,7 +84,7 @@ test('on Windows, a real console window is found from the process in it', { skip
   const all = desk.processes();
   assert.ok(all.has(process.pid), 'this process is in the list');
   assert.match(all.get(process.pid).name, /^node/);
-  const title = `clawd-test-${process.pid}`;
+  const title = `telltale-test-${process.pid}`;
   const console = await openConsole(title);
   try {
     const list = desk.processes();

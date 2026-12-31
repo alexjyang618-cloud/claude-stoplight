@@ -6,7 +6,7 @@ const path = require('path');
 const git = require('../lib/git');
 
 function repo(head) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'clawd-git-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'telltale-git-'));
   fs.mkdirSync(path.join(dir, '.git'));
   if (head !== undefined) fs.writeFileSync(path.join(dir, '.git', 'HEAD'), head);
   return dir;
@@ -31,7 +31,7 @@ test('a worktree says where its files are, and the branch is read from there', a
   const files = path.join(main, '.git', 'worktrees', 'feature');
   fs.mkdirSync(files, { recursive: true });
   fs.writeFileSync(path.join(files, 'HEAD'), 'ref: refs/heads/feature-x\n');
-  const tree = fs.mkdtempSync(path.join(os.tmpdir(), 'clawd-tree-'));
+  const tree = fs.mkdtempSync(path.join(os.tmpdir(), 'telltale-tree-'));
   fs.writeFileSync(path.join(tree, '.git'), `gitdir: ${files}\n`);
   assert.equal(await git.branchOf(tree), 'feature-x');
   // one given relative to the worktree
@@ -40,12 +40,12 @@ test('a worktree says where its files are, and the branch is read from there', a
 });
 
 test('a folder in no repository, or one that cannot be made sense of, has none', async () => {
-  assert.equal(await git.branchOf(fs.mkdtempSync(path.join(os.tmpdir(), 'clawd-none-'))), null);
+  assert.equal(await git.branchOf(fs.mkdtempSync(path.join(os.tmpdir(), 'telltale-none-'))), null);
   assert.equal(await git.branchOf(repo()), null);
   assert.equal(await git.branchOf(repo('nonsense')), null);
   assert.equal(await git.branchOf(repo('ref: refs/remotes/origin/main')), null);
   assert.equal(await git.branchOf(repo('ref: refs/heads/a\x1b[31mb')), null);
-  const tree = fs.mkdtempSync(path.join(os.tmpdir(), 'clawd-bad-'));
+  const tree = fs.mkdtempSync(path.join(os.tmpdir(), 'telltale-bad-'));
   fs.writeFileSync(path.join(tree, '.git'), 'not a pointer');
   assert.equal(await git.branchOf(tree), null);
   for (const bad of [null, undefined, '', 'relative/path', 42]) assert.equal(await git.branchOf(bad), null);
@@ -56,7 +56,7 @@ test('nothing is looked for on another computer', async () => {
   assert.equal(await git.branchOf('\\\\192.0.2.1\\share\\repo'), null);
   assert.equal(await git.branchOf('//192.0.2.1/share/repo'), null);
   // nor where a repository says its own files are
-  const tree = fs.mkdtempSync(path.join(os.tmpdir(), 'clawd-far-'));
+  const tree = fs.mkdtempSync(path.join(os.tmpdir(), 'telltale-far-'));
   fs.writeFileSync(path.join(tree, '.git'), 'gitdir: //192.0.2.1/share/repo/.git\n');
   assert.equal(await git.branchOf(tree), null);
   fs.writeFileSync(path.join(tree, '.git'), 'gitdir: \\\\192.0.2.1\\share\\repo\\.git\n');

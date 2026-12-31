@@ -43,7 +43,7 @@ function run(file, args, input, cwd) {
 
 test('the wrapper passes the status line through and feeds the widget', { skip: !WINDOWS && 'Windows only' }, async (t) => {
   // a folder with a space in its name, like many a user profile
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'clawd wrap '));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'telltale wrap '));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
 
   // the user's own status line: says who and where, in more than ASCII
@@ -125,7 +125,7 @@ process.stdin.on('end', () => {
 
       assert.equal(await arrived(1), 1, 'the widget heard from it once');
       assert.equal(got[0].method, 'POST');
-      assert.equal(got[0].url, '/claude-stoplight/statusline');
+      assert.equal(got[0].url, '/telltale/statusline');
       assert.ok(got[0].body.equals(input), 'the session data arrives byte for byte');
 
       // it noticed which shell it was run from, and will use it again
@@ -170,15 +170,15 @@ process.stdin.on('end', () => {
 });
 
 test('the wrapper script parses as PowerShell', { skip: !WINDOWS && 'Windows only' }, () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'clawd parse '));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'telltale parse '));
   try {
     const file = path.join(dir, 'statusline.ps1');
     fs.writeFileSync(file, sl.encode(sl.wrapperFiles({ type: 'command', command: 'echo hi' }, 47615)[0]));
     const check =
-      "$errors = $null; $null = [System.Management.Automation.Language.Parser]::ParseFile($env:CLAWD_PS1, [ref]$null, [ref]$errors); " +
+      "$errors = $null; $null = [System.Management.Automation.Language.Parser]::ParseFile($env:TELLTALE_PS1, [ref]$null, [ref]$errors); " +
       'if ($errors.Count) { $errors | ForEach-Object { Write-Output $_.ToString() }; exit 1 }';
     const res = spawnSync('powershell.exe', ['-NoProfile', '-Command', check], {
-      env: Object.assign({}, process.env, { CLAWD_PS1: file }),
+      env: Object.assign({}, process.env, { TELLTALE_PS1: file }),
       encoding: 'utf8',
       windowsHide: true,
     });

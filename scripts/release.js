@@ -15,7 +15,7 @@ const { NAME: HASH_NAME, sourcesHash } = require('./sources-hash');
 const repo = `${build.publish.owner}/${build.publish.repo}`;
 const tag = `v${version}`;
 const dist = path.join(root, 'dist');
-const installer = `Clawd-Setup-${version}.exe`;
+const installer = `Telltale-Setup-${version}.exe`;
 const files = [installer, `${installer}.blockmap`, 'latest.yml'].map((name) => path.join(dist, name));
 
 function fail(message) {
@@ -135,7 +135,7 @@ execFileSync(
     '--target',
     commit,
     '--title',
-    `Clawd ${version}`,
+    `Telltale ${version}`,
     ...(notes ? ['--notes-file', notesFile] : ['--generate-notes']),
   ],
   { cwd: root, stdio: 'inherit' }

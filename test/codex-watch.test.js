@@ -1,0 +1,314 @@
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+
+const watch = require('../lib/codex-watch');
+
+const NOW = Date.parse('2026-12-30T12:00:00Z');
+const A = '01a27ae5-b097-77c3-a984-549bb0ce2cd2';
+const B = '01a2cb01-dba0-7270-a274-39577580c04e';
+const C = '01a2cb01-dba0-7270-a274-000000000003';
+
+const iso = (ms) => new Date(ms).toISOString();
+const line = (at, type, payload) => `${JSON.stringify({ timestamp: iso(at), type, payload })}\n`;
+const meta = (id, extra, at = NOW) => line(at, 'session_meta', Object.assign({ id, session_id: id, cwd: 'C:\\dev\\alpha', originator: 'codex-tui', source: 'cli', cli_version: '0.180.0' }, extra));
+const started = (at, turn = 't1') => line(at, 'event_msg', { type: 'task_started', turn_id: turn, started_at: Math.floor(at / 1000), model_context_window: 258400 });
+const called = (at, id, command) => line(at, 'response_item', { type: 'function_call', name: 'shell', arguments: JSON.stringify({ command: ['bash', '-lc', command] }), call_id: id });
+const output = (at, id, text = 'ok') => line(at, 'response_item', { type: 'function_call_output', call_id: id, output: text });
+const complete = (at, turn = 't1') => line(at, 'event_msg', { type: 'task_complete', turn_id: turn, last_agent_message: 'Done.', completed_at: Math.floor(at / 1000) });
+
+// A Codex home in a scratch folder, with a clock and locks of the test's own.
+function home() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'telltale-codex-'));
+  const h = { dir, held: new Set(), now: NOW, seen: [] };
+  fs.mkdirSync(path.join(dir, 'thread-writer-locks'));
+  h.file = (id, day = '30') => path.join(dir, 'sessions', '2026', '12', day, `rollout-2026-12-${day}T10-00-00-${id}.jsonl`);
+  h.write = (id, text, day) => {
+    fs.mkdirSync(path.dirname(h.file(id, day)), { recursive: true });
+    fs.appendFileSync(h.file(id, day), text);
+    // (written at the test's own time, whatever the day is)
+    fs.utimesSync(h.file(id, day), h.now / 1000, h.now / 1000);
+  };
+  h.lock = (id, on = true) => {
+    const file = path.join(dir, 'thread-writer-locks', `${id}.lock`);
+    fs.writeFileSync(file, '');
+    if (on) h.held.add(file);
+    else h.held.delete(file);
+  };
+  h.touch = (id, at, day) => fs.utimesSync(h.file(id, day), at / 1000, at / 1000);
+  h.w = watch.create({
+    home: dir,
+    held: (file) => h.held.has(file),
+    now: () => h.now,
+    on: {
+      took: (t, out, rec, how) => h.seen.push(['took', t.thread, rec.kind, how.replay, ...(out.events || []).map((e) => e[0])]),
+      found: (t) => h.seen.push(['found', t.thread]),
+      gone: (t) => h.seen.push(['gone', t.thread]),
+    },
+  });
+  h.take = () => h.seen.splice(0);
+  return h;
+}
+
+test('a thread whose lock is held is followed, first as history and then as it is written', async () => {
+  const h = home();
+  h.write(A, meta(A) + started(NOW - 60000) + called(NOW - 50000, 'c1', 'npm test'));
+  h.touch(A, NOW - 50000);
+  h.lock(A);
+  await h.w.sync();
+  assert.deepEqual(h.take(), [
+    ['took', A, 'start', true, 'UserPromptSubmit'],
+    ['took', A, 'call', true, 'PreToolUse'],
+    ['found', A],
+  ]);
+  assert.equal(h.w.thread(A).f.turn, 't1');
+  assert.equal(h.w.busy(), true);
+
+  await h.w.poll();
+  assert.deepEqual(h.take(), []);
+  h.write(A, output(NOW, 'c1') + complete(NOW + 1000));
+  await h.w.poll();
+  assert.deepEqual(h.take(), [
+    ['took', A, 'result', false, 'PostToolUse'],
+    ['took', A, 'end', false, 'Stop'],
+  ]);
+  // and once its lock is let go of, it is gone
+  h.lock(A, false);
+  await h.w.sync();
+  assert.deepEqual(h.take(), [['gone', A]]);
+  assert.equal(h.w.thread(A), null);
+  assert.deepEqual(h.w.threads(), []);
+});
+
+test('a lock that is not held is no session, however its file looks', async () => {
+  const h = home();
+  h.write(A, meta(A) + started(NOW));
+  h.lock(A, false);
+  fs.writeFileSync(path.join(h.dir, 'thread-writer-locks', '.coordination.lock'), '');
+  fs.writeFileSync(path.join(h.dir, 'thread-writer-locks', 'not-a-thread.lock'), '');
+  await h.w.sync();
+  assert.deepEqual(h.take(), []);
+  assert.equal(h.w.thread(A), null);
+});
+
+test('a line still being written is waited for, whole', async () => {
+  const h = home();
+  h.write(A, meta(A));
+  h.lock(A);
+  await h.w.sync();
+  assert.deepEqual(h.take(), [['found', A]]);
+  const whole = started(NOW) + called(NOW + 1000, 'c1', 'echo "héllo ✓"');
+  const bytes = Buffer.from(whole, 'utf8');
+  // cut in the middle of a line, and of a character
+  const cut = bytes.indexOf(Buffer.from('é', 'utf8')) + 1;
+  fs.appendFileSync(h.file(A), bytes.subarray(0, cut));
+  await h.w.poll();
+  assert.deepEqual(h.take(), [['took', A, 'start', false, 'UserPromptSubmit']]);
+  fs.appendFileSync(h.file(A), bytes.subarray(cut));
+  await h.w.poll();
+  assert.deepEqual(h.take(), [['took', A, 'call', false, 'PreToolUse']]);
+  assert.equal([...h.w.thread(A).f.calls.values()][0].subject, 'echo "héllo ✓"');
+});
+
+test('a thread left open that last did anything long ago is no session until it does something again', async () => {
+  const h = home();
+  h.write(A, meta(A, {}, NOW - 30 * 86400000) + started(NOW - 30 * 86400000) + complete(NOW - 30 * 86400000 + 5000));
+  h.lock(A);
+  await h.w.sync();
+  assert.deepEqual(h.take(), []);
+  assert.equal(h.w.thread(A), null);
+  // the app writes a line to a thread as it opens it: that is not the thread doing anything
+  h.write(A, line(NOW, 'event_msg', { type: 'thread_settings_applied', thread_id: A }));
+  await h.w.poll();
+  assert.deepEqual(h.take(), []);
+  h.write(A, started(NOW, 't2'));
+  await h.w.poll();
+  assert.deepEqual(h.take(), [
+    ['found', A],
+    ['took', A, 'start', false, 'UserPromptSubmit'],
+  ]);
+  assert.equal(h.w.thread(A).f.turn, 't2');
+});
+
+test('a thread found in the middle of a long file is read from near its end', async () => {
+  const h = home();
+  let text = meta(A);
+  for (let i = 0; i < 40; i++) text += started(NOW - 4000000 + i * 1000, `old${i}`) + called(NOW - 3999000 + i * 1000, `o${i}`, 'x'.repeat(40 * 1024)) + complete(NOW - 3998000 + i * 1000, `old${i}`);
+  text += started(NOW - 5000, 'last') + called(NOW - 4000, 'c9', 'npm run build');
+  h.write(A, text);
+  h.lock(A);
+  await h.w.sync();
+  const seen = h.take();
+  assert.deepEqual(seen[seen.length - 1], ['found', A]);
+  assert.ok(seen.length < 60, `only the end is read (${seen.length} records)`);
+  const t = h.w.thread(A);
+  assert.equal(t.f.turn, 'last');
+  assert.equal(t.f.meta.cwd, 'C:\\dev\\alpha');
+  assert.equal([...t.f.calls.keys()].pop(), 'c9');
+});
+
+test("a subagent's thread is followed for its parent, and Codex's own helpers are left alone", async () => {
+  const h = home();
+  h.write(A, meta(A) + started(NOW));
+  h.write(B, meta(B, { session_id: A, source: { subagent: { thread_spawn: { parent_thread_id: A, depth: 1, agent_role: 'explorer' } } }, thread_source: 'subagent' }) + started(NOW + 1000, 's1'));
+  h.write(C, meta(C, { session_id: A, source: { subagent: { other: 'guardian' } }, thread_source: 'guardian_review' }) + started(NOW + 2000, 'g1'));
+  for (const id of [A, B, C]) h.lock(id);
+  await h.w.sync();
+  const seen = h.take();
+  assert.deepEqual(seen.filter((e) => e[0] === 'found').map((e) => e[1]).sort(), [A, B].sort());
+  assert.deepEqual(seen.find((e) => e[1] === B && e[2] === 'start'), ['took', B, 'start', true, 'SubagentStart']);
+  assert.equal(seen.some((e) => e[1] === C), false);
+  assert.deepEqual(h.w.agents(A).map((t) => t.thread), [B]);
+  h.write(C, complete(NOW + 3000, 'g1'));
+  h.write(B, complete(NOW + 4000, 's1'));
+  await h.w.poll();
+  assert.deepEqual(h.take(), [['took', B, 'end', false, 'SubagentStop']]);
+  assert.deepEqual(h.w.agents(A), []);
+});
+
+test('a thread whose file is not there yet is found at a later look, and one written anew is read again', async () => {
+  const h = home();
+  h.lock(A);
+  await h.w.sync();
+  assert.deepEqual(h.take(), []);
+  h.write(A, meta(A) + started(NOW));
+  h.now += 5000;
+  await h.w.sync();
+  assert.deepEqual(h.take().pop(), ['found', A]);
+  // put back to an earlier point: the file is shorter than what was read
+  fs.writeFileSync(h.file(A), meta(A));
+  await h.w.poll();
+  assert.equal(h.w.thread(A).f.turn, null);
+  // and a file something has pointed at is believed only if it is one of Codex's
+  // (a rollout to all appearances, and one that would be followed if it were believed)
+  const outside = path.join(h.dir, `rollout-2026-12-30T10-00-00-${B}.jsonl`);
+  fs.writeFileSync(outside, meta(B) + started(NOW));
+  h.w.know(B, outside);
+  h.lock(B);
+  await h.w.sync();
+  assert.equal(h.w.thread(B), null);
+  // while the same file under Codex's own sessions is
+  h.now += 5000;
+  const inside = path.join(h.dir, 'sessions', `rollout-2026-12-30T10-00-00-${B}.jsonl`);
+  fs.copyFileSync(outside, inside);
+  h.w.know(B, inside);
+  await h.w.sync();
+  assert.equal(h.w.thread(B).file, inside);
+});
+
+test('a real lock is told from a file that merely exists', { skip: process.platform !== 'win32' }, () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'telltale-lock-'));
+  const file = path.join(dir, 'x.lock');
+  fs.writeFileSync(file, '');
+  assert.equal(watch.isHeld(file), false);
+  assert.equal(watch.isHeld(path.join(dir, 'missing.lock')), false);
+});
+
+test('a look at the files in the middle of a first reading waits for it, and reads nothing twice', async () => {
+  const h = home();
+  let text = meta(A);
+  for (let i = 0; i < 400; i++) text += started(NOW - 400000 + i * 1000, `t${i}`) + called(NOW - 400000 + i * 1000 + 100, `c${i}`, 'x'.repeat(400)) + complete(NOW - 400000 + i * 1000 + 500, `t${i}`);
+  h.write(A, text + started(NOW - 1000, 'last'));
+  h.lock(A);
+  const looking = h.w.sync();
+  const polling = (async () => {
+    for (let i = 0; i < 40; i++) await h.w.poll();
+  })();
+  await Promise.all([looking, polling]);
+  const seen = h.take();
+  // all of it history, none of it news, and each record told once
+  assert.ok(seen.length > 0);
+  assert.deepEqual(seen.filter((e) => e[0] === 'took' && e[3] === false), []);
+  assert.equal(seen.filter((e) => e[0] === 'found').length, 1);
+  assert.equal(seen.filter((e) => e[0] === 'took' && e[2] === 'start').length <= 401, true);
+  assert.equal(h.w.thread(A).f.turn, 'last');
+  // and what is written after it is news, once
+  h.write(A, complete(NOW, 'last'));
+  await h.w.poll();
+  assert.deepEqual(h.take(), [['took', A, 'end', false, 'Stop']]);
+});
+
+test('a thread that goes on in a later file is followed there: when it is opened again, and when a hook says so', async () => {
+  const h = home();
+  const later = path.join(path.dirname(h.file(A)), `rollout-2026-12-30T11-00-00-${A}.jsonl`);
+  h.write(A, meta(A) + started(NOW - 5000, 'old'));
+  h.lock(A);
+  await h.w.sync();
+  assert.equal(h.w.thread(A).f.turn, 'old');
+  // closed, and opened again after it was put back to an earlier point
+  h.lock(A, false);
+  await h.w.sync();
+  fs.writeFileSync(later, meta(A) + started(NOW, 'new'));
+  h.now += 5000;
+  h.lock(A);
+  await h.w.sync();
+  assert.equal(h.w.thread(A).file, later);
+  assert.equal(h.w.thread(A).f.turn, 'new');
+
+  // while it is open: nothing says so but the hook, which names the file
+  const g = home();
+  const next = path.join(path.dirname(g.file(B)), `rollout-2026-12-30T11-00-00-${B}.jsonl`);
+  g.write(B, meta(B) + started(NOW - 5000, 'old'));
+  g.lock(B);
+  await g.w.sync();
+  fs.writeFileSync(next, meta(B) + started(NOW, 'new') + called(NOW, 'c1', 'npm test'));
+  g.w.know(B, next);
+  await g.w.poll();
+  assert.equal(g.w.thread(B).file, next);
+  assert.equal(g.w.thread(B).f.turn, 'new');
+  // and from there on it is read as it grows
+  g.take();
+  fs.appendFileSync(next, complete(NOW + 1000, 'new'));
+  await g.w.poll();
+  assert.deepEqual(g.take(), [['took', B, 'end', false, 'Stop']]);
+});
+
+test('a held lock with no file to follow is looked for again, less and less often', async () => {
+  const h = home();
+  h.lock(A);
+  await h.w.sync();
+  assert.equal(h.w.thread(A), null);
+  // its file is written a moment later: not looked for at once, and found when it is due
+  h.write(A, meta(A) + started(NOW));
+  h.now += 500;
+  await h.w.sync();
+  assert.equal(h.w.thread(A), null);
+  h.now += 2000;
+  await h.w.sync();
+  assert.equal(h.w.thread(A).f.turn, 't1');
+
+  // looked for and not found a second time, it is left for twice as long
+  const g = home();
+  g.lock(B);
+  await g.w.sync();
+  g.now += 2500;
+  await g.w.sync();
+  g.write(B, meta(B) + started(NOW));
+  g.now += 2500;
+  await g.w.sync();
+  assert.equal(g.w.thread(B), null);
+  g.now += 1600;
+  await g.w.sync();
+  assert.equal(g.w.thread(B).f.turn, 't1');
+  // unless a hook has said where its file is, which is gone by at once
+  const k = home();
+  k.lock(C);
+  await k.w.sync();
+  k.write(C, meta(C) + started(NOW));
+  k.w.know(C, k.file(C));
+  await k.w.sync();
+  assert.equal(k.w.thread(C).f.turn, 't1');
+});
+
+test('told to let go of everything in the middle of a look, it tells nothing more of what it was reading', async () => {
+  const h = home();
+  h.write(A, meta(A) + started(NOW - 1000) + called(NOW - 500, 'c1', 'npm test'));
+  h.lock(A);
+  const looking = h.w.sync();
+  h.w.clear();
+  await looking;
+  assert.deepEqual(h.take().filter((e) => e[0] !== 'looked'), []);
+  assert.equal(h.w.thread(A), null);
+});

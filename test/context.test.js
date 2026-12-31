@@ -20,6 +20,23 @@ test('a model by its name', () => {
   }
 });
 
+test("OpenAI's models by the names people call them", () => {
+  for (const [id, name] of [
+    ['gpt-6-luna', 'GPT-6 Luna'],
+    ['gpt-6.3-astra', 'GPT-6.3 Astra'],
+    ['gpt-5.1-codex-max', 'GPT-5.1 Codex Max'],
+    ['gpt-5', 'GPT-5'],
+    ['gpt-5-2026-08-07', 'GPT-5'],
+    ['gpt-4o-mini', 'GPT-4o Mini'],
+    ['codex-mini-latest', 'Codex Mini'],
+    ['o4-mini', 'o4-mini'],
+    ['gpt-oss-120b', 'gpt-oss-120b'],
+    ['codex', 'codex'],
+  ]) {
+    assert.equal(C.modelName(id), name, id);
+  }
+});
+
 test('the last reply of a transcript says how much was sent for it', () => {
   const tail = [
     'half a line of something","usage":{"input_tokens":9}}}',

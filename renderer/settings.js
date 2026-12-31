@@ -8,6 +8,22 @@ const STATUS_LINE_NOTE = {
   off: 'Claude Code sends it with every reply. A status line of your own is kept.',
 };
 
+// What is said under each agent: followed or not, and whether it is there to
+// be followed at all.
+const AGENT_NOTE = {
+  claude: { on: 'Each session tells Telltale what it is doing, through hooks in its settings.', off: 'Its sessions are not shown. The hooks and the status line command have been taken out of its settings.', absent: 'It was not found on this computer.' },
+  codex: { on: 'Each session is followed from the file Codex keeps of it.', off: 'Its sessions are not shown. The hook has been taken out of its settings.', absent: 'It was not found on this computer.' },
+};
+
+// How Codex's hook stands, said beside it. Codex runs a hook only once its
+// user has agreed to it.
+const CODEX_HOOK_NOTE = {
+  none: 'Not installed. Telltale cannot tell when Codex is waiting for your permission.',
+  untrusted: 'Installed, and waiting for you to trust it. Codex asks the next time it starts; in the Codex app it is under Settings, Hooks.',
+  trusted: 'Installed, and trusted. The lamp turns red when Codex is waiting for your permission.',
+  disabled: 'Installed, but turned off in Codex.',
+};
+
 // each control, and the setting it is
 const FIELDS = {
   size: 'sizePct',
@@ -24,6 +40,8 @@ const FIELDS = {
   statusLine: 'statusLine',
   statusLineShow: 'statusLineShow',
   usageRenew: 'usageRenew',
+  claudeOn: 'claude',
+  codexOn: 'codex',
   answer: 'answer',
   idle: 'idleHours',
   prune: 'pruneHours',
@@ -33,6 +51,8 @@ const FIELDS = {
 const SAID_MS = 4000; // how long a button's answer stays up
 
 let settings = null;
+
+const agentOn = (s, id) => Boolean(s[id]) && (s.agents || []).some((a) => a.id === id && a.present);
 
 // ------------------------------------------------------------------ the groups
 
@@ -113,15 +133,33 @@ function show(s) {
   $('pushTest').disabled = !canAct || !addressIn();
 
   $('statusLine-note').textContent = STATUS_LINE_NOTE[s.statusLine ? s.statusLineState : 'off'] || STATUS_LINE_NOTE.off;
-  $('statusLineShow').disabled = !s.statusLine || s.statusLineState === 'wrap' || s.statusLineState === 'kept';
+  $('statusLineShow').disabled = !agentOn(s, 'claude') || !s.statusLine || s.statusLineState === 'wrap' || s.statusLineState === 'kept';
 
   $('version').textContent = s.version;
   $('update').textContent = s.updateReady ? `Restart to install ${s.updateReady}` : 'Check for updates';
   $('update').dataset.does = s.updateReady ? 'install-update' : 'check-updates';
-  $('update-note').textContent = s.updateReady ? 'It is downloaded. Otherwise it installs when Clawd quits.' : 'Clawd also looks by itself, once a day.';
+  $('update-note').textContent = s.updateReady ? 'It is downloaded, and installs when Telltale next quits if not before.' : 'Telltale also looks by itself, once a day.';
+  // the agents: one that is not on this computer cannot be followed
+  const agents = Object.fromEntries((s.agents || []).map((a) => [a.id, a]));
+  for (const id of ['claude', 'codex']) {
+    const a = agents[id] || { present: false };
+    const on = Boolean(a.present && s[id]);
+    $(`${id}On`).disabled = !a.present;
+    $(`${id}On`).checked = on;
+    $(`${id}On-note`).textContent = AGENT_NOTE[id][!a.present ? 'absent' : on ? 'on' : 'off'];
+  }
+  const claudeOn = Boolean(agents.claude && agents.claude.present && s.claude);
+  const codexOn = Boolean(agents.codex && agents.codex.present && s.codex);
+  $('hooks-row').hidden = !claudeOn;
   $('hooks').textContent = s.hooksInstalled ? 'Remove' : 'Install';
-  $('hooks-note').textContent = s.hooksInstalled ? 'Installed. Claude Code reports to the widget.' : 'Not installed. The widget hears nothing from Claude Code.';
+  $('hooks-note').textContent = s.hooksInstalled ? 'Installed. Claude Code reports to Telltale.' : 'Not installed. Telltale hears nothing from Claude Code.';
   $('hooks-note').classList.toggle('warn', !s.hooksInstalled);
+  $('codexHook-row').hidden = !codexOn;
+  $('codexHook').textContent = s.codexHook ? 'Remove' : 'Install';
+  $('codexHook-note').textContent = CODEX_HOOK_NOTE[s.codexHook ? s.codexTrust : 'none'] || CODEX_HOOK_NOTE.none;
+  $('codexHook-note').classList.toggle('warn', !s.codexHook || s.codexTrust === 'untrusted' || s.codexTrust === 'disabled');
+  // what is only Claude Code's to offer
+  for (const id of ['statusLine', 'usageRenew']) $(id).disabled = !claudeOn;
 
   showShortcut();
   measure();
@@ -136,7 +174,7 @@ function measure() {
   const height = Math.ceil($('groups').getBoundingClientRect().height);
   if (height === told) return;
   told = height;
-  window.stoplight.settingsHeight(height);
+  window.telltale.settingsHeight(height);
 }
 
 // -------------------------------------------------------------------- changing
@@ -153,10 +191,10 @@ function save(change) {
   show(Object.assign({}, settings, change));
   const mine = ++changes;
   const done = (async () => {
-    let s = await window.stoplight.saveSettings(settings).catch(() => null);
+    let s = await window.telltale.saveSettings(settings).catch(() => null);
     if (mine === changes && (!s || missed)) {
       missed = false;
-      s = await window.stoplight.getSettings().catch(() => null);
+      s = await window.telltale.getSettings().catch(() => null);
     }
     if (mine !== changes) return;
     saving = null;
@@ -172,7 +210,7 @@ async function refresh() {
     return;
   }
   const at = changes;
-  const s = await window.stoplight.getSettings().catch(() => null);
+  const s = await window.telltale.getSettings().catch(() => null);
   if (s && at === changes) show(Object.assign({}, settings, s));
 }
 
@@ -270,7 +308,7 @@ $('push').addEventListener('input', () => {
 
 // ----------------------------------------------------------------- the buttons
 
-const canAct = Boolean(window.stoplight.settingsAction);
+const canAct = Boolean(window.telltale.settingsAction);
 const saidTimers = {};
 
 function say(id, text, ms) {
@@ -289,14 +327,21 @@ for (const b of document.querySelectorAll('[data-does]')) {
     let note;
     try {
       await saving; // it is to work with what has just been typed
-      const answer = await window.stoplight.settingsAction(b.dataset.does);
+      const answer = await window.telltale.settingsAction(b.dataset.does);
       note = answer && answer.note;
     } catch {
       note = 'That did not work.';
     }
-    running = false;
     say(b.dataset.says, note || '', SAID_MS);
-    refresh();
+    // The button may now do the opposite (Install has become Remove): it takes
+    // no second click until it has said so for a moment, as the panel's
+    // buttons take none until they have been in sight for one.
+    try {
+      await refresh();
+    } catch {}
+    setTimeout(() => {
+      running = false;
+    }, 600);
   });
 }
 
@@ -330,7 +375,7 @@ function keyOf(e) {
 function waitForKeys(on) {
   if (on === waiting) return;
   waiting = on;
-  window.stoplight.choosingShortcut(on); // so that pressing the present one does not set it off
+  window.telltale.choosingShortcut(on); // so that pressing the present one does not set it off
   showShortcut();
 }
 
@@ -365,14 +410,14 @@ document.addEventListener('keydown', (e) => {
 
 // ------------------------------------------------------------------- beginning
 
-if (window.stoplight.onSettings) {
-  window.stoplight.onSettings((s) => {
+if (window.telltale.onSettings) {
+  window.telltale.onSettings((s) => {
     if (saving) missed = true;
     else if (settings) show(Object.assign({}, settings, s));
   });
 }
 
-window.stoplight.getSettings().then(async (s) => {
+window.telltale.getSettings().then(async (s) => {
   show(s);
   await document.fonts.load('13px Inter').catch(() => {});
   ready = true;
