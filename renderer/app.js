@@ -1187,13 +1187,16 @@ const AIM_SLACK = 8; // how far wide of the plate it may be heading
 // reach it from a session the pointer may cross others. Those are not what it
 // is after, and must not have the plate change under it as it arrives. (The
 // rule is a submenu's: geometry.js, towards.) But the way from the lamp's end
-// runs along the sessions, and whoever leaves the lamp is after those.
+// runs along the sessions, and whoever leaves the lamp is after those: the
+// day's plate is never what the pointer is on its way to. (By the plate that is
+// up and not by what the pointer is on: between the lamp's end and the
+// sessions it is on neither for a moment.)
 function onItsWay(x, y, now) {
   // (looked at from where it was that long ago: at rest, that is where it still was)
   while (trail.length > 1 && now - trail[1].at >= AIM_MS) trail.shift();
   const from = trail[0];
   trail.push({ x, y, at: now });
-  if (!from || !shown || plate.hidden || (hot && hot.foot)) return false;
+  if (!from || !shown || shown.foot || plate.hidden) return false;
   const r = plate.getBoundingClientRect();
   return G.towards(from, { x, y }, { x: r.x, y: r.y, w: r.width, h: r.height }, AIM_SLACK * cfg.scale);
 }

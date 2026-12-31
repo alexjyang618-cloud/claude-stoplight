@@ -1027,10 +1027,12 @@ td {
   width: 60px;
 }
 #plate .shares td:nth-child(3) {
-  width: 52px;
+  width: 48px;
 }
+/* (wide enough that "100%", the widest there is, still stands clear of the
+   figure before it) */
 #plate .shares td:last-child {
-  width: 36px;
+  width: 40px;
   color: var(--ink-2);
 }
 #plate .gauge {
