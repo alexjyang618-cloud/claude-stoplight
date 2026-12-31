@@ -229,3 +229,25 @@ test('only the calls still open are remembered, and a new turn forgets them', ()
   assert.equal(f.awaited.call, null);
   assert.equal(codex.take(f, result(T + MIN + SEC, 'unknown')).events.length, 1);
 });
+
+test('a call that gives something back while its command waits to be allowed has not been answered', () => {
+  const p = player();
+  p.take(meta());
+  p.take(start(T));
+  p.take(call(T + SEC, 'c1', 'Shell', 'npm publish'));
+  const got = codex.asked(p.f, { tool_name: 'Bash', tool_input: { command: 'npm publish' } });
+  p.s = sessions.onEvent(p.s, got.event[0], got.event[1], T + 2 * SEC, 'q1').session;
+  // half a minute on, the program the command is in reports that it is still running
+  assert.deepEqual(p.take(Object.assign(result(T + 32 * SEC, 'c1'), { running: true })), { running: true });
+  assert.equal(p.s.state, 'permission');
+  assert.equal(p.view().wait.ask, 'q1');
+  // and the model waits on it, which is not a new thing for it to be doing
+  assert.equal(p.take(call(T + 33 * SEC, 'w1', 'Wait', null)), null);
+  assert.deepEqual(p.take(Object.assign(result(T + 34 * SEC, 'w1'), { running: true })), { running: true });
+  assert.deepEqual([p.view().wait.tool, p.view().wait.subject], ['Shell', 'npm publish']);
+  // allowed at last, it runs, and the wait that sees it finish is the answer
+  p.take(call(T + 60 * SEC, 'w2', 'Wait', null));
+  p.take(result(T + 61 * SEC, 'w2'));
+  assert.equal(p.s.state, 'working');
+  assert.deepEqual([p.view().tool, p.view().subject], ['Shell', 'npm publish']);
+});

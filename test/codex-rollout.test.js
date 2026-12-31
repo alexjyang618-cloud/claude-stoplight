@@ -222,7 +222,7 @@ test('a program that calls nothing is only code', () => {
 
 test('a call ends with an output of any kind', () => {
   for (const type of ['function_call_output', 'custom_tool_call_output', 'local_shell_call_output', 'tool_search_output']) {
-    assert.deepEqual(R.parse(item(type, { call_id: 'call_1', output: 'ok' })), { kind: 'result', at: AT, call: 'call_1' });
+    assert.deepEqual(R.parse(item(type, { call_id: 'call_1', output: 'ok' })), { kind: 'result', at: AT, call: 'call_1', running: false });
   }
   // an id that is only quoted in the output is not the id
   assert.equal(R.parse(item('function_call_output', { output: 'it says {"call_id":"other"}', call_id: 'call_1' })).call, 'call_1');
@@ -331,9 +331,9 @@ test('an output of megabytes is not read through', () => {
   const big = item('function_call_output', { call_id: 'call_9', output: 'a "quoted" line\n'.repeat(200000) });
   assert.ok(big.length > 3e6);
   const began = process.hrtime.bigint();
-  assert.deepEqual(R.parse(big), { kind: 'result', at: AT, call: 'call_9' });
+  assert.deepEqual(R.parse(big), { kind: 'result', at: AT, call: 'call_9', running: false });
   assert.ok(Number(process.hrtime.bigint() - began) / 1e6 < 50);
-  assert.deepEqual(R.parse(item('function_call_output', { output: 'x'.repeat(3e6), call_id: 'call_9' })), { kind: 'result', at: AT, call: null });
+  assert.deepEqual(R.parse(item('function_call_output', { output: 'x'.repeat(3e6), call_id: 'call_9' })), { kind: 'result', at: AT, call: null, running: false });
 });
 
 test('a line may end as Windows ends them, and have its keys in another order', () => {
@@ -370,4 +370,13 @@ test('a model by its name', () => {
   ]) {
     assert.equal(R.modelName(id), name, String(id));
   }
+});
+
+test('an output that says the call is still going on is marked so', () => {
+  // a program in code mode that has run longer than it was given, as Codex words it
+  const yielded = R.parse(item('custom_tool_call_output', { call_id: 'call_1', output: [{ type: 'input_text', text: 'Script running with cell ID 1\nWall time 31.0 seconds\nOutput:\n' }] }));
+  assert.deepEqual(yielded, { kind: 'result', at: AT, call: 'call_1', running: true });
+  // and a command left running
+  assert.equal(R.parse(item('function_call_output', { call_id: 'call_2', output: 'Process running with session ID 4\nWall time 10 seconds' })).running, true);
+  assert.equal(R.parse(item('function_call_output', { call_id: 'call_3', output: 'Script completed\nWall time 2 seconds\nOutput:\nScript running with cell ID 9 was what it printed' })).running, false);
 });

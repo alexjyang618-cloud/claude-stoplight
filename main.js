@@ -146,9 +146,12 @@ const ASK_HOLD_AGENT_MS = 10 * 60 * 1000;
 const DENIED = `The user denied this from the ${NAME} panel. Do not try to do the same thing another way: carry on without it, or ask them.`;
 // A Codex request is held for the panel only while its user is somewhere
 // else, since Codex shows its own prompt only once the hook has returned; and
-// never longer than this. (The hook itself gives up after lib/hooks.js:
-// CODEX_HOOK_SEC.)
-const CODEX_HOLD_MS = 10 * 60 * 1000;
+// only this long. Codex gives a command half a minute before it hands the turn
+// back to the model with the command "still running", and that clock runs on
+// while a hook is held (it stops for Codex's own prompt): held longer, the
+// model is left to wait on a command nobody has been asked about, and ends its
+// turn without it. Seen with Codex 0.180.
+const CODEX_HOLD_MS = 20 * 1000;
 const CODEX_FRONT_MS = 300; // how often the window in front is looked at meanwhile
 // A session with a reviewer of Codex's own gets most requests answered in
 // seconds, by that. One still open after this long is taken to be the user's.
@@ -586,6 +589,7 @@ function holdAsk(res, payload, codex = null) {
     // was stopped, or it ran out of time): what comes of the request is in its
     // file, as for one that was never held.
     if (codex) {
+      livenessLog(`codex: ${ask} was given up on from Codex's end`);
       for (const s of sessions.values()) sessionLib.unask(s, ask);
       pushState();
     } else settleAsk(ask);
@@ -732,7 +736,7 @@ const codexWatch = codexWatchLib.create({
   home: CODEX_DIR,
   held: SMOKE ? (file) => fs.existsSync(`${file}.held`) : codexWatchLib.isHeld,
   log: livenessLog,
-  on: { took: codexTook, found: codexFound, gone: codexGone },
+  on: { took: codexTook, found: codexFound, gone: codexGone, looked: reconcileCodex },
 });
 // sessions first met in what was read as history: what ended then is not news
 const codexHistory = new Set();
@@ -781,9 +785,24 @@ function applyCodex(id, event, payload, now, ask, replay) {
   return s;
 }
 
+// A thread's file has moved on. If a request of its is being held for the
+// panel and the call it is about has come back as still running, Codex has
+// stopped waiting for it: it is let go of, so that Codex asks in its own
+// window, which is what stops its clock.
+function codexMoved(t, out) {
+  if (!out.running) return;
+  for (const [ask, a] of [...asks]) {
+    if (!a.codex || a.codex.t !== t) continue;
+    livenessLog(`codex: ${ask} is let go of, Codex has stopped waiting for it`);
+    letGo(ask);
+    watchCodexWaits();
+  }
+}
+
 // What a record of a thread's file came to (lib/codex-sessions.js: take).
 function codexTook(t, out, rec, { replay }) {
   if (!agentOn('codex')) return;
+  codexMoved(t, out);
   const now = Date.now();
   const at = Math.min(rec.at || now, now);
   if (out.limits) takeCodexLimits(out.limits, at);
@@ -944,7 +963,7 @@ function followCodex() {
   if (on === codexStarted) return;
   codexStarted = on;
   if (on) {
-    codexWatch.start().then(reconcileCodex);
+    codexWatch.start();
     return;
   }
   codexWatch.stop();
@@ -1005,6 +1024,7 @@ async function codexHook(event, payload, res) {
     const s = sessions.get(session);
     const hwnd = config.answer && !res.writableEnded ? codexWindowAway(s) : 0;
     const ask = hwnd ? holdAsk(res, payload, { t, hwnd }) : null;
+    livenessLog(`codex: ${session.slice(0, 8)} asks leave for ${got.event[1].tool_name}${ask ? `, held for the panel as ${ask}` : ', answered in its own window'}`);
     applyCodex(session, got.event[0], got.event[1], now, ask, false);
     if (ask) sweepAsks(); // in case nothing came of it
     else {
@@ -1024,7 +1044,7 @@ function codexWindowAway(s) {
   if (!s || !s.pid || !desk.available) return 0;
   try {
     const hwnd = desk.find(whereabouts(s));
-    return hwnd && desk.front() !== hwnd ? hwnd : 0;
+    return hwnd && !desk.atWindow(hwnd) ? hwnd : 0;
   } catch {
     return 0;
   }
@@ -1044,12 +1064,12 @@ function watchCodexFront() {
       codexFrontTimer = null;
       return;
     }
-    let front = 0;
-    try {
-      front = desk.front();
-    } catch {}
     for (const [ask, a] of held) {
-      if (a.codex.hwnd !== front) continue;
+      let there = false;
+      try {
+        there = desk.atWindow(a.codex.hwnd);
+      } catch {}
+      if (!there) continue;
       livenessLog(`codex: ${ask} is let go of, its window is in front`);
       letGo(ask);
       watchCodexWaits();
@@ -3907,7 +3927,7 @@ if (!app.requestSingleInstanceLock()) {
     // (asleep, its timers stand still: look again on waking)
     powerMonitor.on('resume', () => {
       syncSessions();
-      if (codexStarted) codexWatch.sync().then(reconcileCodex);
+      if (codexStarted) codexWatch.sync();
       checkLimits();
       refreshUsage('timer');
     });
