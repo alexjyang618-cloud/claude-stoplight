@@ -38,6 +38,12 @@ test('the style sheet is drawn to the same measurements', () => {
   assert.equal(px('#foot', 'width'), G.FOOT);
 });
 
+test('a row with a bar on the plate has 110 for its name, and the rest adds up to the width of the plate', () => {
+  const columns = px('#plate .shares td:nth-child(2)', 'width') + px('#plate .shares td:nth-child(3)', 'width') + px('#plate .shares td:last-child', 'width');
+  assert.equal(110 + px('#plate .shares th', 'padding-right') + columns, G.PLATE_W - 2 * G.EDGE);
+  assert.equal(px('#plate .part', 'width'), G.PLATE_W);
+});
+
 test('at rest the lamp is in the middle of its housing; opened, it is as far from one edge of the panel as from the other', () => {
   for (const [side, prop] of [['.r', 'right'], ['.l', 'left'], ['.b', 'bottom'], ['.t', 'top']]) {
     assert.equal(px(`${side} #lamp`, prop) + G.LAMP_R, G.LAMP_INSET, `${side} lamp`);
@@ -64,6 +70,42 @@ test('the opened lamp has a light for each session, all inside its ring and none
   // two stand side by side; more go round, the first at the top
   assert.equal(G.lights(2)[0].y, G.lights(2)[1].y);
   assert.ok(G.lights(5).every((p) => p.y >= G.lights(5)[0].y - 1e-9));
+});
+
+test('the plate is level with what it describes, and moved only as far as keeps it in the window', () => {
+  // in a bottom corner: how far its bottom is from the window's bottom
+  assert.equal(G.plateY(100, 200, true), G.WINDOW_H - 300);
+  assert.equal(G.plateY(400, 200, true), G.MARGIN); // no lower than the panel
+  assert.equal(G.plateY(0, 200, true), G.WINDOW_H - G.SLACK - 200);
+  // in a top one: how far its top is from the window's top
+  assert.equal(G.plateY(100, 200, false), 100);
+  assert.equal(G.plateY(0, 200, false), G.MARGIN); // no higher than the panel
+  assert.equal(G.plateY(400, 200, false), G.WINDOW_H - G.SLACK - 200);
+  // and at its tallest it is wholly inside, wherever it is wanted
+  for (const up of [true, false]) {
+    for (let at = -50; at <= G.WINDOW_H + 50; at += 25) assert.equal(G.plateY(at, G.PLATE_H, up), G.MARGIN);
+    assert.ok(Number.isInteger(G.plateY(100.4, 200, up)));
+  }
+});
+
+test('the pointer is on its way to the plate while it keeps between where it was and the near corners', () => {
+  const plate = { x: 0, y: 100, w: 300, h: 200 };
+  const from = { x: 500, y: 150 };
+  assert.ok(G.towards(from, { x: 450, y: 150 }, plate, 6)); // straight at it
+  assert.ok(G.towards(from, { x: 400, y: 210 }, plate, 6)); // at its lower corner
+  assert.ok(G.towards(from, { x: 400, y: 128 }, plate, 6)); // at its upper one
+  assert.ok(!G.towards(from, { x: 450, y: 240 }, plate, 6)); // down past it
+  assert.ok(!G.towards(from, { x: 450, y: 110 }, plate, 6)); // up past it
+  assert.ok(!G.towards(from, { x: 499, y: 178 }, plate, 6)); // down the list, a little to the side
+  assert.ok(!G.towards(from, { x: 520, y: 150 }, plate, 6)); // away
+  assert.ok(!G.towards(from, from, plate, 6)); // nowhere
+  assert.ok(G.towards(from, { x: 302, y: 304 }, plate, 6)); // all but there, and a little out
+  // the same the other way round, from a left corner
+  const right = { x: 700, y: 100, w: 300, h: 200 };
+  assert.ok(G.towards(from, { x: 600, y: 210 }, right, 6));
+  assert.ok(!G.towards(from, { x: 450, y: 150 }, right, 6));
+  // from on the plate itself there is no way to it
+  assert.ok(!G.towards({ x: 100, y: 150 }, { x: 90, y: 150 }, plate, 6));
 });
 
 test('a point is on the widget when it is on one of its parts, or near enough', () => {
