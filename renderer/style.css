@@ -580,10 +580,14 @@ td {
 .t #rest { top: 16px; }
 .r #rest.said { padding: 0 42px 0 15px; }
 .l #rest.said { padding: 0 15px 0 42px; }
+/* (once it has faded it is not there at all: what is only unseen is still
+   dragged by, and with a word in it the housing reaches over the buttons of a
+   session that is asking) */
 .open #rest {
   opacity: 0;
+  visibility: hidden;
   pointer-events: none;
-  transition: opacity 0.12s linear;
+  transition: opacity 0.12s linear, visibility 0s linear 0.12s;
 }
 #word {
   transition: opacity 0.08s linear;

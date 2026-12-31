@@ -1247,14 +1247,16 @@ function lostKeyboard() {
 window.addEventListener('blur', lostKeyboard);
 
 // Tell main which parts of the window are the widget right now, so it can tell
-// when the pointer is over it.
+// when the pointer is over it: the panel and the plate, and while the plate
+// stands taller than the panel, the corner between them that the way from one
+// to the other cuts (geometry.js: bridge).
 let lastLive = '';
 function reportLive() {
   const rects = (expanded ? [panel, !plate.hidden && plate] : [restEl]).filter(Boolean).map((e) => {
     const r = e.getBoundingClientRect();
     return { x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.width), h: Math.round(r.height) };
   });
-  const region = { open: expanded, pinned, usage: Boolean(shown && (shown.usage || shown.foot)), rects };
+  const region = { open: expanded, pinned, usage: Boolean(shown && (shown.usage || shown.foot)), rects, bridge: expanded && rects.length > 1 ? G.bridge(rects[0], rects[1]) : null };
   const key = JSON.stringify(region);
   if (key === lastLive) return;
   lastLive = key;

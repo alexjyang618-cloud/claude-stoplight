@@ -137,6 +137,59 @@ test('the pointer is on its way to the plate while it keeps between where it was
   assert.ok(!G.towards({ x: 100, y: 150 }, { x: 90, y: 150 }, plate, 6));
 });
 
+test('where the plate stands taller than the panel, the corner between the two is a way from one to the other', () => {
+  // a bottom right corner: the plate is to the panel's left, and reaches up past it
+  const panel = { x: 308, y: 200, w: 480, h: 282 };
+  const tall = { x: 2, y: 2, w: 300, h: 480 };
+  assert.deepEqual(G.bridge(panel, tall), [{ x: 302, y: 2 }, { x: 308, y: 200 }, { x: 788, y: 200 }]);
+  // a top right one: it reaches down past it
+  const hung = { x: 308, y: 8, w: 480, h: 282 };
+  const down = { x: 2, y: 8, w: 300, h: 480 };
+  assert.deepEqual(G.bridge(hung, down), [{ x: 302, y: 488 }, { x: 308, y: 290 }, { x: 788, y: 290 }]);
+  // and the two left corners, where the plate is to the panel's right
+  const left = { x: 8, y: 200, w: 480, h: 282 };
+  assert.deepEqual(G.bridge(left, { x: 494, y: 2, w: 300, h: 480 }), [{ x: 494, y: 2 }, { x: 488, y: 200 }, { x: 8, y: 200 }]);
+  assert.deepEqual(G.bridge({ x: 8, y: 8, w: 480, h: 282 }, { x: 494, y: 8, w: 300, h: 480 }), [{ x: 494, y: 488 }, { x: 488, y: 290 }, { x: 8, y: 290 }]);
+  // a plate no taller than the panel, or level with one end of it, has no such corner
+  assert.equal(G.bridge(panel, { x: 2, y: 240, w: 300, h: 200 }), null);
+  assert.equal(G.bridge(panel, { x: 2, y: 200, w: 300, h: 282 }), null);
+  assert.equal(G.bridge(panel, null), null);
+  assert.equal(G.bridge(null, tall), null);
+});
+
+test('the straight way from a session to the far end of a tall plate is on the widget all along', () => {
+  const panel = { x: 308, y: 200, w: 480, h: 282 };
+  const plate = { x: 2, y: 2, w: 300, h: 480 };
+  const corner = G.bridge(panel, plate);
+  const on = (x, y) => G.hit([panel, plate], x, y, 8) || G.inTriangle(corner, x, y);
+  // from the ends of the lowest row and of the highest, to every part of the plate's near edge
+  for (const from of [{ x: 780, y: 470 }, { x: 320, y: 470 }, { x: 780, y: 210 }, { x: 540, y: 340 }]) {
+    for (let y = plate.y; y <= plate.y + plate.h; y += 6) {
+      for (let i = 0; i <= 200; i++) {
+        const at = { x: from.x + ((plate.x + plate.w - from.x) * i) / 200, y: from.y + ((y - from.y) * i) / 200 };
+        assert.ok(on(at.x, at.y), `from ${from.x},${from.y} to the plate at ${y}: off at ${Math.round(at.x)},${Math.round(at.y)}`);
+      }
+    }
+  }
+  // without the corner it is not
+  assert.ok(!G.hit([panel, plate], 540, 110, 8));
+  assert.ok(on(540, 110));
+});
+
+test('a point is in a triangle when it is on it or on its edge, whichever way round its points are given', () => {
+  const t = [{ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 0, y: 10 }];
+  for (const points of [t, [t[2], t[1], t[0]]]) {
+    assert.ok(G.inTriangle(points, 2, 2));
+    assert.ok(G.inTriangle(points, 0, 0)); // a corner
+    assert.ok(G.inTriangle(points, 5, 5)); // an edge
+    assert.ok(!G.inTriangle(points, 6, 6));
+    assert.ok(!G.inTriangle(points, -1, 2));
+    assert.ok(!G.inTriangle(points, 2, -1));
+  }
+  assert.ok(!G.inTriangle(null, 1, 1));
+  assert.ok(!G.inTriangle([t[0], t[1]], 1, 1));
+});
+
 test('the dial is inside the housing at rest and is the lamp\'s edge when opened, and is drawn to those measurements', () => {
   // at rest: clear of the housing's edge, which is a line of 1px, by as much again
   assert.ok(G.DIAL_REST_R + G.DIAL_W / 2 <= G.REST_R - 2);
