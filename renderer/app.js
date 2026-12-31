@@ -94,6 +94,13 @@ function fmtUntil(t, now) {
   return h < 24 ? `${h}h ${m % 60}m` : `${Math.floor(h / 24)}d ${h % 24}h`;
 }
 
+// "14:20" today and "Thu" on another day: when a figure was read, in the
+// little room beside it
+function fmtAsOf(t, now) {
+  const d = new Date(t);
+  return d.toDateString() === new Date(now).toDateString() ? d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : d.toLocaleDateString([], { weekday: 'short' });
+}
+
 // "14:20" today, "Thu 9:00" on another day, as the computer writes the time
 function fmtAt(t, now) {
   const d = new Date(t);
@@ -107,6 +114,13 @@ function fmtTokens(n) {
   const [unit, size] = n >= 999.5e6 ? ['B', 1e9] : n >= 999.5e3 ? ['M', 1e6] : ['K', 1e3];
   const v = n / size;
   return `${v >= 9.95 ? Math.round(v) : Math.round(v * 10) / 10}${unit}`;
+}
+
+// A folder as it is said: the user's own folder is written ~, so a path on
+// show says no more about them than it must. (C:\Users\name\dev\x is ~\dev\x.)
+function tildePath(cwd) {
+  const m = /^([A-Za-z]:[\\/]Users[\\/][^\\/]+|\/(?:home|Users)\/[^/]+)(?=$|[\\/])/.exec(String(cwd || ''));
+  return m ? `~${String(cwd).slice(m[0].length)}` : String(cwd || '');
 }
 
 // a command is broken between its words, not in the middle of --a-flag
@@ -248,28 +262,87 @@ function makeLimit() {
   return g;
 }
 
-// Each figure of one agent as it stands now, for the panel and the plate.
+// What a limit is called: the length of its window, and whose it is when it
+// is one model's. (lib/usage.js and lib/codex-usage.js name them shortly: 5h,
+// Week, and the model alone.)
+function limitName(b) {
+  if (b.key === 'session' && b.label === '5h') return '5 hours';
+  if (b.key === 'model') return `Week \u00b7 ${b.label}`;
+  return b.label;
+}
+
+// Each figure of one agent as it stands now, for the panel, the plate and the
+// lamp's ring.
 function readings(bars, now) {
   return (bars || []).map((b) => {
     // a window that has reset since it was read starts again from nothing
     const rolled = Boolean(b.resetsAt && now >= b.resetsAt);
     const pace = rolled ? null : Pace.of(b, now);
+    const percent = rolled ? 0 : b.percent;
+    const spent = !rolled && Number.isFinite(b.usedUsd) && Number.isFinite(b.limitUsd) ? `${fmtUsd(b.usedUsd)} of ${fmtUsd(b.limitUsd)}` : '';
     return {
       key: b.key,
       label: b.label,
-      title: b.title || '', // (in full, where there is room for it)
-      percent: rolled ? 0 : b.percent,
+      name: limitName(b),
+      title: b.title || limitName(b), // (in full, where there is room for it)
+      percent,
       resetsAt: rolled ? null : b.resetsAt,
       asOf: b.asOf || 0,
-      stale: !rolled && now - (b.asOf || 0) >= USAGE_STALE_MS,
+      // (an agent at its limit stops replying, and its figures stop coming:
+      // one that is full stays as it is, undimmed, until its window resets)
+      stale: !rolled && percent < 100 && now - (b.asOf || 0) >= USAGE_STALE_MS,
+      // its reset has passed since it was read, and nothing newer has come
+      rolled,
       // (a spend limit says what has been spent, and of how much)
-      spent: !rolled && Number.isFinite(b.usedUsd) && Number.isFinite(b.limitUsd) ? `${fmtUsd(b.usedUsd)} of ${fmtUsd(b.limitUsd)}` : '',
+      spent,
       pace,
-      // how much of its window has passed, and how many parts the window is in
-      elapsed: pace ? pace.expected / 100 : rolled ? 0 : null,
+      // how much of its window has passed; null when there is no telling
+      elapsed: pace ? pace.elapsed : null,
+      // how much attention it wants: 'red', 'amber' or none (pace.js)
+      tone: Pace.tone(percent, pace),
+      // (a window with nothing used and no end is one that has yet to start)
+      begun: Boolean(percent || spent || (!rolled && b.resetsAt)),
+      // how many parts the old scale drew its window in (it goes with scale.js)
       parts: Scale.partsFor(b.windowMs > 0 ? b.windowMs : Pace.WINDOW_MS[b.key] || 0),
     };
   });
+}
+
+// Where a limit is heading, in the few words there is room for beside it,
+// under the heading "At this pace": { text, cls }, cls being its tone. How
+// much will be left over at its reset when it lasts ("17% to spare"); how long
+// until it is full when it does not (in the same units as the time to its
+// reset, so the two can be told apart at a look).
+function forecast(r, now) {
+  const { pace } = r;
+  if (r.rolled) return { text: 'Has reset', cls: '' };
+  if (!r.begun) return { text: 'Not started', cls: '' };
+  if (r.percent >= 100) return { text: 'Limit reached', cls: r.tone };
+  if (r.stale) return { text: `As of ${fmtAsOf(r.asOf, now)}`, cls: '' };
+  // (a limit with no window has no pace: what has been spent of it, if it says)
+  if (!pace) return { text: r.spent || '\u2013', cls: r.tone };
+  if (!pace.settled) return { text: 'Too soon to say', cls: r.tone };
+  if (pace.runsOutAt) return { text: `Full in ${fmtUntil(pace.runsOutAt, now)}`, cls: r.tone };
+  if (pace.state === 'even') return { text: 'Just enough', cls: r.tone };
+  return { text: `${100 - Math.min(pace.projected, 99)}% to spare`, cls: r.tone };
+}
+
+// The same at length, for the plate and for a screen reader: where an even
+// pace would be by now, and where this one leads. "" when there is no telling.
+function forecastSaid(r, now) {
+  const { pace } = r;
+  if (!pace || r.percent >= 100) return '';
+  const even = `Even pace is ${Math.round(pace.expected)}% now`;
+  if (!pace.settled) return `${even}, too soon to say where this leads`;
+  if (pace.runsOutAt) return `${even}, full at ${fmtAt(pace.runsOutAt, now)}`;
+  return `${even}, on course for ${Math.min(pace.projected, 100)}%`;
+}
+
+// The limit the lamp's ring shows: of every agent's, the one that binds first
+// (pace.js: tightest), with whose it is; or null when no figure is known.
+function tightestNow(now) {
+  const all = usageNow(now).flatMap((p) => p.list.map((r) => Object.assign({ agent: p.name }, r)));
+  return Pace.tightest(all.filter((r) => r.begun));
 }
 
 // The agents that have figures, each with them: [{ id, name, plan, list }].
@@ -1182,8 +1255,6 @@ function render() {
   setText(clockEl, sum.since === null ? '' : fmtClock(held));
   renderUsage(now);
   renderList(now);
-  // (the plate stands on the panel, however tall that is just now)
-  root.style.setProperty('--panel-h', `${panel.offsetHeight}px`);
   // something may have moved under a pointer that has not
   if (pointer) pointAt(pointer.x, pointer.y);
   if (shown) renderPlate(now);

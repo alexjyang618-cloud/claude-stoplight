@@ -1,4 +1,4 @@
-/* The widget: a lamp at rest, a panel opened out of it, and a plate over the
+/* The widget: a lamp at rest, a panel opened out of it, and a plate beside the
    panel. Sizes are in geometry.js; app.js sets the corner and the state on
    #root. See tokens.css for the colours and why there are so few. */
 
@@ -27,10 +27,10 @@ body {
   --ease: cubic-bezier(0.2, 0, 0, 1);
   --iris: cubic-bezier(0.45, 0, 0.15, 1);
   --rest-w: 36px; /* the housing's width, with a word in it or without (app.js) */
-  --panel-h: 60px; /* how tall the panel is now, for the plate to stand on (app.js) */
+  --plate-y: 8px; /* how far the plate is from the window's edge at the lamp's end (app.js) */
   position: relative;
-  width: 590px;
-  height: 584px;
+  width: 796px;
+  height: 490px;
   color: var(--ink);
   font: 400 12px/16px var(--font);
 }
@@ -87,8 +87,8 @@ td {
    the panel reads the same way in all four; only where the lamp is, and what
    is nearest it, changes with the corner. */
 #panel {
-  width: 580px;
-  max-height: 372px;
+  width: 480px;
+  max-height: 440px;
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -551,7 +551,7 @@ td {
    held, and the lamp. This is what the widget is dragged by. */
 #foot {
   flex: none;
-  width: 146px;
+  width: 60px;
   display: flex;
   flex-direction: column;
   white-space: nowrap;
@@ -811,37 +811,30 @@ td {
 
 /* ----------------------------------------------------------------- the plate */
 
-/* More about whatever the pointer is on, on a plate as wide as the panel that
-   stands over it (under it, in a top corner). It is in columns, each a matter
-   of its own, so that most of it can be read without scrolling; a column with
-   more than fits is scrolled by itself. Nothing in the panel moves for it. */
+/* More about whatever the pointer is on, on a plate that stands beside the
+   panel, on the side away from the screen's edge, level with what it is about
+   (app.js says how far along: --plate-y). One column, as tall as what is in
+   it; only one with more than the window has room for is scrolled. Nothing in
+   the panel moves for it. */
 #plate {
-  width: 580px;
-  max-height: 196px;
-  display: flex;
-  overflow: hidden;
-}
-.r #plate { right: 8px; }
-.l #plate { left: 8px; }
-.b #plate { bottom: calc(14px + var(--panel-h)); }
-.t #plate { top: calc(14px + var(--panel-h)); }
-#plate section {
-  flex: 1 1 0;
-  min-width: 0;
-  max-height: 196px;
-  padding: 11px 16px 12px;
+  width: 300px;
+  max-height: 480px;
   overflow: hidden auto;
 }
-#plate section.wide {
-  flex-grow: 1.5;
+.r #plate { right: 494px; }
+.l #plate { left: 494px; }
+.b #plate { bottom: var(--plate-y); }
+.t #plate { top: var(--plate-y); }
+#plate section {
+  padding: 12px 16px;
 }
 #plate section + section {
-  border-left: 1px solid var(--line);
+  padding-top: 0;
 }
-#plate section::-webkit-scrollbar {
+#plate::-webkit-scrollbar {
   width: 5px;
 }
-#plate section::-webkit-scrollbar-thumb {
+#plate::-webkit-scrollbar-thumb {
   background: var(--edge);
 }
 /* the matters within a column */

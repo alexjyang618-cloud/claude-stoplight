@@ -16,10 +16,11 @@ const px = (selector, prop) => {
   return assert.fail(`no ${prop} for ${selector}`);
 };
 
-test('the window has room for the panel at its tallest and the plate over it', () => {
-  assert.equal(G.MARGIN + G.PANEL_W + G.SLACK, G.WINDOW_W);
-  assert.equal(G.MARGIN + G.PANEL_H + G.GAP + G.PLATE_H + G.SLACK, G.WINDOW_H);
-  assert.equal(G.PLATE_W, G.PANEL_W);
+test('the window has room for the panel at its tallest and the plate beside it', () => {
+  assert.equal(G.MARGIN + G.PANEL_W + G.GAP + G.PLATE_W + G.SLACK, G.WINDOW_W);
+  assert.equal(G.MARGIN + Math.max(G.PANEL_H, G.PLATE_H) + G.SLACK, G.WINDOW_H);
+  // (the way from one to the other is on the widget: main.js counts this much around each as it)
+  assert.ok(G.GAP <= G.MARGIN);
 });
 
 test('the style sheet is drawn to the same measurements', () => {
@@ -29,13 +30,12 @@ test('the style sheet is drawn to the same measurements', () => {
   assert.equal(px('#panel', 'max-height'), G.PANEL_H);
   assert.equal(px('#plate', 'width'), G.PLATE_W);
   assert.equal(px('#plate', 'max-height'), G.PLATE_H);
-  assert.equal(px('#plate section', 'max-height'), G.PLATE_H);
   assert.equal(px('.r #panel', 'right'), G.MARGIN);
-  assert.equal(px('.r #plate', 'right'), G.MARGIN);
+  assert.equal(px('.l #panel', 'left'), G.MARGIN);
+  // the plate is beside the panel, the gap between them
+  assert.equal(px('.r #plate', 'right'), G.MARGIN + G.PANEL_W + G.GAP);
+  assert.equal(px('.l #plate', 'left'), G.MARGIN + G.PANEL_W + G.GAP);
   assert.equal(px('#foot', 'width'), G.FOOT);
-  // the plate stands on the panel, the gap between them above it
-  assert.match(css, /\.b #plate \{\s*bottom: calc\(14px \+ var\(--panel-h\)\);/);
-  assert.equal(G.MARGIN + G.GAP, 14);
 });
 
 test('at rest the lamp is in the middle of its housing; opened, it is as far from one edge of the panel as from the other', () => {
@@ -48,18 +48,6 @@ test('at rest the lamp is in the middle of its housing; opened, it is as far fro
   assert.equal(px('#rest', 'height'), 2 * G.REST_R);
   // (and the lamp's end of the panel is at least as tall as the lamp and its margins)
   assert.ok(px('#deck', 'min-height') >= 2 * G.OPEN_INSET);
-});
-
-test('the usage columns add up to what the panel has room for, with the needle in the middle of the tracks', () => {
-  const S = require('../renderer/scale.js');
-  const cols = /\.prov \{[^}]*grid-template-columns: ([^;]+);/.exec(css)[1].split(' ').map((v) => parseFloat(v));
-  assert.equal(cols.length, 6);
-  const pad = 16;
-  assert.equal(cols.reduce((sum, v) => sum + v, 0), G.PANEL_W - 2 * pad);
-  assert.equal(cols[2], S.ZONE);
-  // the needle is 2px wide, centred where the tracks say now is
-  assert.equal(px('#needle', 'left') + 1, pad + cols[0] + cols[1] + S.NEEDLE);
-  assert.equal(px('#scale-head .now', 'left') + px('#scale-head .now', 'width') / 2, cols[0] + cols[1] + S.NEEDLE);
 });
 
 test('the opened lamp has a light for each session, all inside its ring and none on another', () => {
