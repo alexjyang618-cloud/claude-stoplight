@@ -183,7 +183,7 @@ function summary() {
     const word = done > 1 ? `${done} finished` : done ? 'Finished' : 'Ready';
     return { word, since: last(data.sessions) };
   }
-  return { word: 'No sessions', since: null };
+  return { word: 'Idle', since: null };
 }
 
 // ----------------------------------------------------------------------- DOM

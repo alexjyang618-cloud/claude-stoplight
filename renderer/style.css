@@ -546,11 +546,11 @@ td {
   -webkit-app-region: drag;
 }
 .r #foot {
-  padding: 0 62px 0 15px;
+  padding: 0 58px 0 14px;
   border-left: 1px solid var(--line);
 }
 .l #foot {
-  padding: 0 15px 0 62px;
+  padding: 0 14px 0 58px;
   border-right: 1px solid var(--line);
 }
 /* (level with the lamp, whose middle is 30px in from the panel's corner) */

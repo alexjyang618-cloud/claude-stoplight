@@ -3838,6 +3838,8 @@ function runSmoke() {
     state: () => ({
       corner,
       live,
+      // (Windows gives the keyboard only to a program the user has just used)
+      focused: win.isFocused(),
       lamp: config.lamp,
       dock: config.dock,
       bounds: win.getBounds(),
