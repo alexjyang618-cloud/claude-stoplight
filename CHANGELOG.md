@@ -1,5 +1,12 @@
 # Changelog
 
+## 3.2.0 (2026-12-31)
+
+**The lamp's ring can be set to one limit of your choosing.** Left to itself it shows the limit that binds first, as before. **Settings → Plan usage → The lamp's ring shows** has every limit of every agent you follow (*Claude: 5 hours*, *Claude: Week*, *Claude: Week · Fable*, *Codex: 5 hours*, *Codex: Week*, and whatever else your plan has), and the ring then shows that one, in its own colour, whatever the others are doing.
+
+- **A limit at red is still said beside the resting lamp**, whichever limit the ring is set to, and the plate on the lamp still says which one the ring shows.
+- **While the chosen limit has no figure** (its agent has not replied yet, or is no longer followed), the ring shows the limit that binds first, and the choice is kept.
+
 ## 3.1.0 (2026-12-31)
 
 **The opened panel and its plates are redrawn, so that what wants your attention can be picked out at a look.** The panel is narrower, each limit is a plain bar, sessions go one to a row, and the detail stands beside the panel instead of over it.
