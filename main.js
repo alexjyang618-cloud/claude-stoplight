@@ -43,23 +43,33 @@ app.disableHardwareAcceleration();
 const APP_ID = 'com.alexyang.claude-stoplight';
 if (process.platform === 'win32') app.setAppUserModelId(app.isPackaged ? APP_ID : process.execPath);
 
+// TELLTALE_SMOKE=<folder>: play a scripted session at ourselves, save what the
+// widget showed there, and exit (lib/smoke.js). For checking a build unattended.
+const SMOKE = process.env.TELLTALE_SMOKE || '';
+
 // TELLTALE_DATA_DIR moves the widget's own files, for running a second copy
 // under test. Claude Code keeps its files under CLAUDE_CONFIG_DIR when that is
 // set, and Codex under CODEX_HOME, so the widget looks there too.
-const DATA_DIR = process.env.TELLTALE_DATA_DIR || path.join(os.homedir(), `.${SLUG}`);
+//
+// A scripted run writes to all three. Any of them it has not been pointed
+// somewhere for, it keeps in a folder of its own beside what it saves, so
+// that it can never be the user's settings it rewrites, whatever it was
+// started with.
+const own = (name, usual) => (SMOKE ? path.join(SMOKE, name) : usual);
+const DATA_DIR = process.env.TELLTALE_DATA_DIR || own('data', path.join(os.homedir(), `.${SLUG}`));
 // Where it kept them under its old name: what is there is brought over, once.
-const OLD_DATA_DIR = process.env.TELLTALE_DATA_DIR ? null : path.join(os.homedir(), LEGACY.dataDir);
+const OLD_DATA_DIR = process.env.TELLTALE_DATA_DIR || SMOKE ? null : path.join(os.homedir(), LEGACY.dataDir);
 const CONFIG_PATH = path.join(DATA_DIR, 'config.json');
 const STATE_PATH = path.join(DATA_DIR, 'state.json');
-const CLAUDE_DIR = process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude');
+const CLAUDE_DIR = process.env.CLAUDE_CONFIG_DIR || own('claude', path.join(os.homedir(), '.claude'));
 const CLAUDE_SETTINGS = path.join(CLAUDE_DIR, 'settings.json');
 // Claude Code's own config file: beside the folder, or in it when the folder
 // has been moved
-const CLAUDE_CONFIG = process.env.CLAUDE_CONFIG_DIR ? path.join(CLAUDE_DIR, '.claude.json') : path.join(os.homedir(), '.claude.json');
+const CLAUDE_CONFIG = process.env.CLAUDE_CONFIG_DIR || SMOKE ? path.join(CLAUDE_DIR, '.claude.json') : path.join(os.homedir(), '.claude.json');
 // Codex's folder: its hooks, the trust its user has given them, whether it is
 // signed in (the file is looked for, never read), its sessions as it writes
 // them, and the names it has given them.
-const CODEX_DIR = process.env.CODEX_HOME || path.join(os.homedir(), '.codex');
+const CODEX_DIR = process.env.CODEX_HOME || own('codex', path.join(os.homedir(), '.codex'));
 const CODEX_HOOKS = path.join(CODEX_DIR, 'hooks.json');
 const CODEX_CONFIG = path.join(CODEX_DIR, 'config.toml');
 const CODEX_AUTH = path.join(CODEX_DIR, 'auth.json');
@@ -69,11 +79,7 @@ const CODEX_INDEX = path.join(CODEX_DIR, 'session_index.jsonl');
 // the script its one hook runs (lib/hooks.js)
 const CODEX_SCRIPT = path.join(DATA_DIR, hooksLib.CODEX_SCRIPT);
 
-// TELLTALE_SMOKE=<folder>: play a scripted session at ourselves, save what the
-// widget showed there, and exit (lib/smoke.js). For checking a build unattended.
-const SMOKE = process.env.TELLTALE_SMOKE || '';
-
-// The window has room for the opened panel and the plate beside it, and never
+// The window has room for the opened panel and the plate over it, and never
 // resizes: resizes can't animate smoothly on Windows. At rest all of it but the
 // lamp is fully transparent, and it lets the mouse through wherever the widget
 // is not (letClicksPass), so it obstructs nothing.
@@ -221,8 +227,13 @@ function clampInt(v, lo, hi, dflt) {
   return Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : dflt;
 }
 
+// (a scripted run with no settings of its own keeps off the port a widget in
+// use on the same computer would be listening on)
+const SMOKE_PORT = 47716;
+
 function loadConfig() {
-  config = Object.assign({}, DEFAULTS, readJson(CONFIG_PATH) || {});
+  const saved = readJson(CONFIG_PATH);
+  config = Object.assign({}, DEFAULTS, SMOKE && !saved ? { port: SMOKE_PORT } : null, saved || {});
   config.port = clampInt(config.port, 1024, 65535, DEFAULTS.port);
   config.sizePct = clampInt(config.sizePct, SIZE_MIN, SIZE_MAX, DEFAULTS.sizePct);
   config.pruneHours = clampInt(config.pruneHours, 1, 168, DEFAULTS.pruneHours);
@@ -626,9 +637,12 @@ function settleAsk(ask) {
 
 // It goes on waiting, in its own window only.
 function letGo(ask) {
+  const held = asks.get(ask);
   if (!endAsk(ask, null)) return;
   for (const s of sessions.values()) sessionLib.unask(s, ask);
   pushState();
+  // (Codex asks there now, and what is answered there is not seen here: see watchCodexWaits)
+  if (held && held.codex) watchCodexWaits();
 }
 
 // `always`: a yes that is to hold from now on, with the rule Claude Code itself
@@ -1320,7 +1334,12 @@ function startServer() {
     req.on('error', () => {});
   });
   server.on('error', (err) => {
-    if (err.code === 'EADDRINUSE') {
+    // (a scripted run has nobody to read a dialog: it says so in the log, and ends)
+    if (err.code === 'EADDRINUSE' && SMOKE) {
+      livenessLog(`port ${config.port} is in use: the run cannot go on`);
+      console.error(`Port ${config.port} is in use, so the scripted run cannot go on. Put another in config.json in ${DATA_DIR}.`);
+      app.exit(3);
+    } else if (err.code === 'EADDRINUSE') {
       dialog.showErrorBox(
         NAME,
         `Port ${config.port} is already in use, so hook events can't be received.\n` +

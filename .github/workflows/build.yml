@@ -36,17 +36,20 @@ jobs:
 
       - run: npm test
 
-      # Each run gets scratch folders for the widget's files and for Claude
-      # Code's, so it finds no settings but the ones put there for it.
+      # Each run gets scratch folders for the widget's files, for Claude Code's
+      # and for Codex's, so it finds no settings but the ones put there for it.
+      # (Left to itself a scripted run keeps all three beside what it saves; they
+      # are named here so that each run's are its own.)
       - name: Scripted run from source, no status line configured
         shell: pwsh
         run: |
-          $base = Join-Path $env:RUNNER_TEMP 'clawd-a'
-          $env:CLAWD_SMOKE = Join-Path $base 'out'
-          $env:CLAWD_DATA_DIR = Join-Path $base 'data'
+          $base = Join-Path $env:RUNNER_TEMP 'telltale-a'
+          $env:TELLTALE_SMOKE = Join-Path $base 'out'
+          $env:TELLTALE_DATA_DIR = Join-Path $base 'data'
           $env:CLAUDE_CONFIG_DIR = Join-Path $base 'claude'
+          $env:CODEX_HOME = Join-Path $base 'codex'
           npx electron . "--user-data-dir=$(Join-Path $base 'profile')"
-          node scripts/check-smoke.js $env:CLAWD_SMOKE plain
+          node scripts/check-smoke.js $env:TELLTALE_SMOKE plain
 
       # A status line already configured must be kept: wrapped, tried, and
       # only then pointed at. The folders have a space in their names, as a
@@ -55,19 +58,20 @@ jobs:
       - name: Scripted run from source, with a status line of the user's own
         shell: pwsh
         run: |
-          $base = Join-Path $env:RUNNER_TEMP 'clawd b'
+          $base = Join-Path $env:RUNNER_TEMP 'telltale b'
           $claude = Join-Path $base 'claude'
           New-Item -ItemType Directory -Force $claude | Out-Null
           $script = Join-Path $base 'their status.js'
           [System.IO.File]::WriteAllText($script, "process.stdin.resume(); process.stdin.on('end', () => console.log('their status line'));")
           $settings = @{ statusLine = @{ type = 'command'; command = ('node "' + ($script -replace '\\', '/') + '"'); padding = 1 } }
           [System.IO.File]::WriteAllText((Join-Path $claude 'settings.json'), ($settings | ConvertTo-Json -Depth 5))
-          $env:CLAWD_SMOKE = Join-Path $base 'out'
-          $env:CLAWD_DATA_DIR = Join-Path $base 'data'
+          $env:TELLTALE_SMOKE = Join-Path $base 'out'
+          $env:TELLTALE_DATA_DIR = Join-Path $base 'data'
           $env:CLAUDE_CONFIG_DIR = $claude
+          $env:CODEX_HOME = Join-Path $base 'codex'
           npx electron . --disable-direct-composition "--user-data-dir=$(Join-Path $base 'profile')"
-          Get-Content (Join-Path $env:CLAWD_DATA_DIR 'liveness.log') -ErrorAction SilentlyContinue | Select-String 'status line'
-          node scripts/check-smoke.js $env:CLAWD_SMOKE wrap
+          Get-Content (Join-Path $env:TELLTALE_DATA_DIR 'liveness.log') -ErrorAction SilentlyContinue | Select-String 'status line'
+          node scripts/check-smoke.js $env:TELLTALE_SMOKE wrap
 
       - name: Build the installer
         run: npm run dist
@@ -75,13 +79,14 @@ jobs:
       - name: Scripted run of the built app
         shell: pwsh
         run: |
-          $exe = Join-Path $env:USERPROFILE '.claude-stoplight\build\win-unpacked\Clawd.exe'
-          $base = Join-Path $env:RUNNER_TEMP 'clawd-c'
-          $env:CLAWD_SMOKE = Join-Path $base 'out'
-          $env:CLAWD_DATA_DIR = Join-Path $base 'data'
+          $exe = Join-Path $env:USERPROFILE '.telltale\build\win-unpacked\Telltale.exe'
+          $base = Join-Path $env:RUNNER_TEMP 'telltale-c'
+          $env:TELLTALE_SMOKE = Join-Path $base 'out'
+          $env:TELLTALE_DATA_DIR = Join-Path $base 'data'
           $env:CLAUDE_CONFIG_DIR = Join-Path $base 'claude'
+          $env:CODEX_HOME = Join-Path $base 'codex'
           Start-Process -FilePath $exe -ArgumentList "--user-data-dir=$(Join-Path $base 'profile')" -Wait
-          node scripts/check-smoke.js $env:CLAWD_SMOKE plain
+          node scripts/check-smoke.js $env:TELLTALE_SMOKE plain
 
       # For looking at a Windows frame without downloading the artifact: a
       # commit whose message carries [preview] prints one, base64, in the log.
@@ -89,7 +94,7 @@ jobs:
         if: contains(github.event.head_commit.message, '[preview]')
         shell: pwsh
         run: |
-          $b = [Convert]::ToBase64String([IO.File]::ReadAllBytes((Join-Path $env:RUNNER_TEMP 'clawd-c\out\preview.jpg')))
+          $b = [Convert]::ToBase64String([IO.File]::ReadAllBytes((Join-Path $env:RUNNER_TEMP 'telltale-c\out\preview.jpg')))
           Write-Output 'PREVIEW-BEGIN'
           for ($i = 0; $i -lt $b.Length; $i += 160) { Write-Output $b.Substring($i, [Math]::Min(160, $b.Length - $i)) }
           Write-Output 'PREVIEW-END'
@@ -98,11 +103,11 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: clawd-${{ github.sha }}
+          name: telltale-${{ github.sha }}
           if-no-files-found: warn
           path: |
             dist/
-            ${{ runner.temp }}/clawd*/out/
+            ${{ runner.temp }}/telltale*/out/
 
       - name: Publish the release
         if: contains(github.event.head_commit.message, '[release]')

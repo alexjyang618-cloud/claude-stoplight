@@ -3,7 +3,17 @@ const assert = require('node:assert/strict');
 
 const S = require('../renderer/scale.js');
 
-const of = (list, kind) => list.filter((p) => p.kind === kind);
+const of = (list, kind) => list.filter((p) => (kind === 'track' ? p.kind === 'track' || p.kind === 'ahead' : p.kind === kind));
+// a track's blocks, whole: the part of one that has passed and the part to come are one block
+const blocksOf = (list) => {
+  const out = [];
+  for (const p of of(list, 'track')) {
+    const last = out[out.length - 1];
+    if (last && last.x + last.w === p.x) last.w += p.w;
+    else out.push({ x: p.x, w: p.w });
+  }
+  return out;
+};
 const end = (list) => Math.max(...list.map((p) => p.x + p.w));
 const start = (list) => Math.min(...list.map((p) => p.x));
 
@@ -33,13 +43,13 @@ test('what is used beyond an even pace is the part past the needle, and only tha
 });
 
 test('a track is in blocks, the parts of its window, with a gap between two', () => {
-  const blocks = of(S.track({ used: 0, elapsed: 0.5, parts: 7 }), 'track');
+  const blocks = blocksOf(S.track({ used: 0, elapsed: 0.5, parts: 7 }));
   assert.equal(blocks.length, 7);
   for (let i = 1; i < blocks.length; i++) assert.equal(blocks[i].x - (blocks[i - 1].x + blocks[i - 1].w), S.GAP);
   // and what is filled keeps to the blocks, gaps and all
   const full = S.track({ used: 1, elapsed: 1, parts: 5 });
   assert.equal(of(full, 'used').length, 5);
-  assert.deepEqual(of(full, 'used').map((p) => [p.x, p.w]), of(full, 'track').map((p) => [p.x, p.w]));
+  assert.deepEqual(of(full, 'used').map((p) => [p.x, p.w]), blocksOf(full).map((p) => [p.x, p.w]));
   for (const p of S.track({ used: 0.37, elapsed: 0.81, parts: 7 })) assert.ok(Number.isInteger(p.x) && Number.isInteger(p.w) && p.w > 0);
 });
 
@@ -51,7 +61,7 @@ test('a window that has not begun, or whose length is not known, is filled just 
   assert.equal(of(fresh, 'used').length, 0);
   assert.equal(start(of(fresh, 'track')), S.NEEDLE);
   // figures out of range are brought into it
-  assert.equal(of(S.track({ used: 7, elapsed: -1, parts: 0 }), 'track').length, 1);
+  assert.equal(blocksOf(S.track({ used: 7, elapsed: -1, parts: 0 })).length, 1);
 });
 
 test('a window is marked in its own parts: hours, days, weeks', () => {
@@ -66,7 +76,17 @@ test('a window is marked in its own parts: hours, days, weeks', () => {
 
 test('it is drawn as rects that say which part each is', () => {
   const svg = S.draw({ used: 0.61, elapsed: 0.57, parts: 7 }, 20);
-  assert.equal((svg.match(/class="s-track"/g) || []).length, 7);
   assert.match(svg, /class="s-over"/);
-  assert.match(svg, /y="7" width="\d+" height="6"/);
+  assert.match(svg, /class="s-track" x="\d+" y="7" width="\d+" height="6"/);
+  // what is to come is drawn as a line
+  assert.match(svg, /class="s-ahead" x="\d+" y="9" width="\d+" height="2"/);
+});
+
+test('what of a track has passed and what is to come are parted at the needle', () => {
+  const list = S.track({ used: 0.2, elapsed: 0.5, parts: 5 });
+  for (const p of list.filter((x) => x.kind === 'track')) assert.ok(p.x + p.w <= S.NEEDLE);
+  for (const p of list.filter((x) => x.kind === 'ahead')) assert.ok(p.x >= S.NEEDLE);
+  // a window that has only begun is all to come, and one about to end has all but passed
+  assert.equal(S.track({ used: 0, elapsed: 0, parts: 5 }).every((p) => p.kind === 'ahead'), true);
+  assert.equal(S.track({ used: 0, elapsed: 1, parts: 5 }).every((p) => p.kind === 'track'), true);
 });

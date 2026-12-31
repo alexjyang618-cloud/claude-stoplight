@@ -252,7 +252,8 @@ td {
   grid-column: 6;
   color: var(--ink-2);
 }
-.s-track { fill: var(--track); }
+.s-track,
+.s-ahead { fill: var(--track); }
 .s-used { fill: var(--ink); }
 .s-over { fill: var(--amber); }
 /* near the limit the whole of it is coloured, and its figure with it: amber
@@ -308,6 +309,12 @@ td {
   flex: 1;
   min-width: 0;
   position: relative;
+  display: flex;
+  flex-direction: column;
+}
+/* (what is in it starts at the lamp's end) */
+.b #sessions {
+  justify-content: flex-end;
 }
 
 /* The sessions go two abreast, and are laid out from the lamp outward: the
@@ -318,7 +325,8 @@ td {
   display: flex;
   flex-wrap: wrap;
   align-content: flex-start;
-  padding: 4px;
+  /* (with one row of them, a session is level with the lamp) */
+  padding: 8px 4px;
   overflow-y: auto;
   overscroll-behavior: contain;
 }
@@ -336,7 +344,7 @@ td {
 .r #thumb { left: 2px; }
 .l #thumb { right: 2px; }
 #list-none {
-  padding: 14px 16px 0;
+  padding: 22px 16px;
   color: var(--ink-2);
 }
 

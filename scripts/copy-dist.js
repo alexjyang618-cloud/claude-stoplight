@@ -15,9 +15,10 @@ const dest = path.join(__dirname, '..', 'dist');
 
 // The installer is named with dashes because GitHub replaces a space in a
 // release file's name, and latest.yml has to name the file as GitHub serves
-// it. Installers from older builds, named with spaces, still count as stale.
+// it. Installers from older builds, named with spaces or under the widget's
+// old name, still count as stale.
 const installer = `Telltale-Setup-${version}.exe`;
-const isInstaller = (name) => /^Telltale[ -]Setup[ -].*\.exe(\.blockmap)?$/.test(name);
+const isInstaller = (name) => /^(?:Telltale|Clawd)[ -]Setup[ -].*\.exe(\.blockmap)?$/.test(name);
 const isCurrent = (name) => [installer, `${installer}.blockmap`, 'latest.yml'].includes(name);
 
 fs.mkdirSync(dest, { recursive: true });

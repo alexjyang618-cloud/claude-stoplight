@@ -11,7 +11,8 @@
 // the needle says how every limit stands.
 //
 // A track is in blocks, the window's own parts: the hours of five, the days of
-// a week.
+// a week. What has passed is drawn as blocks, and what is to come as a line:
+// there is nothing in it yet.
 //
 // Shared by the page, which draws it, and the tests. Lengths are in the page's
 // own units; nothing here knows about colours, only which part is which.
@@ -25,6 +26,7 @@
   const NEEDLE = LENGTH; // where the needle is in that room
   const HEIGHT = 6;
   const GAP = 2; // between two blocks
+  const AHEAD = 2; // how thick the part of a track still to come is drawn
 
   // How many blocks a window is in: its hours when it is hours long, its days
   // when it is a week, its weeks when it is a month.
@@ -41,7 +43,8 @@
   const clamp = (v) => Math.max(0, Math.min(1, v));
 
   // The pieces of one track: [{ x, w, kind }], kind being 'track' (a block of
-  // it), 'used' (filled, within an even pace) or 'over' (filled, beyond it).
+  // it, or the part of one, that has passed), 'ahead' (the same, still to
+  // come), 'used' (filled, within an even pace) or 'over' (filled, beyond it).
   //   used     0 to 1
   //   elapsed  how much of the window has passed, 0 to 1; null when there is
   //            no telling (a window that has not begun, or one whose length is
@@ -64,7 +67,10 @@
       const a = at(i / n) + (i ? GAP / 2 : 0);
       const b = at((i + 1) / n) - (i < n - 1 ? GAP / 2 : 0);
       if (b <= a) continue;
-      out.push({ x: a, w: b - a, kind: 'track' });
+      // what of it has passed, and what is still to come: the needle parts them
+      const past = Math.min(b, Math.max(a, NEEDLE));
+      if (past > a) out.push({ x: a, w: past - a, kind: 'track' });
+      if (b > past) out.push({ x: past, w: b - past, kind: 'ahead' });
       const usedTo = Math.min(b, pace);
       if (usedTo > a) out.push({ x: a, w: usedTo - a, kind: 'used' });
       const from = Math.max(a, pace);
@@ -76,9 +82,12 @@
 
   // The same as the inside of an svg ZONE wide and `height` high.
   function draw(spec, height) {
-    const y = (height - HEIGHT) / 2;
     return track(spec)
-      .map((p) => `<rect class="s-${p.kind}" x="${p.x}" y="${y}" width="${p.w}" height="${HEIGHT}"/>`)
+      .map((p) => {
+        // (what is to come is a line, not a block: there is nothing in it yet)
+        const h = p.kind === 'ahead' ? AHEAD : HEIGHT;
+        return `<rect class="s-${p.kind}" x="${p.x}" y="${(height - h) / 2}" width="${p.w}" height="${h}"/>`;
+      })
       .join('');
   }
 

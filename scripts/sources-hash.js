@@ -1,5 +1,6 @@
 // A fingerprint of everything that goes into the built app: the files
-// package.json's build.files names, and the two package files. The build
+// package.json's build.files names, the two package files, and what the
+// installer is told to do beyond the usual (build/installer.nsh). The build
 // writes it down beside the installer (copy-dist.js), and the release checks it
 // (release.js), so an installer built before the last change to the sources is
 // never published under a tag that has that change in it.
@@ -19,7 +20,7 @@ function walk(dir, out) {
 }
 
 function sources() {
-  const list = ['main.js', 'preload.js', 'package.json', 'package-lock.json', path.join('build', 'icon.ico')].map((f) => path.join(root, f));
+  const list = ['main.js', 'preload.js', 'package.json', 'package-lock.json', path.join('build', 'icon.ico'), path.join('build', 'installer.nsh')].map((f) => path.join(root, f));
   for (const dir of ['lib', 'renderer']) walk(path.join(root, dir), list);
   for (const name of fs.readdirSync(path.join(root, 'build'))) {
     if (/^tray-.*\.ico$/.test(name)) list.push(path.join(root, 'build', name));

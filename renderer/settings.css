@@ -95,6 +95,18 @@ section.shown {
 .row + .row {
   border-top: 1px solid var(--line);
 }
+[hidden] {
+  display: none !important;
+}
+/* a row that belongs to the one above it: what an agent has been given, under
+   whether it is followed */
+.row.sub {
+  padding-left: 20px;
+}
+.row + .row.sub {
+  border-top: 0;
+  padding-top: 0;
+}
 .text {
   min-width: 0;
 }

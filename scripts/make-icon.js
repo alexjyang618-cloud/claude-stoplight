@@ -7,7 +7,7 @@
 //                    each state (lib/sessions.js: lamp)
 //
 // The app's icon is the widget itself: the lamp on its faceplate, with the hand
-// that goes round it while Claude works. Small sizes are drawn to measurements
+// that goes round it while an agent works. Small sizes are drawn to measurements
 // of their own, so that every edge falls on a whole pixel or on half of one.
 const fs = require('fs');
 const path = require('path');
