@@ -5,6 +5,7 @@ const path = require('path');
 const G = require('../renderer/geometry.js');
 
 const css = fs.readFileSync(path.join(__dirname, '..', 'renderer', 'style.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+const html = fs.readFileSync(path.join(__dirname, '..', 'renderer', 'index.html'), 'utf8');
 // a length from the rules for exactly this selector
 const px = (selector, prop) => {
   for (const m of css.matchAll(/(?:^|\n)([^\n{}@][^{}]*)\{([^}]*)\}/g)) {
@@ -47,12 +48,23 @@ test('the usage columns and the gaps between them fill the panel between its mar
   assert.deepEqual(columns, [84, 10, WIDTH, 8, 40, 12, 108, 10, 56]);
   assert.equal(columns.reduce((sum, width) => sum + width, 0), G.PANEL_W - 2 * G.EDGE);
   assert.equal(px('.track .tick', 'width'), TICK);
+  // what is highlighted under the pointer is as far from the panel's edge everywhere: an agent's part, a session, the lamp's end
+  const out = Number(/\.prov\s*\{[^}]*margin: 0 -(\d+)px;/.exec(css)[1]);
+  assert.equal(Number(/\.prov\s*\{[^}]*padding: \d+px (\d+)px;/.exec(css)[1]), out); // (so what is in it stays where it is)
+  assert.equal(Number(/#list\s*\{[^}]*padding: 0 (\d+)px;/.exec(css)[1]), G.EDGE - out);
+  assert.equal(px('#foot::before', 'inset'), G.EDGE - out);
 });
 
 test('a row with a bar on the plate has 110 for its name, and the rest adds up to the width of the plate', () => {
   const columns = px('#plate .shares td:nth-child(2)', 'width') + px('#plate .shares td:nth-child(3)', 'width') + px('#plate .shares td:last-child', 'width');
   assert.equal(110 + px('#plate .shares th', 'padding-right') + columns, G.PLATE_W - 2 * G.EDGE);
   assert.equal(px('#plate .part', 'width'), G.PLATE_W);
+});
+
+test('the panel takes as long to open as the page counts on', () => {
+  // (a button on it takes no answer until it has been in full sight for a moment: app.js, armFrom)
+  const opening = /#root\.open #panel\s*\{[^}]*transition: clip-path ([\d.]+)s/.exec(css);
+  assert.equal(Math.round(Number(opening[1]) * 1000), G.OPEN_MS);
 });
 
 test('the foot is the lamp alone, with the lamp in the middle of it', () => {
@@ -63,6 +75,9 @@ test('the foot is the lamp alone, with the lamp in the middle of it', () => {
 
 test('a single session is level with the lamp, and so are the buttons of one that is asking', () => {
   assert.equal(px('.row', 'grid-template-rows'), G.CELL);
+  // (its name has this much room at the most, and the names are one column: app.js sets --name-w)
+  assert.equal(px('.name', 'max-width'), G.NAME_MOST);
+  assert.ok(/\.row\s*\{[^}]*grid-template-columns: 17px var\(--name-w, auto\) /.test(css));
   // the lamp's end of the list is its bottom in a bottom corner and its top in a top one
   assert.equal(px('.b #sessions', 'padding-bottom') + G.CELL / 2, G.OPEN_INSET);
   assert.equal(px('.t #sessions', 'padding-top') + G.CELL / 2, G.OPEN_INSET);
@@ -88,6 +103,9 @@ test('the opened lamp has a light for each session, all inside its ring and none
   // (one alone is the light the lamp has at rest, in the same place)
   assert.deepEqual(G.lights(1), [{ x: G.LAMP_R, y: G.LAMP_R, r: G.LIGHT_R }]);
   assert.equal(px('#light-dot', 'r'), G.LIGHT_R);
+  // (as small as it gets when it breathes is how it is drawn where nothing may move)
+  assert.equal(px('.lamp-working #light-dot', 'r'), G.LIGHT_LOW_R);
+  assert.ok(css.includes(`50% { transform: scale(${(G.LIGHT_LOW_R / G.LIGHT_R).toFixed(3)}); }`));
   for (let n = 1; n <= 30; n++) {
     const list = G.lights(n);
     assert.equal(list.length, Math.min(n, G.LIGHTS_MAX), `${n} sessions`);
@@ -137,9 +155,64 @@ test('the pointer is on its way to the plate while it keeps between where it was
   assert.ok(!G.towards({ x: 100, y: 150 }, { x: 90, y: 150 }, plate, 6));
 });
 
+test('where the plate stands taller than the panel, the corner between the two is a way from one to the other', () => {
+  // a bottom right corner: the plate is to the panel's left, and reaches up past it
+  const panel = { x: 308, y: 200, w: 480, h: 282 };
+  const tall = { x: 2, y: 2, w: 300, h: 480 };
+  assert.deepEqual(G.bridge(panel, tall), [{ x: 302, y: 2 }, { x: 308, y: 200 }, { x: 788, y: 200 }]);
+  // a top right one: it reaches down past it
+  const hung = { x: 308, y: 8, w: 480, h: 282 };
+  const down = { x: 2, y: 8, w: 300, h: 480 };
+  assert.deepEqual(G.bridge(hung, down), [{ x: 302, y: 488 }, { x: 308, y: 290 }, { x: 788, y: 290 }]);
+  // and the two left corners, where the plate is to the panel's right
+  const left = { x: 8, y: 200, w: 480, h: 282 };
+  assert.deepEqual(G.bridge(left, { x: 494, y: 2, w: 300, h: 480 }), [{ x: 494, y: 2 }, { x: 488, y: 200 }, { x: 8, y: 200 }]);
+  assert.deepEqual(G.bridge({ x: 8, y: 8, w: 480, h: 282 }, { x: 494, y: 8, w: 300, h: 480 }), [{ x: 494, y: 488 }, { x: 488, y: 290 }, { x: 8, y: 290 }]);
+  // a plate no taller than the panel, or level with one end of it, has no such corner
+  assert.equal(G.bridge(panel, { x: 2, y: 240, w: 300, h: 200 }), null);
+  assert.equal(G.bridge(panel, { x: 2, y: 200, w: 300, h: 282 }), null);
+  assert.equal(G.bridge(panel, null), null);
+  assert.equal(G.bridge(null, tall), null);
+});
+
+test('the straight way from a session to the far end of a tall plate is on the widget all along', () => {
+  const panel = { x: 308, y: 200, w: 480, h: 282 };
+  const plate = { x: 2, y: 2, w: 300, h: 480 };
+  const corner = G.bridge(panel, plate);
+  const on = (x, y) => G.hit([panel, plate], x, y, 8) || G.inTriangle(corner, x, y);
+  // from the ends of the lowest row and of the highest, to every part of the plate's near edge
+  for (const from of [{ x: 780, y: 470 }, { x: 320, y: 470 }, { x: 780, y: 210 }, { x: 540, y: 340 }]) {
+    for (let y = plate.y; y <= plate.y + plate.h; y += 6) {
+      for (let i = 0; i <= 200; i++) {
+        const at = { x: from.x + ((plate.x + plate.w - from.x) * i) / 200, y: from.y + ((y - from.y) * i) / 200 };
+        assert.ok(on(at.x, at.y), `from ${from.x},${from.y} to the plate at ${y}: off at ${Math.round(at.x)},${Math.round(at.y)}`);
+      }
+    }
+  }
+  // without the corner it is not
+  assert.ok(!G.hit([panel, plate], 540, 110, 8));
+  assert.ok(on(540, 110));
+});
+
+test('a point is in a triangle when it is on it or on its edge, whichever way round its points are given', () => {
+  const t = [{ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 0, y: 10 }];
+  for (const points of [t, [t[2], t[1], t[0]]]) {
+    assert.ok(G.inTriangle(points, 2, 2));
+    assert.ok(G.inTriangle(points, 0, 0)); // a corner
+    assert.ok(G.inTriangle(points, 5, 5)); // an edge
+    assert.ok(!G.inTriangle(points, 6, 6));
+    assert.ok(!G.inTriangle(points, -1, 2));
+    assert.ok(!G.inTriangle(points, 2, -1));
+  }
+  assert.ok(!G.inTriangle(null, 1, 1));
+  assert.ok(!G.inTriangle([t[0], t[1]], 1, 1));
+});
+
 test('the dial is inside the housing at rest and is the lamp\'s edge when opened, and is drawn to those measurements', () => {
-  // at rest: clear of the housing's edge, which is a line of 1px, by as much again
-  assert.ok(G.DIAL_REST_R + G.DIAL_W / 2 <= G.REST_R - 2);
+  // at rest: as far from the housing's edge, which is a line of 1px, as its own line is thick
+  assert.ok(G.DIAL_REST_R + G.DIAL_W / 2 <= G.REST_R - 1 - G.DIAL_W);
+  assert.equal(html.match(/<circle id="dial-(?:track|arc)"[^>]* r="([\d.]+)"/g).length, 2);
+  for (const m of html.matchAll(/<circle id="dial-(?:track|arc)"[^>]* r="([\d.]+)"/g)) assert.equal(Number(m[1]), G.DIAL_REST_R);
   assert.ok(G.DIAL_OPEN_R + G.DIAL_W / 2 <= G.LAMP_R);
   // (and the one light is well inside it)
   assert.ok(G.LIGHT_R + 4 <= G.DIAL_REST_R - G.DIAL_W / 2);
@@ -150,7 +223,6 @@ test('the dial is inside the housing at rest and is the lamp\'s edge when opened
   assert.equal(G.DIAL_SWEEP, 270);
   assert.equal(G.DIAL_FROM - 90, 90 - (G.DIAL_FROM + G.DIAL_SWEEP - 360));
   assert.ok(css.includes(`stroke-dasharray: ${G.DIAL_SWEEP} ${360 - G.DIAL_SWEEP};`));
-  const html = fs.readFileSync(path.join(__dirname, '..', 'renderer', 'index.html'), 'utf8');
   assert.ok(html.includes(`<g id="dial" transform="rotate(${G.DIAL_FROM} ${G.LAMP_R} ${G.LAMP_R})"`));
   assert.equal((html.match(/pathLength="360"/g) || []).length, 2);
 });

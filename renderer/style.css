@@ -46,9 +46,13 @@ body {
 .rest,
 .time,
 .count,
-#word,
 .item .top > :last-child:not(:first-child),
 td {
+  font-variant-numeric: tabular-nums;
+}
+/* (the word beside the resting lamp only while it counts a wait, second by
+   second: a limit's name may have a hyphen in it, "5-hour") */
+.lamp-permission #word {
   font-variant-numeric: tabular-nums;
 }
 
@@ -127,10 +131,11 @@ td {
 }
 
 /* One agent's limits. Its part is lit as a whole under the pointer, a little
-   wider than what is in it. */
+   wider than what is in it: as far from the panel's edge as a session is, and
+   the lamp's end. */
 .prov {
-  margin: 0 -10px;
-  padding: 4px 10px;
+  margin: 0 -12px;
+  padding: 4px 12px;
   border-radius: 6px;
   white-space: nowrap;
 }
@@ -140,18 +145,26 @@ td {
 
 /* The heads share the first agent's line. The name and plan have all the
    room up to the key at the far end of the bars. */
+/* (What is written on a line stands on one baseline, the larger type and the
+   smaller: set each in the middle of the line and they are a part of a pixel
+   apart, which is drawn as a whole one.) */
 .who,
 .limit {
   display: grid;
   grid-template-columns: 84px 10px 120px 8px 40px 12px 108px 10px 56px;
-  align-items: center;
+  align-items: baseline;
 }
 .who {
   height: 20px;
+  line-height: 20px;
   color: var(--ink-2);
 }
 .prov:not(:first-child) .who [aria-hidden] {
   display: none;
+}
+/* (and with no heads on its line, an agent after the first has all of it) */
+.prov:not(:first-child) .who .agent {
+  grid-column: 1 / -1;
 }
 .who .agent {
   grid-column: 1 / 4;
@@ -188,23 +201,32 @@ td {
 }
 .limit {
   height: 22px;
+  line-height: 22px;
 }
 .limit .track {
   grid-column: 3;
+  align-self: center;
   position: relative;
   height: 6px;
   border-radius: 3px;
   background: var(--track);
 }
+/* (on the part under the pointer the track would all but go: it is drawn a step darker there) */
+.prov.hot .track {
+  background: var(--edge);
+}
+/* The fill is the whole bar, cut off where what is used ends (app.js): so its
+   end is square, and 5% is a short bar and not a bead; and at its start, and
+   when it is full, it is as round as the track. */
 .track .fill {
   display: block;
   height: 100%;
   border-radius: inherit;
   background: var(--ink-2);
 }
-.track .fill.amber { background: var(--amber-ink); }
+.track .fill.amber { background: var(--amber-fill); }
 .track .fill.red { background: var(--red); }
-/* A pixel of the shell on either side keeps the tick clear over the fill. */
+/* A pixel of the ground on either side keeps the tick clear over the fill. */
 .track .tick {
   position: absolute;
   top: -2px;
@@ -212,6 +234,9 @@ td {
   height: 10px;
   background: var(--ink);
   outline: 1px solid var(--shell);
+}
+.prov.hot .tick {
+  outline-color: var(--press);
 }
 .h-used,
 .limit .val {
@@ -246,9 +271,15 @@ td {
   color: var(--ink);
 }
 .limit.inactive .val,
+.limit.held .val,
 .limit.stale .label,
 .limit.stale .val {
   color: var(--ink-2);
+}
+/* (a figure that could not be refreshed keeps its forecast, as dim as the rest) */
+.limit.stale .pace {
+  color: var(--ink-2);
+  font-weight: 400;
 }
 .limit.stale .track {
   opacity: 0.45;
@@ -331,12 +362,14 @@ td {
 
 /* A session, on one line: its mark, its name, what it is about, a count, and
    at the end how it stands and since when. Each is one shape under the pointer
-   and all are the same height, so nothing is hunted for. The name and the end
-   are as wide as what they say; the middle has the rest. */
+   and all are the same height, so nothing is hunted for. The names are one
+   column, as wide as the widest of them (app.js: --name-w), so that what the
+   sessions are about starts at one place; the end is as wide as what it says;
+   the middle has the rest. */
 .row {
   flex: none;
   display: grid;
-  grid-template-columns: 17px auto minmax(0, 1fr) auto;
+  grid-template-columns: 17px var(--name-w, auto) minmax(0, 1fr) auto;
   grid-template-rows: 28px;
   align-items: baseline;
   padding: 0 10px 0 12px;
@@ -454,6 +487,14 @@ td {
 .drop:hover {
   color: var(--ink);
 }
+/* One that is asking offers no "Hide": it would be right over the buttons that
+   answer it. How long it has waited stays where it is. */
+.row.asks .drop {
+  display: none;
+}
+.row.asks.hot .time {
+  visibility: visible;
+}
 /* taken off: it keeps its place until the panel shuts, so the others stay
    where they are under the pointer, and a click takes it back */
 .gone .name {
@@ -521,6 +562,12 @@ td {
 .act:active {
   background: var(--track);
 }
+/* (pressed from the keyboard the pointer is not on it, and its words are in the
+   shell's colour: its ground stays one they read on) */
+.act.yes:active {
+  background: var(--ink-2);
+  border-color: var(--ink-2);
+}
 .act:focus-visible {
   outline: 2px solid var(--ink);
   outline-offset: 2px;
@@ -580,10 +627,14 @@ td {
 .t #rest { top: 16px; }
 .r #rest.said { padding: 0 42px 0 15px; }
 .l #rest.said { padding: 0 15px 0 42px; }
+/* (once it has faded it is not there at all: what is only unseen is still
+   dragged by, and with a word in it the housing reaches over the buttons of a
+   session that is asking) */
 .open #rest {
   opacity: 0;
+  visibility: hidden;
   pointer-events: none;
-  transition: opacity 0.12s linear;
+  transition: opacity 0.12s linear, visibility 0s linear 0.12s;
 }
 #word {
   transition: opacity 0.08s linear;
@@ -653,14 +704,15 @@ td {
    used (app.js sets how long, in degrees: the circles are 360 round). The arc
    is in ink, and in amber or red when that limit is heading for trouble; it is
    never green, which is a session's colour. At rest the dial is inside the
-   housing and clear of its edge; opened, it is the lamp's own edge. */
+   housing, as far from its edge as its own line is thick; opened, it is the
+   lamp's own edge. */
 #dial {
   transition: opacity 0.1s linear;
 }
 #dial circle {
   fill: none;
   stroke-width: 2.5px;
-  r: 14.75px;
+  r: 13.25px;
   transition: r 0.17s var(--ease), stroke 0.15s linear;
 }
 .open #dial circle {
@@ -674,7 +726,7 @@ td {
 #dial-arc {
   stroke: var(--ink);
 }
-#dial.amber #dial-arc { stroke: var(--amber-ink); }
+#dial.amber #dial-arc { stroke: var(--amber-fill); }
 #dial.red #dial-arc { stroke: var(--red); }
 /* (a figure that could not be refreshed: still shown, but plainly old) */
 #dial.stale #dial-arc { stroke: var(--ink-2); }
@@ -704,7 +756,8 @@ td {
 .open .light.is-working {
   animation: breathe 2.4s ease-in-out infinite;
 }
-/* (from 5.5 to 3.5 and back, at full colour; app.js keeps all of them in step) */
+/* (from 5.5 to 3.5 and back, at full colour; app.js keeps all of them in step.
+   Where nothing may move it is drawn at 3.5, still: see the end of this file.) */
 @keyframes breathe {
   0%, 100% { transform: scale(1); }
   50% { transform: scale(0.636); }
@@ -839,11 +892,24 @@ td {
   font-size: 13px;
   font-weight: 600;
 }
+/* (a session's name is read to its end: on two lines when one is not enough) */
+#plate .head.wraps > :first-child {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 #plate .head.strong + .note,
 #plate .head + .full,
 #plate .head + .whole,
+#plate .head + .item,
 #plate .head + table {
   margin-top: 2px;
+}
+/* (the line under the plate's heading, and then its figures) */
+#plate .note + table {
+  margin-top: 6px;
 }
 #plate .note {
   color: var(--ink-2);
@@ -1022,6 +1088,7 @@ td {
   #thumb,
   .light,
   #light-dot,
+  #light-ping,
   #dial circle {
     forced-color-adjust: none;
   }
@@ -1062,5 +1129,10 @@ td {
   .ping #light-ping,
   .flinch #lights {
     animation: none;
+  }
+  /* With nothing moving, a light at work would differ from one that is ready
+     by its colour alone: it is drawn as small as it gets when it breathes. */
+  .lamp-working #light-dot {
+    r: 3.5px;
   }
 }

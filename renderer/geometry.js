@@ -23,6 +23,10 @@
   const EDGE = 16; // from the panel's sides to whatever is in it
   const FOOT = 60; // the lamp's end of the panel, across: the lamp and its margins
   const CELL = 28; // how high a session is
+  const NAME_MOST = 120; // the most room a session's name has in its row
+  // How long the panel takes to open out of the lamp, in ms (style.css draws
+  // it): until then what is on it is still partly covered.
+  const OPEN_MS = 260;
   const LAMP_R = 20; // the lamp, opened
   const REST_R = 18; // and at rest
   const LAMP_INSET = 34; // the resting lamp's centre from the window's two near edges
@@ -34,14 +38,19 @@
   // past seven round over the top to half past four. It is a gauge of the limit
   // that binds first: an arc from where the dial starts, as long as what has
   // been used. The same dial shut and open, only smaller at rest, where it is
-  // inside the housing and clear of its edge.
+  // inside the housing, and as far from its edge as its own line is thick, so
+  // that the two are never read as one line drawn twice.
   const DIAL_FROM = 135; // where it starts: degrees on from three o'clock, the way the hands go
   const DIAL_SWEEP = 270; // and how far round it goes
-  const DIAL_REST_R = 14.75; // to the middle of its line, at rest
+  const DIAL_REST_R = 13.25; // to the middle of its line, at rest
   const DIAL_OPEN_R = 18.75; // and opened
   const DIAL_W = 2.5; // how thick its line is
   const DIAL_LEAST = 2; // the shortest arc there is, in px: anything used is seen
   const LIGHT_R = 5.5; // the one light inside it
+  // as small as a working light gets as it breathes; and where nothing may
+  // move, how small it is drawn, so that it is not told from a ready one by
+  // its colour alone
+  const LIGHT_LOW_R = 3.5;
 
   // How long the dial's arc is for this much used, in degrees: nothing for
   // nothing, the whole dial for a limit that is reached, and never so short
@@ -49,8 +58,9 @@
   function dial(percent) {
     const used = Math.max(0, Math.min(100, Number(percent) || 0));
     if (!used) return 0;
-    const least = (DIAL_LEAST / (2 * Math.PI * DIAL_REST_R)) * 360;
-    return Math.round(Math.max(least, (used / 100) * DIAL_SWEEP) * 10) / 10;
+    // (in tenths of a degree, and the least of them rounded up: it is a least)
+    const least = Math.ceil((DIAL_LEAST / (2 * Math.PI * DIAL_REST_R)) * 3600) / 10;
+    return Math.max(least, Math.round((used / 100) * DIAL_SWEEP * 10) / 10);
   }
 
   // Where the lights of an opened lamp go: one for each session, in the lamp's
@@ -115,6 +125,38 @@
     return to.y >= edge(rect.y - slack) && to.y <= edge(rect.y + rect.h + slack);
   }
 
+  // The plate can stand taller than the panel, and then the straight way from
+  // a session to the plate's far end leaves them both: it crosses the corner
+  // between the two. That corner is a triangle, and the pointer in it is still
+  // on the widget. With the plate reaching up past the panel, to its left, it
+  // is from the plate's top right corner to the panel's top left and top right
+  // ones; and the same turned round wherever else the plate is. Returns its
+  // three points ([{ x, y }]), or null when the plate reaches no further than
+  // the panel does.
+  function bridge(panel, plate) {
+    if (!panel || !plate) return null;
+    const over = panel.y - plate.y;
+    const under = plate.y + plate.h - (panel.y + panel.h);
+    if (!(over > 0) && !(under > 0)) return null;
+    const left = plate.x < panel.x; // which side of the panel the plate is on
+    const up = over >= under; // and which way it reaches past it (the further, of both)
+    const y = up ? panel.y : panel.y + panel.h;
+    return [
+      { x: left ? plate.x + plate.w : plate.x, y: up ? plate.y : plate.y + plate.h },
+      { x: left ? panel.x : panel.x + panel.w, y },
+      { x: left ? panel.x + panel.w : panel.x, y },
+    ];
+  }
+
+  // Is a point in this triangle (three points), its edges included?
+  function inTriangle(t, x, y) {
+    if (!Array.isArray(t) || t.length !== 3) return false;
+    // which side of the line from a to b the point is on
+    const side = (a, b) => (b.x - a.x) * (y - a.y) - (b.y - a.y) * (x - a.x);
+    const d = [side(t[0], t[1]), side(t[1], t[2]), side(t[2], t[0])];
+    return !(d.some((v) => v < 0) && d.some((v) => v > 0));
+  }
+
   return {
     MARGIN,
     SLACK,
@@ -126,6 +168,8 @@
     EDGE,
     FOOT,
     CELL,
+    NAME_MOST,
+    OPEN_MS,
     LAMP_R,
     REST_R,
     OPEN_INSET,
@@ -138,11 +182,14 @@
     DIAL_OPEN_R,
     DIAL_W,
     LIGHT_R,
+    LIGHT_LOW_R,
     dial,
     LIGHTS_MAX,
     lights,
     hit,
     plateY,
     towards,
+    bridge,
+    inTriangle,
   };
 });

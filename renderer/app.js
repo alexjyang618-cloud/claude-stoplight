@@ -6,8 +6,8 @@ const URGENT_MS = 5 * 60 * 1000; // red this long, the housing turns red too
 // A background command says nothing until it ends. One that has been running
 // this long (a dev server) is no longer worth a word on its session's row.
 const BG_STALE_MS = 60 * 60 * 1000;
-// A usage figure this old is drawn dim, with its age in place of the
-// forecast. While an agent is replying the figures arrive with every reply, so
+// A usage figure this old is drawn dim, and its agent's heading says how old
+// it is. While an agent is replying the figures arrive with every reply, so
 // only one that could not be refreshed gets this far.
 const USAGE_STALE_MS = 15 * 60 * 1000;
 // The panel opens once the pointer has rested on the lamp this long, so it
@@ -66,12 +66,18 @@ let cfg = { scale: 1, dimIdle: false, clickThroughIdle: false, corner: 'br' };
 
 const MIN = 60 * 1000;
 
-function fmtDur(ms) {
-  const m = Math.floor(ms / MIN);
-  if (m < 1) return '<1m';
+// minutes as two units at most, and the second only when it is something:
+// "42m", "2h 5m", "2h", "5d 3h", "5d"
+function twoUnits(m) {
   if (m < 60) return `${m}m`;
   const h = Math.floor(m / 60);
-  return h < 24 ? `${h}h ${m % 60}m` : `${Math.floor(h / 24)}d ${h % 24}h`;
+  const [big, small] = h < 24 ? [`${h}h`, m % 60 ? `${m % 60}m` : ''] : [`${Math.floor(h / 24)}d`, h % 24 ? `${h % 24}h` : ''];
+  return small ? `${big} ${small}` : big;
+}
+
+function fmtDur(ms) {
+  const m = Math.floor(ms / MIN);
+  return m < 1 ? '<1m' : twoUnits(m);
 }
 
 // the same, counting the first minute in seconds: where a wait that has just
@@ -83,10 +89,7 @@ function fmtClock(ms) {
 // "3h 20m" / "2d 4h" until an instant
 function fmtUntil(t, now) {
   const m = Math.ceil((t - now) / MIN);
-  if (!(m > 0)) return 'now';
-  if (m < 60) return `${m}m`;
-  const h = Math.floor(m / 60);
-  return h < 24 ? `${h}h ${m % 60}m` : `${Math.floor(h / 24)}d ${h % 24}h`;
+  return m > 0 ? twoUnits(m) : 'now';
 }
 
 // "14:20" today and "Thu" on another day: when a figure was read, in the
@@ -121,6 +124,9 @@ function tildePath(cwd) {
 // a command is broken between its words, not in the middle of --a-flag
 const unbroken = (text) => text.replace(/-/g, '-\u2060');
 const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+// as it is said in the middle of a sentence, and at the start of one
+const lower = (text) => `${text.charAt(0).toLowerCase()}${text.slice(1)}`;
+const upper = (text) => `${text.charAt(0).toUpperCase()}${text.slice(1)}`;
 // "Bash: npm test", "Read", or nothing
 const call = (tool, subject) => [tool, subject].filter(Boolean).join(': ');
 
@@ -135,7 +141,7 @@ function activeBg(s) {
 // and since when, is at the row's end: stateSaid.)
 function words(s) {
   if (s.wait) {
-    const who = s.wait.agent ? ` (${s.wait.agent} agent)` : '';
+    const who = s.wait.agent ? ` (${s.wait.agent} subagent)` : '';
     if (s.wait.kind === 'plan') return { doing: `Plan to review${who}` };
     if (s.wait.kind === 'question') return { doing: `Question${who}`, ask: s.wait.subject };
     return { doing: `${s.wait.tool ? `Allow ${s.wait.tool}?` : 'Needs your permission'}${who}`, ask: s.wait.subject };
@@ -147,23 +153,25 @@ function words(s) {
   if (s.state === 'working') {
     const n = s.agents.length;
     // stopped, or held up in the call that launched them
-    if (n && (s.stopped || s.tool === 'Agent' || s.tool === 'Task')) return { doing: `Waiting for ${plural(n, 'agent')}` };
+    // (its own, which are called subagents: an agent here is Claude or Codex)
+    if (n && (s.stopped || s.tool === 'Agent' || s.tool === 'Task')) return { doing: `${plural(n, 'subagent')} at work` };
     // (with no call yet, it is still on what it was asked)
-    return { doing: call(s.tool, s.subject) || asked, count: n ? plural(n, 'agent') : '' };
+    return { doing: call(s.tool, s.subject) || asked, count: n ? plural(n, 'subagent') : '' };
   }
   // why it stopped ("Rate limit"): that it did is at the row's end
-  if (s.failure) return { doing: `${String(s.failure).charAt(0).toUpperCase()}${String(s.failure).slice(1)}` };
+  if (s.failure) return { doing: upper(String(s.failure)) };
   const bg = activeBg(s);
   if (bg) return { doing: `Still running ${bg[0]}`, count: bg.length > 1 ? `+${bg.length - 1}` : '' };
   return { doing: asked };
 }
 
 // How a session stands and since when, for the end of its row: "Ready 4m",
-// "Working 40s", "Finished 12m ago". Seconds are counted only while something
-// is happening; what is over is "just now" for its first minute.
+// "Working 40s", "Finished 12m ago"; and of one that is asking, who it is that
+// is waited for: "Needs you 1m". Seconds are counted only while something is
+// happening; what is over is "just now" for its first minute.
 function stateSaid(s, now) {
   const ms = Math.max(0, now - s.since);
-  if (s.wait || s.state === 'permission') return `Waiting ${fmtClock(ms)}`;
+  if (s.wait || s.state === 'permission') return `Needs you ${fmtClock(ms)}`;
   if (s.state === 'working' || s.compacting) return `Working ${fmtClock(ms)}`;
   const word = s.failure ? 'Stopped' : s.unread ? 'Finished' : 'Ready';
   if (ms < MIN) return `${word} just now`;
@@ -197,26 +205,36 @@ function summary() {
   return { since: null };
 }
 
-// A limit as it is named beside the lamp: with whose it is first, when two
-// agents are followed ("Claude week").
+// A limit as it is named in a sentence, where the panel's column of names is
+// not there to say what "5 hours" are: "5-hour limit", "week", and one
+// model's by the model, "Fable week".
+function limitSpoken(lim) {
+  if (lim.key === 'model') return `${lim.label} week`;
+  if (lim.key === 'session' && lim.label === '5h') return '5-hour limit';
+  return lower(lim.name);
+}
+
+// And as it is named beside the lamp: with whose it is first, when two agents
+// are followed ("Claude week"). A model's name says whose it is by itself.
 function limitSaid(lim) {
-  return (data.agents || []).length > 1 ? `${lim.agent} ${lim.name.charAt(0).toLowerCase()}${lim.name.slice(1)}` : lim.name;
+  return (data.agents || []).length > 1 && lim.key !== 'model' ? `${lim.agent} ${limitSpoken(lim)}` : limitSpoken(lim);
 }
 
 // The word beside the resting lamp, the first of these that there is: how long
 // the user has been waited for; that a turn stopped on an error; that turns
-// are done and not yet looked at; and, of the limit the dial shows, that it is
-// at red: when it will be full, or once it is, when it resets. (Not from a
-// figure too old to trust: the panel says nothing of where that one leads
-// either.)
+// have finished and not yet been looked at; and, of the limit that is at red
+// (the most pressing of them: reddestNow), when it will be full, or once it
+// is, for how long it is used up. That need not be the limit the dial shows,
+// which is the one that binds first, at red or not.
 function restWord(now, held, lim) {
   if (data.lamp === 'permission') return `Needs you ${fmtClock(held)}`;
   if (data.lamp === 'failed') return 'Stopped';
   const done = data.sessions.filter((s) => s.unread).length;
-  if (done) return done > 1 ? `${done} done` : 'Done';
-  if (!lim || lim.stale || lim.tone !== 'red') return '';
-  const name = limitSaid(lim);
-  if (lim.percent >= 100) return lim.resetsAt ? `${name} resets in ${fmtUntil(lim.resetsAt, now)}` : `${name} limit reached`;
+  if (done) return done > 1 ? `${done} finished` : 'Finished';
+  if (!lim) return '';
+  // (it begins the line)
+  const name = upper(limitSaid(lim));
+  if (lim.percent >= 100) return lim.resetsAt ? `${name} used up for ${fmtUntil(lim.resetsAt, now)}` : `${name} used up`;
   // (nearly full in a window's first moments, there is no saying when yet)
   return lim.pace && lim.pace.runsOutAt ? `${name} full in ${fmtUntil(lim.pace.runsOutAt, now)}` : `${name} at ${lim.percent}%`;
 }
@@ -243,6 +261,14 @@ function setClass(e, cls) {
 
 const classes = (...list) => list.filter(Boolean).join(' ');
 
+// What is measured in the page's own type (how wide a name is, whether a line
+// has room) is measured again once the type has come: this counts up then.
+let typeSet = 0;
+document.fonts.ready.then(() => {
+  typeSet++;
+  render();
+});
+
 // --------------------------------------------------------------------- usage
 
 // A bar for each limit, with a tick where an even pace would be.
@@ -259,13 +285,13 @@ const limitsEl = $('limits');
 const provs = new Map(); // agent -> its part of the usage, and the pieces of it
 
 function makeProv(id) {
-  const v = { id, el: el('div', 'prov'), name: el('span', 'pname'), plan: el('span', 'plan'), limits: [] };
+  const v = { id, el: el('div', 'prov'), name: el('span', 'pname'), plan: el('span', 'plan'), even: el('span', 'h-even', 'Even pace'), limits: [] };
   v.el.dataset.id = id;
   v.el.setAttribute('role', 'group');
   v.el.tabIndex = 0; // (its plate is for the keyboard too)
   const who = el('div', 'who');
   const agent = el('div', 'agent');
-  const even = el('span', 'h-even', 'Even pace');
+  const { even } = v;
   const used = el('span', 'h-used', 'Used');
   const pace = el('span', 'h-pace', 'At this pace');
   const left = el('span', 'h-left', 'Resets in');
@@ -299,7 +325,11 @@ function limitName(b) {
 // Each figure of one agent as it stands now, for the panel, the plate and the
 // lamp's ring.
 function readings(bars, now) {
-  return (bars || []).map((b) => {
+  // which of them wait for another that is reached (pace.js: holders)
+  const by = Pace.holders(bars, now);
+  return (bars || []).map((b, i) => {
+    // (by its name, as it is said in the middle of a sentence: "week")
+    const held = by[i] >= 0 ? lower(limitName(bars[by[i]])) : '';
     // a window that has reset since it was read starts again from nothing
     const rolled = Boolean(b.resetsAt && now >= b.resetsAt);
     const pace = rolled ? null : Pace.of(b, now);
@@ -323,8 +353,12 @@ function readings(bars, now) {
       pace,
       // how much of its window has passed; null when there is no telling
       elapsed: pace ? pace.elapsed : null,
+      // The limit that holds it, if one does: "week". It cannot run out or be
+      // used until that one resets, so it wants no attention of its own, and
+      // nothing is said of where it leads.
+      held,
       // how much attention it wants: 'red', 'amber' or none (pace.js)
-      tone: Pace.tone(percent, pace),
+      tone: held ? '' : Pace.tone(percent, pace),
       // (a window with nothing used and no end is one that has yet to start)
       begun: Boolean(percent || spent || (!rolled && b.resetsAt)),
     };
@@ -332,42 +366,54 @@ function readings(bars, now) {
 }
 
 // Where a limit is heading, in the few words there is room for beside it,
-// under the heading "At this pace": { text, cls }, cls being its tone. How
-// much will be left over at its reset when it lasts ("17% to spare"); how long
-// until it is full when it does not (in the same units as the time to its
-// reset, so the two can be told apart at a look).
+// under the heading "At this pace": { text, cls, paced }, cls being its tone,
+// and paced whether the words are of where this pace leads (they are not when
+// there is nothing to say of that). It speaks in the unit of the column before
+// it: what will have been used by the reset when the limit lasts ("Reaches
+// 83%"); and how long until it is full when it does not (in the same units as
+// the time to its reset, so the two can be told apart at a look).
 function forecast(r, now) {
   const { pace } = r;
+  if (r.held) return { text: `Waits for the ${r.held}`, cls: '' };
   if (r.rolled) return { text: 'Has reset', cls: '' };
   if (!r.begun) return { text: 'Not started', cls: '' };
   if (r.percent >= 100) return { text: 'Limit reached', cls: r.tone };
-  if (r.stale) return { text: `As of ${fmtAsOf(r.asOf, now)}`, cls: '' };
   // (a limit with no window has no pace: what has been spent of it, if it says)
   if (!pace) return { text: r.spent || '\u2013', cls: r.tone };
   if (!pace.settled) return { text: 'Too soon to say', cls: r.tone };
-  if (pace.runsOutAt) return { text: `Full in ${fmtUntil(pace.runsOutAt, now)}`, cls: r.tone };
-  if (pace.state === 'even') return { text: 'Just enough', cls: r.tone };
-  return { text: `${100 - Math.min(pace.projected, 99)}% to spare`, cls: r.tone };
+  if (pace.runsOutAt) return { text: `Full in ${fmtUntil(pace.runsOutAt, now)}`, cls: r.tone, paced: true };
+  // (a point or two either side of an even pace leads nowhere that can be said)
+  if (pace.state === 'even') return { text: 'Just lasts', cls: r.tone, paced: true };
+  return { text: `Reaches ${Math.min(pace.projected, 99)}%`, cls: r.tone, paced: true };
 }
 
-// The same at length, for the plate and for a screen reader: where an even
-// pace would be by now, and where this one leads. "" when there is no telling.
+// What the forecast is measured against, for the plate and for a screen
+// reader: where an even pace would be by now; and when the limit runs out
+// first, at what time, which the panel says only as how long. "" when there is
+// no telling.
 function forecastSaid(r, now) {
   const { pace } = r;
-  if (!pace || r.percent >= 100) return '';
+  if (!pace || r.held || r.percent >= 100) return '';
   const even = `Even pace is ${Math.round(pace.expected)}% now`;
-  if (!pace.settled) return `${even}, too soon to say where this leads`;
-  if (pace.runsOutAt) return `${even}, full at ${fmtAt(pace.runsOutAt, now)}`;
-  // (a point or two either side of it leads nowhere that can be said)
-  if (pace.state === 'even') return `${even}, and this is on it`;
-  return `${even}, on course for ${Math.min(pace.projected, 100)}%`;
+  return pace.settled && pace.runsOutAt ? `${even}, full at ${fmtAt(pace.runsOutAt, now)}` : even;
 }
 
 // The limit the lamp's ring shows: of every agent's, the one that binds first
 // (pace.js: tightest), with whose it is; or null when no figure is known.
 function tightestNow(now) {
-  const all = usageNow(now).flatMap((p) => p.list.map((r) => Object.assign({ agent: p.name }, r)));
-  return Pace.tightest(all.filter((r) => r.begun));
+  return Pace.tightest(limitsNow(now).filter((r) => r.begun));
+}
+
+// The limit to say aloud beside the resting lamp: of every agent's, the most
+// pressing of those at red (pace.js: reddest), or null when none is. (Not a
+// figure too old to trust: on the panel that one is drawn dim, and not in red.)
+function reddestNow(now) {
+  return Pace.reddest(limitsNow(now).filter((r) => r.begun && !r.stale));
+}
+
+// every agent's limits in one list, each with whose it is
+function limitsNow(now) {
+  return usageNow(now).flatMap((p) => p.list.map((r) => Object.assign({ agent: p.name }, r)));
 }
 
 // The agents that have figures, each with them: [{ id, name, plan, list }].
@@ -405,7 +451,21 @@ function renderUsage(now) {
     const list = p.list.slice(0, LIMITS_MAX);
     setClass(v.el, classes('prov', hot && hot.usage === p.id && 'hot'));
     setText(v.name, p.name);
-    setText(v.plan, p.plan);
+    // How old its figures are, once, after the plan, when any of them could
+    // not be refreshed: "Max 5x, as of 2:14 PM", with a dot between the two.
+    // (The oldest of those, which is how new they all are at the least.)
+    const old = p.list.filter((r) => r.stale && r.asOf).map((r) => r.asOf);
+    const plan = [p.plan, old.length && `as of ${fmtAsOf(Math.min(...old), now)}`].filter(Boolean).join(' \u00b7 ');
+    setText(v.plan, plan);
+    // The key to the tick shares the first agent's line with them, and gives
+    // way when there is not room for both: the age is what must be read.
+    // (Measured only when what the line says has changed.)
+    const line = `${i}|${p.name}|${plan}|${typeSet}`;
+    if (v.line !== line) {
+      v.line = line;
+      v.even.hidden = false;
+      v.even.hidden = v.plan.scrollWidth > v.plan.clientWidth;
+    }
     v.el.setAttribute('aria-label', `${p.name} usage${p.plan ? `, ${p.plan}` : ''}`);
     while (v.limits.length > list.length) v.limits.pop().row.remove();
     while (v.limits.length < list.length) {
@@ -416,7 +476,7 @@ function renderUsage(now) {
     list.forEach((r, j) => {
       const g = v.limits[j];
       const w = forecast(r, now);
-      setClass(g.row, classes('limit', r.stale && 'stale', !r.begun && 'inactive', r.percent >= 100 && 'reached'));
+      setClass(g.row, classes('limit', r.stale && 'stale', !r.begun && 'inactive', r.held && 'held', r.percent >= 100 && !r.held && 'reached'));
       setText(g.label, r.name);
       setText(g.val, `${r.percent}%`);
       setText(g.pace, w.text);
@@ -425,13 +485,20 @@ function renderUsage(now) {
 
       const { fill, tick } = Meter.measure(r.percent, r.elapsed);
       setClass(g.fill, classes('fill', r.tone));
-      g.fill.style.width = `${fill}px`;
+      // (the fill is the whole bar, cut off where what is used ends: style.css)
+      const cut = `inset(0 ${Meter.WIDTH - fill}px 0 0)`;
+      if (g.cut !== cut) g.fill.style.clipPath = g.cut = cut;
       g.tick.hidden = tick === null;
       if (tick !== null) g.tick.style.left = `${tick}px`;
 
-      const said = [`${r.percent}%`, forecastSaid(r, now).replace(/^Even/, 'even'), r.spent];
-      if (!r.begun || r.percent >= 100) said.push(w.text.toLowerCase());
-      if (r.stale) said.push(`as of ${fmtAt(r.asOf, now)}`);
+      // In words: what is used, where that leads, what it is measured
+      // against, and when it resets. "71%, at this pace reaches 83%, even
+      // pace is 85% now, resets Fri 12:00 PM"
+      const said = [`${r.percent}%`];
+      if (w.paced) said.push(`at this pace ${lower(w.text)}`);
+      else if (w.text !== '\u2013' && w.text !== r.spent) said.push(lower(w.text));
+      said.push(lower(forecastSaid(r, now)), r.spent);
+      if (r.stale && r.asOf) said.push(`as of ${fmtAt(r.asOf, now)}`);
       if (r.resetsAt) said.push(`resets ${fmtAt(r.resetsAt, now)}`);
       g.row.setAttribute('aria-label', `${p.name} ${r.title} usage`);
       g.row.setAttribute('aria-valuenow', String(r.percent));
@@ -455,9 +522,11 @@ function setAttr(e, name, value) {
 // a count (which is the first to give way: style.css), and at the end how it
 // stands and since when. Under the pointer or the keyboard that end reads
 // "Hide" instead, which takes the session off the list. One that is asking has
-// what it asks under all that, and the buttons that answer it.
+// what it asks under all that, and the buttons that answer it; and no "Hide",
+// which would be right over them (style.css; the Delete key still hides it).
 function makeRow(id) {
   const r = { row: el('div', 'row'), dot: el('span', 'dot'), name: el('span', 'name'), mid: el('span', 'mid'), doing: el('span', 'doing'), count: el('span', 'count'), end: el('span', 'end'), time: el('span', 'time'), drop: el('span', 'drop', 'Hide'), ask: el('span', 'ask') };
+  r.made = Date.now(); // (its "Hide" has been in sight no longer than it has: see hotRow)
   r.row.dataset.id = id;
   r.row.tabIndex = 0;
   r.row.setAttribute('role', 'button');
@@ -486,7 +555,7 @@ function makeRow(id) {
       window.telltale.restore(id);
     } else if (e.target === r.drop) {
       // (like the buttons, only once it has been in sight for a moment)
-      if (hotRow.id === id && now - hotRow.since >= ARM_MS) window.telltale.remove(id);
+      if (hotRow.id === id && now - Math.max(hotRow.since, r.made) >= ARM_MS) window.telltale.remove(id);
     } else window.telltale.focusSession(id);
   });
   r.row.addEventListener('contextmenu', (e) => {
@@ -498,11 +567,22 @@ function makeRow(id) {
 
 let quietUntil = 0; // see SETTLE_MS
 
+// The panel opens out of the lamp, and until it has, its buttons are still
+// partly covered: one is in sight from when the panel is fully open, and no
+// sooner. This is the earliest that a button drawn or moved at `now` counts as
+// in sight from (see ARM_MS). (Where nothing may move, the panel is open at
+// once.)
+let openAt = 0; // when the panel last was, or will be, fully open
+const armFrom = (now) => Math.max(now, openAt);
+
 // Which session is under the pointer or the keyboard, and since when. Its
 // "Hide" takes a click only once that is ARM_MS: on its way out of the lamp's
 // corner the pointer crosses the ends of the rows, and a click meant for
 // something else must not hide one. (Seen on the rows themselves, where every
-// way of coming to be on one ends up.)
+// way of coming to be on one ends up. A row that went and was made again under
+// a pointer that had not moved is hot before it is in the list, which is not
+// seen here: so its "Hide" counts from when the row was made, if that is
+// later.)
 let hotRow = { id: null, since: 0 };
 new MutationObserver(() => {
   const row = listEl.querySelector('.row.hot');
@@ -532,6 +612,26 @@ function toLampEnd() {
   listEl.scrollTop = 0;
 }
 
+// The names stand in one column, as wide as the widest of them, so that what
+// each session is about starts at one place. A name is measured once, in the
+// type it is set in (heavy when it is unread or asking: style.css), with no
+// layout, and remembered.
+const nameWidths = new Map(); // weight and name -> px
+let nameType = -1; // (see typeSet)
+let pen = null;
+
+function nameWidth(name, heavy) {
+  if (nameType !== typeSet || nameWidths.size > 400) nameWidths.clear();
+  nameType = typeSet;
+  const key = `${heavy ? 650 : 400} ${name}`;
+  if (!nameWidths.has(key)) {
+    pen = pen || document.createElement('canvas').getContext('2d');
+    pen.font = `${heavy ? 650 : 400} 13px ${getComputedStyle(listEl).fontFamily}`;
+    nameWidths.set(key, Math.ceil(pen.measureText(name).width));
+  }
+  return nameWidths.get(key);
+}
+
 function renderList(now) {
   const byId = new Map(data.sessions.map((s) => [s.id, s]));
   for (const [id, label] of gone) {
@@ -543,20 +643,47 @@ function renderList(now) {
   // list: a session must not change places as it is about to be clicked. A new
   // one goes to the far end till then.
   // (one moved in the list would also drop the keyboard it has)
-  if ((hot && hot.id) || gone.size || listEl.contains(document.activeElement)) order = order.filter((id) => byId.has(id)).concat([...byId.keys()].filter((id) => !order.includes(id)));
+  // (And the pointer is asked for where it is, not only for what it is taken
+  // to be on: on its way to a plate it crosses rows while the plate's own
+  // subject is still the one that is lit, and a click may land on one.)
+  const over = Boolean(expanded && pointer && G.hit([listEl.getBoundingClientRect()].map((b) => ({ x: b.x, y: b.y, w: b.width, h: b.height })), pointer.x, pointer.y, 0));
+  if ((hot && hot.id) || over || gone.size || listEl.contains(document.activeElement)) order = order.filter((id) => byId.has(id)).concat([...byId.keys()].filter((id) => !order.includes(id)));
   else order = [...byId.keys()];
 
+  // The rows of sessions that have gone are taken out first, so that those
+  // that stay are already in their places and none has to be moved: a row that
+  // is moved drops the keyboard it has. And when the row that went had the
+  // keyboard itself, its neighbour has it from now: the next one out from the
+  // lamp, else the one before; with no session left, the lamp.
+  let heir = null;
+  for (const [id, r] of rows) {
+    if (byId.has(id)) continue;
+    if (expanded && r.row.contains(document.activeElement)) {
+      const stays = (e) => e && byId.has(e.dataset.id);
+      let next = r.row.nextElementSibling;
+      while (next && !stays(next)) next = next.nextElementSibling;
+      let before = r.row.previousElementSibling;
+      while (before && !stays(before)) before = before.previousElementSibling;
+      heir = next || before || footEl;
+    }
+    r.row.remove();
+    rows.delete(id);
+  }
+
+  let wide = 0; // the widest name
   order.forEach((id, i) => {
     const s = byId.get(id);
     let r = rows.get(id);
     if (!r) rows.set(id, (r = makeRow(id)));
+    wide = Math.max(wide, nameWidth(String(s.label), !s.gone && Boolean(s.unread || s.wait || s.state === 'permission')));
     if (s.gone) {
       setClass(r.row, classes('row', 'gone', isHot(id) && 'hot'));
       setClass(r.dot, 'dot');
       setText(r.name, s.label);
       setText(r.time, '');
-      setText(r.doing, 'Hidden until it is used again. Click to undo');
+      setText(r.doing, 'Hidden until used again. Click to undo');
       setText(r.count, '');
+      setAttr(r.row, 'aria-label', `${s.label}, hidden until used again. Click to undo`);
       r.row.removeAttribute('aria-description');
       r.ask.hidden = r.acts.hidden = true;
       r.up = null;
@@ -584,12 +711,16 @@ function renderList(now) {
     setText(r.doing, w.doing);
     // a context nearly full is worth a word before it is compacted
     setText(r.count, w.count || (s.context && s.context.percent >= FULL_PERCENT ? `Context ${s.context.percent}%` : ''));
+    // In words, all of it, always: under the pointer or the keyboard the end of
+    // the row gives way to "Hide", and what it said must not go with it.
+    const stands = r.time.textContent;
+    setAttr(r.row, 'aria-label', [s.label, `${stands.charAt(0).toLowerCase()}${stands.slice(1)}`, r.doing.textContent, w.ask, r.count.textContent].filter(Boolean).join(', '));
     r.ask.hidden = !ask;
     setText(r.ask, ask);
     // it can be answered here, if all of it can be read here
     const open = s.wait && s.wait.ask && !s.wait.more ? s.wait.ask : null;
     if (!open || !expanded) r.up = null;
-    else if (!r.up || r.up.ask !== open) r.up = { ask: open, since: now };
+    else if (!r.up || r.up.ask !== open) r.up = { ask: open, since: armFrom(now) };
     // (answered from the keyboard, the keyboard stays on the session)
     // (only from the keyboard: after a click the pointer has it, and it moves on)
     if (!open && r.acts.contains(document.activeElement) && document.activeElement.matches(':focus-visible')) r.row.focus({ preventScroll: true });
@@ -600,14 +731,15 @@ function renderList(now) {
     else r.ever.removeAttribute('aria-description');
     if (listEl.children[i] !== r.row) listEl.insertBefore(r.row, listEl.children[i] || null);
   });
-  for (const [id, r] of rows) {
-    if (byId.has(id)) continue;
-    r.row.remove();
-    rows.delete(id);
-  }
+  const name = `${Math.min(G.NAME_MOST, wide)}px`;
+  if (listEl.style.getPropertyValue('--name-w') !== name) listEl.style.setProperty('--name-w', name);
   listEl.hidden = !order.length;
   listNone.hidden = order.length > 0;
   fitList();
+  if (heir) {
+    heir.focus({ preventScroll: true });
+    if (listEl.contains(heir)) heir.scrollIntoView({ block: 'nearest' });
+  }
   // A button that has moved since it was last drawn (a session before it has
   // gone, or changed its size) is one the pointer did not go to: it has to be
   // in sight, where it now is, for a moment before it takes an answer.
@@ -615,7 +747,7 @@ function renderList(now) {
     if (!r.up) continue;
     const box = r.yes.getBoundingClientRect();
     const at = `${Math.round(box.left)},${Math.round(box.top)}`;
-    if (r.up.at !== undefined && r.up.at !== at) r.up.since = now;
+    if (r.up.at !== undefined && r.up.at !== at) r.up.since = armFrom(now);
     r.up.at = at;
   }
   // shut, it goes back to the lamp's end, so it always opens on the most urgent
@@ -665,6 +797,9 @@ const inView = new Map(); // session id -> since when
 
 function watchSeen(now) {
   const box = listEl.getBoundingClientRect();
+  // (one that has left the list, hidden say, is not in view: should it come
+  // back, it is seen from then, and not from before it went)
+  for (const id of inView.keys()) if (!data.sessions.some((s) => s.id === id)) inView.delete(id);
   for (const s of data.sessions) {
     const r = rows.get(s.id);
     const at = expanded && s.unread && r ? r.row.getBoundingClientRect() : null;
@@ -678,7 +813,7 @@ listEl.addEventListener('scroll', () => {
   watchSeen(now);
   drawThumb();
   // another session is under the pointer now, and the buttons have moved with theirs
-  for (const r of rows.values()) if (r.up) Object.assign(r.up, { since: now, at: undefined });
+  for (const r of rows.values()) if (r.up) Object.assign(r.up, { since: armFrom(now), at: undefined });
   if (pointer) pointAt(pointer.x, pointer.y, true);
   if (shown) renderPlate(now);
 });
@@ -816,16 +951,18 @@ function sessionPlate(s, now) {
   const c = s.context;
   const list = [
     part(
-      head(s.label, stateSaid(s, now), 'strong'),
+      // (its name and its branch are what tell it from the next: both are
+      // read to their end, on a second line when one is not enough)
+      head(s.label, stateSaid(s, now), 'strong wraps'),
       el('div', 'note one', [agentName(s.provider), c && c.model].filter(Boolean).join(' \u00b7 ')),
       s.cwd && el('div', 'note two', folderLine(s.cwd)),
-      s.branch && el('div', 'note one', `Branch ${s.branch}`)
+      s.branch && el('div', 'note two', `Branch ${s.branch}`)
     ),
   ];
   if (s.wait) {
     // What the yes that holds from now on would add: first, and all of it, so
     // that it is in sight, to its last word, whenever its button is.
-    if (s.wait.always && !s.wait.more) list.push(part(head('Always allow'), el('div', 'whole', unbroken(s.wait.always))));
+    if (s.wait.always && !s.wait.more) list.push(part(head('Always allow would add this rule'), el('div', 'whole', unbroken(s.wait.always))));
     // what it is asking for: which tool and whose, when its row had no room
     // for all of that, and then all of it
     const full = s.wait.full || s.wait.subject;
@@ -838,15 +975,16 @@ function sessionPlate(s, now) {
         full && el('div', 'whole', unbroken(full))
       )
     );
-  } else {
-    // what it was asked, and how it answered: what tells one session from the next
-    if (s.asked) list.push(part(head('You asked'), el('div', 'full', s.asked)));
-    if (s.said && s.state === 'ready' && !s.failure) list.push(part(head(`${agentName(s.provider)} said`, s.turnMs >= MIN ? `after ${fmtDur(s.turnMs)}` : ''), el('div', 'full', s.said)));
-    if (s.failure) list.push(part(head('Stopped'), el('div', 'full', `The turn ended in an error: ${s.failure}.`)));
   }
+  // what it was asked, and how it answered: what tells one session from the
+  // next (and one that is asking was asked something too)
+  if (s.asked) list.push(part(head('You asked'), el('div', 'full', s.asked)));
+  if (!s.wait && s.said && s.state === 'ready' && !s.failure) list.push(part(head(`${agentName(s.provider)} said`, s.turnMs >= MIN ? `after ${fmtDur(s.turnMs)}` : ''), el('div', 'full', s.said)));
+  // Why it stopped, as a sentence. (That it did, and when, is at the top.)
+  if (!s.wait && s.failure) list.push(part(el('div', 'full', `${upper(String(s.failure))}${/[.!?]$/.test(s.failure) ? '' : '.'}`)));
   // the call it is on, in full, and how long that has taken
   if (!s.wait && s.state === 'working' && !s.compacting && s.tool && !(s.stopped && s.agents.length)) {
-    list.push(part(item(s.tool, s.toolSince ? fmtDur(now - s.toolSince) : ''), s.subject && el('div', 'full long note', unbroken(s.subject))));
+    list.push(part(head('Running now', s.toolSince ? fmtDur(now - s.toolSince) : ''), el('div', 'full long', unbroken(call(s.tool, s.subject)))));
   }
   if (s.agents.length) {
     const most = 5;
@@ -855,7 +993,7 @@ function sessionPlate(s, now) {
       return item(a.what || a.type, fmtDur(now - a.since), a.what && !a.waiting ? `${a.type} \u00b7 ${what}` : what, a.waiting ? 'waiting' : '');
     });
     if (s.agents.length > most) agents.push(el('div', 'item note', `and ${s.agents.length - most} more`));
-    list.push(part(...agents));
+    list.push(part(head(plural(s.agents.length, 'subagent')), ...agents));
   }
   if (s.bg) list.push(part(head('In the background'), ...s.bg.slice(0, 4).map((b) => el('div', 'full', unbroken(b)))));
   // the session in figures: what there are any of
@@ -891,7 +1029,9 @@ function dayChart(days) {
   const said = read ? `${read.at === today ? 'Today' : `${weekday(read.at)} ${fmtDay(read.at)}`} \u00b7 ${fmtTokens(read.tokens)}` : `Peak ${fmtTokens(peak.tokens)}, ${when}`;
   const row = el('div', 'bars');
   row.setAttribute('role', 'img');
-  row.setAttribute('aria-label', `Tokens used on each of the last ${bars.length} days, ${fmtTokens(peak.tokens)} at most`);
+  // (in words, every day of it: the bars say no more than that)
+  const each = bars.map((d) => `${d.at === today ? 'today' : `${weekday(d.at)} ${fmtDay(d.at)}`} ${fmtTokens(d.tokens)}`);
+  row.setAttribute('aria-label', `Tokens used on each of the last ${bars.length} days: ${each.join(', ')}`);
   for (const d of bars) {
     // (the day being read is the one in the first ink; today, while none is)
     const bar = el('span', d === (read || bars[bars.length - 1]) ? 'now' : '');
@@ -921,9 +1061,10 @@ function readDay(chart, x) {
   if (shown) renderPlate(Date.now());
 }
 
-// When a limit resets: the time, and past a week off, when a weekday would no
-// longer say which, the day.
-const fmtReset = (t, now) => (t - now > 7 * 24 * 60 * MIN ? fmtDay(t) : fmtAt(t, now));
+// When a limit resets: the time, with the weekday when that is not today; and
+// past a week off, when a weekday would no longer say which, with the date
+// ("Jan 14, 9:00 AM", as the computer writes them).
+const fmtReset = (t, now) => (t - now > 7 * 24 * 60 * MIN ? new Date(t).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : fmtAt(t, now));
 
 // Over an agent's figures: of each limit what the panel does not say, what its
 // sessions have used, and the last days one by one.
@@ -938,7 +1079,7 @@ function usagePlate(now, id) {
   const age = (t) => `s of ${fmtAt(t, now)}`;
   const limits = p.list.map((r) => {
     const ends = r.rolled ? 'Has reset' : !r.begun ? 'Not started' : r.resetsAt ? `Resets ${fmtReset(r.resetsAt, now)}` : '';
-    return item(r.name, ends, [forecastSaid(r, now), r.spent, r.stale && age(r.asOf) !== age(newest) && `A${age(r.asOf)}`].filter(Boolean), 'limit-said');
+    return item(r.name, ends, [r.held ? forecast(r, now).text : forecastSaid(r, now), r.spent, r.stale && age(r.asOf) !== age(newest) && `A${age(r.asOf)}`].filter(Boolean), 'limit-said');
   });
   const spans = Object.entries(SPANS).map(([key, name]) => {
     const w = activity.ready ? (mine.windows || []).find((x) => x.key === key) : null;
@@ -960,18 +1101,17 @@ function usagePlate(now, id) {
   ];
 }
 
-// What the dial round the lamp's lights shows, in a line, since nothing on it
-// says so: "The lamp's dial is Claude's week: 71% used."
+// What the ring round the lamp's lights shows, in a line, since nothing on it
+// says so: "The ring on the lamp shows Claude's week, 71% used."
 function dialSaid(now) {
   const r = tightestNow(now);
-  if (!r) return '';
-  const what = r.key === 'model' ? `week of ${r.label}` : `${r.name.charAt(0).toLowerCase()}${r.name.slice(1)}`;
-  return `The lamp\u2019s dial is ${r.agent}\u2019s ${what}: ${r.percent}% used.`;
+  return r ? `The ring on the lamp shows ${r.agent}\u2019s ${limitSpoken(r)}, ${r.percent}% used.` : '';
 }
 
-// The day's work, over the lamp: the turns finished, how long they took, how
-// often the user was waited for; the week; where the week's tokens went; and
-// what the lamp's dial shows.
+// The day's work, over the lamp: first what the lamp's ring shows, since the
+// lamp is what the pointer is on; then the turns finished, how long they took,
+// how often the user was waited for; the week; and where the week's tokens
+// went.
 function todayPlate(now) {
   const work = activity.work || { today: {}, week: {} };
   const rowsOf = (d, tokens) => {
@@ -994,12 +1134,11 @@ function todayPlate(now) {
   const sum = (list) => list.reduce((n, x) => n + x.tokens, 0);
   const dial = dialSaid(now);
   return [
-    part(head('Today', '', 'strong'), table('figures', rowsOf(work.today || {}, activity.ready && activity.today ? activity.today.tokens : null))),
+    part(head('Today', '', 'strong'), dial && el('div', 'note', dial), table('figures', rowsOf(work.today || {}, activity.ready && activity.today ? activity.today.tokens : null))),
     part(head('Last 7 days'), table('figures', rowsOf(work.week || {}, week ? week.tokens : null))),
     whose.length > 1 && part(head('By agent, 7 days'), shares(whose, sum(whose))),
     // (only the largest are listed, so their shares are of the whole week's and not of what is listed)
     projects.length > 0 && part(head('By project, 7 days'), shares(projects, Math.max(week ? week.tokens : 0, sum(projects)))),
-    dial && part(el('div', 'note', dial)),
   ];
 }
 
@@ -1135,6 +1274,14 @@ document.addEventListener('keydown', (e) => {
   } else if (row && e.key === 'Delete') {
     e.preventDefault();
     if (!gone.has(row.dataset.id)) window.telltale.remove(row.dataset.id);
+  } else if (e.key === 'PageUp' || e.key === 'PageDown') {
+    // A plate with more on it than it has room for is read with these: the
+    // rule that "Always allow" would add may be long, and is to be read to its
+    // end before it is answered. (With no such plate they are the list's.)
+    const page = plate.hidden ? null : plate.firstElementChild;
+    if (!page || page.scrollHeight <= page.clientHeight + 1) return;
+    e.preventDefault();
+    page.scrollTop += (e.key === 'PageUp' ? -1 : 1) * Math.max(G.CELL, page.clientHeight - 2 * G.CELL);
   } else if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
     e.preventDefault();
     const all = stops();
@@ -1193,6 +1340,7 @@ function setExpanded(next, pin) {
       if (document.activeElement) document.activeElement.blur();
     }
     expanded = next;
+    if (expanded) openAt = Date.now() + (stillness.matches ? 0 : G.OPEN_MS);
     panel.inert = !expanded; // shut, its rows are out of the keyboard's reach too
     // (opened from the tray, the pointer is somewhere else: off the foot already)
     footArmed = expanded && !hovering;
@@ -1250,14 +1398,16 @@ function lostKeyboard() {
 window.addEventListener('blur', lostKeyboard);
 
 // Tell main which parts of the window are the widget right now, so it can tell
-// when the pointer is over it.
+// when the pointer is over it: the panel and the plate, and while the plate
+// stands taller than the panel, the corner between them that the way from one
+// to the other cuts (geometry.js: bridge).
 let lastLive = '';
 function reportLive() {
   const rects = (expanded ? [panel, !plate.hidden && plate] : [restEl]).filter(Boolean).map((e) => {
     const r = e.getBoundingClientRect();
     return { x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.width), h: Math.round(r.height) };
   });
-  const region = { open: expanded, pinned, usage: Boolean(shown && (shown.usage || shown.foot)), rects };
+  const region = { open: expanded, pinned, usage: Boolean(shown && (shown.usage || shown.foot)), rects, bridge: expanded && rects.length > 1 ? G.bridge(rects[0], rects[1]) : null };
   const key = JSON.stringify(region);
   if (key === lastLive) return;
   lastLive = key;
@@ -1345,6 +1495,8 @@ function setBlink(on) {
   root.classList.remove('blink');
 }
 const stillness = window.matchMedia('(prefers-reduced-motion: reduce)');
+// (asked for while a light is blinking, it stops at once)
+stillness.addEventListener('change', () => render());
 
 // -------------------------------------------------------------------- render
 
@@ -1366,11 +1518,11 @@ function render() {
   const held = since === null ? 0 : Math.max(0, now - since);
   const urgent = data.lamp === 'permission' && held >= URGENT_MS;
   const idle = data.lamp === 'ready' || data.lamp === 'off';
-  // the limit the dial shows; and whether any limit is at red, which is not
-  // a time for the lamp to be faint
+  // the limit the dial shows; and the one at red, if any is, which is said in
+  // words at rest, and is not a time for the lamp to be faint
   const figures = usageNow(now);
   const lim = tightestNow(now);
-  const red = figures.some((p) => p.list.some((r) => r.tone === 'red' && !r.stale));
+  const red = reddestNow(now);
   setClass(
     root,
     classes(
@@ -1386,13 +1538,13 @@ function render() {
   );
   setBlink(urgent && !expanded && !stillness.matches);
 
-  const word = restWord(now, held, lim);
+  const word = restWord(now, held, red);
   setText(wordEl, word);
   restEl.classList.toggle('said', Boolean(word));
   if (!expanded) root.style.setProperty('--rest-w', `${restEl.offsetWidth}px`);
   // in words: the state, whose it is, and the limit the dial shows
   const names = data.sessions.filter((s) => (data.lamp === 'failed' ? s.failure : s.state === data.lamp)).map((s) => s.label);
-  const label = `${LAMP_LABEL[data.lamp]}${names.length ? `: ${names.join(', ')}` : ''}${lim ? `. ${limitSaid(lim)} at ${lim.percent}%` : ''}`;
+  const label = `${LAMP_LABEL[data.lamp]}${names.length ? `: ${names.join(', ')}` : ''}${lim ? `. ${upper(limitSaid(lim))} at ${lim.percent}%` : ''}`;
   setAttr(lampEl, 'aria-label', label);
   setAttr(footEl, 'aria-label', label);
   setText(listNone, listHint());

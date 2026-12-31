@@ -3272,8 +3272,10 @@ function removeStatusLine() {
 let hovered = false;
 // from the page: whether the panel is open, whether the user opened it
 // themselves (from the tray icon) rather than by hovering, whether the plate
-// beside it shows the usage, and the rectangles to hit-test, in window px
-let live = { open: false, pinned: false, usage: false, rects: [] };
+// beside it shows the usage, and the rectangles to hit-test, in window px; and
+// while a plate stands taller than the panel, the corner between the two (a
+// triangle: geometry.js, bridge)
+let live = { open: false, pinned: false, usage: false, rects: [], bridge: null };
 let hoverPaused = false; // a scripted run moves the pointer itself
 let pointerAt = '';
 const HOVER_IDLE_MS = 120; // watching for the cursor to arrive
@@ -3293,8 +3295,10 @@ function pollHover() {
 
 function pointer(x, y) {
   if (menuUp) return; // it has to leave the panel to reach a menu beside it
-  // opened, the gap to the plate and to the screen's edge count as the widget
-  const inside = G.hit(live.rects, x, y, live.open ? G.MARGIN * scale() : 3);
+  // opened, the gap to the plate and to the screen's edge count as the widget,
+  // and so does the corner the pointer cuts on its way to a plate taller than
+  // the panel
+  const inside = G.hit(live.rects, x, y, live.open ? G.MARGIN * scale() : 3) || Boolean(live.open && live.bridge && G.inTriangle(live.bridge, x, y));
   if (inside !== hovered) {
     hovered = inside;
     letClicksPass();
@@ -3712,6 +3716,7 @@ ipcMain.on('widget:live', (_e, region) => {
     pinned: Boolean(r.open && r.pinned),
     usage,
     rects: (Array.isArray(r.rects) ? r.rects : []).filter((q) => q && [q.x, q.y, q.w, q.h].every(Number.isFinite)),
+    bridge: r.open && Array.isArray(r.bridge) && r.bridge.length === 3 && r.bridge.every((q) => q && Number.isFinite(q.x) && Number.isFinite(q.y)) ? r.bridge.map((q) => ({ x: q.x, y: q.y })) : null,
   };
   if (live.open !== wasOpen) letClicksPass();
   // The panel has opened, however it was opened: what it shows is worth
