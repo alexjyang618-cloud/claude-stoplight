@@ -6,8 +6,8 @@ const URGENT_MS = 5 * 60 * 1000; // red this long, the housing turns red too
 // A background command says nothing until it ends. One that has been running
 // this long (a dev server) is no longer worth a word on its session's row.
 const BG_STALE_MS = 60 * 60 * 1000;
-// A usage figure this old is drawn dim, with its age in place of the
-// forecast. While an agent is replying the figures arrive with every reply, so
+// A usage figure this old is drawn dim, and its agent's heading says how old
+// it is. While an agent is replying the figures arrive with every reply, so
 // only one that could not be refreshed gets this far.
 const USAGE_STALE_MS = 15 * 60 * 1000;
 // The panel opens once the pointer has rested on the lamp this long, so it
@@ -124,6 +124,8 @@ function tildePath(cwd) {
 // a command is broken between its words, not in the middle of --a-flag
 const unbroken = (text) => text.replace(/-/g, '-\u2060');
 const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+// as it is said in the middle of a sentence
+const lower = (text) => `${text.charAt(0).toLowerCase()}${text.slice(1)}`;
 // "Bash: npm test", "Read", or nothing
 const call = (tool, subject) => [tool, subject].filter(Boolean).join(': ');
 
@@ -246,6 +248,14 @@ function setClass(e, cls) {
 
 const classes = (...list) => list.filter(Boolean).join(' ');
 
+// What is measured in the page's own type (how wide a name is, whether a line
+// has room) is measured again once the type has come: this counts up then.
+let typeSet = 0;
+document.fonts.ready.then(() => {
+  typeSet++;
+  render();
+});
+
 // --------------------------------------------------------------------- usage
 
 // A bar for each limit, with a tick where an even pace would be.
@@ -262,13 +272,13 @@ const limitsEl = $('limits');
 const provs = new Map(); // agent -> its part of the usage, and the pieces of it
 
 function makeProv(id) {
-  const v = { id, el: el('div', 'prov'), name: el('span', 'pname'), plan: el('span', 'plan'), limits: [] };
+  const v = { id, el: el('div', 'prov'), name: el('span', 'pname'), plan: el('span', 'plan'), even: el('span', 'h-even', 'Even pace'), limits: [] };
   v.el.dataset.id = id;
   v.el.setAttribute('role', 'group');
   v.el.tabIndex = 0; // (its plate is for the keyboard too)
   const who = el('div', 'who');
   const agent = el('div', 'agent');
-  const even = el('span', 'h-even', 'Even pace');
+  const { even } = v;
   const used = el('span', 'h-used', 'Used');
   const pace = el('span', 'h-pace', 'At this pace');
   const left = el('span', 'h-left', 'Resets in');
@@ -302,7 +312,11 @@ function limitName(b) {
 // Each figure of one agent as it stands now, for the panel, the plate and the
 // lamp's ring.
 function readings(bars, now) {
-  return (bars || []).map((b) => {
+  // which of them wait for another that is reached (pace.js: holders)
+  const by = Pace.holders(bars, now);
+  return (bars || []).map((b, i) => {
+    // (by its name, as it is said in the middle of a sentence: "week")
+    const held = by[i] >= 0 ? lower(limitName(bars[by[i]])) : '';
     // a window that has reset since it was read starts again from nothing
     const rolled = Boolean(b.resetsAt && now >= b.resetsAt);
     const pace = rolled ? null : Pace.of(b, now);
@@ -326,8 +340,12 @@ function readings(bars, now) {
       pace,
       // how much of its window has passed; null when there is no telling
       elapsed: pace ? pace.elapsed : null,
+      // The limit that holds it, if one does: "week". It cannot run out or be
+      // used until that one resets, so it wants no attention of its own, and
+      // nothing is said of where it leads.
+      held,
       // how much attention it wants: 'red', 'amber' or none (pace.js)
-      tone: Pace.tone(percent, pace),
+      tone: held ? '' : Pace.tone(percent, pace),
       // (a window with nothing used and no end is one that has yet to start)
       begun: Boolean(percent || spent || (!rolled && b.resetsAt)),
     };
@@ -335,35 +353,36 @@ function readings(bars, now) {
 }
 
 // Where a limit is heading, in the few words there is room for beside it,
-// under the heading "At this pace": { text, cls }, cls being its tone. How
-// much will be left over at its reset when it lasts ("17% to spare"); how long
-// until it is full when it does not (in the same units as the time to its
-// reset, so the two can be told apart at a look).
+// under the heading "At this pace": { text, cls, paced }, cls being its tone,
+// and paced whether the words are of where this pace leads (they are not when
+// there is nothing to say of that). It speaks in the unit of the column before
+// it: what will have been used by the reset when the limit lasts ("Reaches
+// 83%"); and how long until it is full when it does not (in the same units as
+// the time to its reset, so the two can be told apart at a look).
 function forecast(r, now) {
   const { pace } = r;
+  if (r.held) return { text: `Waits for the ${r.held}`, cls: '' };
   if (r.rolled) return { text: 'Has reset', cls: '' };
   if (!r.begun) return { text: 'Not started', cls: '' };
   if (r.percent >= 100) return { text: 'Limit reached', cls: r.tone };
-  if (r.stale) return { text: `As of ${fmtAsOf(r.asOf, now)}`, cls: '' };
   // (a limit with no window has no pace: what has been spent of it, if it says)
   if (!pace) return { text: r.spent || '\u2013', cls: r.tone };
   if (!pace.settled) return { text: 'Too soon to say', cls: r.tone };
-  if (pace.runsOutAt) return { text: `Full in ${fmtUntil(pace.runsOutAt, now)}`, cls: r.tone };
-  if (pace.state === 'even') return { text: 'Just enough', cls: r.tone };
-  return { text: `${100 - Math.min(pace.projected, 99)}% to spare`, cls: r.tone };
+  if (pace.runsOutAt) return { text: `Full in ${fmtUntil(pace.runsOutAt, now)}`, cls: r.tone, paced: true };
+  // (a point or two either side of an even pace leads nowhere that can be said)
+  if (pace.state === 'even') return { text: 'Just lasts', cls: r.tone, paced: true };
+  return { text: `Reaches ${Math.min(pace.projected, 99)}%`, cls: r.tone, paced: true };
 }
 
-// The same at length, for the plate and for a screen reader: where an even
-// pace would be by now, and where this one leads. "" when there is no telling.
+// What the forecast is measured against, for the plate and for a screen
+// reader: where an even pace would be by now; and when the limit runs out
+// first, at what time, which the panel says only as how long. "" when there is
+// no telling.
 function forecastSaid(r, now) {
   const { pace } = r;
-  if (!pace || r.percent >= 100) return '';
+  if (!pace || r.held || r.percent >= 100) return '';
   const even = `Even pace is ${Math.round(pace.expected)}% now`;
-  if (!pace.settled) return `${even}, too soon to say where this leads`;
-  if (pace.runsOutAt) return `${even}, full at ${fmtAt(pace.runsOutAt, now)}`;
-  // (a point or two either side of it leads nowhere that can be said)
-  if (pace.state === 'even') return `${even}, and this is on it`;
-  return `${even}, on course for ${Math.min(pace.projected, 100)}%`;
+  return pace.settled && pace.runsOutAt ? `${even}, full at ${fmtAt(pace.runsOutAt, now)}` : even;
 }
 
 // The limit the lamp's ring shows: of every agent's, the one that binds first
@@ -408,7 +427,21 @@ function renderUsage(now) {
     const list = p.list.slice(0, LIMITS_MAX);
     setClass(v.el, classes('prov', hot && hot.usage === p.id && 'hot'));
     setText(v.name, p.name);
-    setText(v.plan, p.plan);
+    // How old its figures are, once, after the plan, when any of them could
+    // not be refreshed: "Max 5x · as of 2:14 PM". (The oldest of those, which
+    // is how new they all are at the least.)
+    const old = p.list.filter((r) => r.stale && r.asOf).map((r) => r.asOf);
+    const plan = [p.plan, old.length && `as of ${fmtAsOf(Math.min(...old), now)}`].filter(Boolean).join(' \u00b7 ');
+    setText(v.plan, plan);
+    // The key to the tick shares the first agent's line with them, and gives
+    // way when there is not room for both: the age is what must be read.
+    // (Measured only when what the line says has changed.)
+    const line = `${i}|${p.name}|${plan}|${typeSet}`;
+    if (v.line !== line) {
+      v.line = line;
+      v.even.hidden = false;
+      v.even.hidden = v.plan.scrollWidth > v.plan.clientWidth;
+    }
     v.el.setAttribute('aria-label', `${p.name} usage${p.plan ? `, ${p.plan}` : ''}`);
     while (v.limits.length > list.length) v.limits.pop().row.remove();
     while (v.limits.length < list.length) {
@@ -419,7 +452,7 @@ function renderUsage(now) {
     list.forEach((r, j) => {
       const g = v.limits[j];
       const w = forecast(r, now);
-      setClass(g.row, classes('limit', r.stale && 'stale', !r.begun && 'inactive', r.percent >= 100 && 'reached'));
+      setClass(g.row, classes('limit', r.stale && 'stale', !r.begun && 'inactive', r.held && 'held', r.percent >= 100 && !r.held && 'reached'));
       setText(g.label, r.name);
       setText(g.val, `${r.percent}%`);
       setText(g.pace, w.text);
@@ -432,9 +465,14 @@ function renderUsage(now) {
       g.tick.hidden = tick === null;
       if (tick !== null) g.tick.style.left = `${tick}px`;
 
-      const said = [`${r.percent}%`, forecastSaid(r, now).replace(/^Even/, 'even'), r.spent];
-      if (!r.begun || r.percent >= 100) said.push(w.text.toLowerCase());
-      if (r.stale) said.push(`as of ${fmtAt(r.asOf, now)}`);
+      // In words: what is used, where that leads, what it is measured
+      // against, and when it resets. "71%, at this pace reaches 83%, even
+      // pace is 85% now, resets Fri 12:00 PM"
+      const said = [`${r.percent}%`];
+      if (w.paced) said.push(`at this pace ${lower(w.text)}`);
+      else if (w.text !== '\u2013' && w.text !== r.spent) said.push(lower(w.text));
+      said.push(lower(forecastSaid(r, now)), r.spent);
+      if (r.stale && r.asOf) said.push(`as of ${fmtAt(r.asOf, now)}`);
       if (r.resetsAt) said.push(`resets ${fmtAt(r.resetsAt, now)}`);
       g.row.setAttribute('aria-label', `${p.name} ${r.title} usage`);
       g.row.setAttribute('aria-valuenow', String(r.percent));
@@ -967,7 +1005,7 @@ function usagePlate(now, id) {
   const age = (t) => `s of ${fmtAt(t, now)}`;
   const limits = p.list.map((r) => {
     const ends = r.rolled ? 'Has reset' : !r.begun ? 'Not started' : r.resetsAt ? `Resets ${fmtReset(r.resetsAt, now)}` : '';
-    return item(r.name, ends, [forecastSaid(r, now), r.spent, r.stale && age(r.asOf) !== age(newest) && `A${age(r.asOf)}`].filter(Boolean), 'limit-said');
+    return item(r.name, ends, [r.held ? forecast(r, now).text : forecastSaid(r, now), r.spent, r.stale && age(r.asOf) !== age(newest) && `A${age(r.asOf)}`].filter(Boolean), 'limit-said');
   });
   const spans = Object.entries(SPANS).map(([key, name]) => {
     const w = activity.ready ? (mine.windows || []).find((x) => x.key === key) : null;

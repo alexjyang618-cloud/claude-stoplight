@@ -79,16 +79,44 @@
     return pace.runsOutAt ? 'amber' : '';
   }
 
-  // The one of these figures ([{ percent, pace, stale }]) that binds first. It
+  // Which of one agent's figures ([{ key, percent, resetsAt, windowMs }]) are
+  // held by another: for each, the place in the list of the one that holds it,
+  // or -1. A limit over a longer window that is reached holds those over
+  // shorter ones that reset before it does (or have not begun): with the week
+  // used up, what is left of the five hours cannot be used and cannot run out,
+  // and its own reset brings nothing back. Held by two, it is held by the one
+  // that resets last, which is the one being waited for. One model's limit and
+  // a limit on spend are measured by something else, and neither hold nor are
+  // held.
+  function holders(list, now) {
+    const all = list || [];
+    const span = (b) => (b.windowMs > 0 ? b.windowMs : WINDOW_MS[b.key]) || 0;
+    const plain = (b) => Boolean(b) && b.key !== 'model' && b.key !== 'spend' && span(b) > 0;
+    return all.map((b, i) => {
+      let by = -1;
+      if (!plain(b)) return by;
+      all.forEach((l, j) => {
+        if (j === i || !plain(l) || !(l.percent >= 100) || !(l.resetsAt > now) || !(span(l) > span(b))) return;
+        if (b.resetsAt && !(b.resetsAt < l.resetsAt)) return;
+        if (by < 0 || l.resetsAt > all[by].resetsAt) by = j;
+      });
+      return by;
+    });
+  }
+
+  // The one of these figures ([{ percent, pace, held }]) that binds first. It
   // is what the lamp's ring shows. One at its limit comes before any that is
   // not; then the one that runs out soonest, of those that run out before
-  // they reset; then the fullest. One too old to trust gives way to any that
-  // is not. Returns null when there are none.
+  // they reset; then the fullest. One that is held by another (see holders)
+  // gives way to every one that is not: it is the other that binds. How old a
+  // figure is does not come into it: what is used of a window only grows
+  // until it resets, so an old 71% still binds before a new 9%. Returns null
+  // when there are none.
   function tightest(list) {
     const all = (list || []).filter((r) => r && Number.isFinite(r.percent));
-    const fresh = all.filter((r) => !r.stale);
     // [how pressing, and among those as pressing, which first]
     const weigh = (r) => {
+      if (r.held) return [-1, r.percent];
       if (r.percent >= 100) return [3, 0];
       const t = tone(r.percent, r.pace);
       if (t && r.pace && r.pace.runsOutAt) return [2, -r.pace.runsOutAt];
@@ -96,7 +124,7 @@
     };
     let best = null;
     let most = null;
-    for (const r of fresh.length ? fresh : all) {
+    for (const r of all) {
       const w = weigh(r);
       if (!most || w[0] > most[0] || (w[0] === most[0] && w[1] > most[1])) {
         most = w;
@@ -106,5 +134,5 @@
     return best;
   }
 
-  return { WINDOW_MS, TOLERANCE, NEAR, of, tone, tightest };
+  return { WINDOW_MS, TOLERANCE, NEAR, of, tone, holders, tightest };
 });

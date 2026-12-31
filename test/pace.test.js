@@ -169,10 +169,43 @@ test('the lamp shows the limit that binds first', () => {
   assert.equal(Pace.tightest([...calm, r('d', 40, 6.3 * DAY), five]).name, 'f');
   // and one at its limit before them all
   assert.equal(Pace.tightest([...calm, r('d', 40, 6.3 * DAY), five, r('e', 100, DAY)]).name, 'e');
-  // a figure too old to trust gives way to one that is not
-  assert.equal(Pace.tightest([r('old', 99, DAY, { stale: true }), r('new', 10, DAY)]).name, 'new');
-  assert.equal(Pace.tightest([r('old', 99, DAY, { stale: true })]).name, 'old');
+  // how old a figure is does not come into it: what is used only grows until the reset
+  assert.equal(Pace.tightest([r('old', 71, DAY, { stale: true }), r('new', 9, DAY)]).name, 'old');
+  assert.equal(Pace.tightest([r('new', 80, DAY), r('old', 71, DAY, { stale: true })]).name, 'new');
+  // one that is held by another gives way to any that is not, however full it is
+  assert.equal(Pace.tightest([r('held', 100, HOUR, { held: 'week' }), r('holds', 100, DAY)]).name, 'holds');
+  assert.equal(Pace.tightest([r('held', 60, HOUR, { held: 'week' }), r('other', 3, DAY)]).name, 'other');
+  assert.equal(Pace.tightest([r('held', 60, HOUR, { held: 'week' })]).name, 'held');
   assert.equal(Pace.tightest([]), null);
   assert.equal(Pace.tightest(null), null);
   assert.equal(Pace.tightest([{ percent: NaN }]), null);
+});
+
+test('a limit that is reached holds the shorter ones that reset before it does', () => {
+  const five = (percent, leftMs) => ({ key: 'session', percent, resetsAt: leftMs === null ? null : NOW + leftMs });
+  const weekly = (percent, leftMs) => ({ key: 'weekly', percent, resetsAt: NOW + leftMs });
+  // the week is used up: what is left of the five hours waits for it
+  assert.deepEqual(Pace.holders([five(60, 2 * HOUR), weekly(100, DAY)], NOW), [1, -1]);
+  // and so do five hours that are used up themselves, that have not begun, or that have reset
+  assert.deepEqual(Pace.holders([five(100, 2 * HOUR), weekly(100, DAY)], NOW), [1, -1]);
+  assert.deepEqual(Pace.holders([five(0, null), weekly(100, DAY)], NOW), [1, -1]);
+  assert.deepEqual(Pace.holders([five(40, -HOUR), weekly(100, DAY)], NOW), [1, -1]);
+  // not while the week has anything left, and not once it has reset
+  assert.deepEqual(Pace.holders([five(60, 2 * HOUR), weekly(99, DAY)], NOW), [-1, -1]);
+  assert.deepEqual(Pace.holders([five(60, 2 * HOUR), weekly(100, -HOUR)], NOW), [-1, -1]);
+  // five hours that go on past the week's reset are not held by it
+  assert.deepEqual(Pace.holders([five(60, 3 * HOUR), weekly(100, HOUR)], NOW), [-1, -1]);
+  // a shorter limit holds no longer one
+  assert.deepEqual(Pace.holders([five(100, 2 * HOUR), weekly(40, DAY)], NOW), [-1, -1]);
+  // one model's limit and a limit on spend neither hold nor are held
+  const model = (percent) => ({ key: 'model', percent, resetsAt: NOW + DAY });
+  const spend = (percent) => ({ key: 'spend', percent, resetsAt: NOW + 12 * DAY, windowMs: 30 * DAY });
+  assert.deepEqual(Pace.holders([five(60, 2 * HOUR), model(100), spend(100)], NOW), [-1, -1, -1]);
+  assert.deepEqual(Pace.holders([five(60, 2 * HOUR), weekly(100, 2 * DAY), model(60), spend(10)], NOW), [1, -1, -1, -1]);
+  // windows that say their own length (Codex's): held by the one that resets last
+  const own = (key, days, percent, leftMs) => ({ key, percent, resetsAt: NOW + leftMs, windowMs: days * DAY });
+  assert.deepEqual(Pace.holders([five(10, HOUR), own('weekly', 7, 100, 2 * DAY), own('monthly', 30, 100, 9 * DAY)], NOW), [2, 2, -1]);
+  // a figure whose window nobody knows the length of is left alone
+  assert.deepEqual(Pace.holders([{ key: 'other', percent: 10, resetsAt: NOW + HOUR }, weekly(100, DAY)], NOW), [-1, -1]);
+  assert.deepEqual(Pace.holders(null, NOW), []);
 });

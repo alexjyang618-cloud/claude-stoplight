@@ -153,6 +153,10 @@ td {
 .prov:not(:first-child) .who [aria-hidden] {
   display: none;
 }
+/* (and with no heads on its line, an agent after the first has all of it) */
+.prov:not(:first-child) .who .agent {
+  grid-column: 1 / -1;
+}
 .who .agent {
   grid-column: 1 / 4;
   display: flex;
@@ -246,9 +250,15 @@ td {
   color: var(--ink);
 }
 .limit.inactive .val,
+.limit.held .val,
 .limit.stale .label,
 .limit.stale .val {
   color: var(--ink-2);
+}
+/* (a figure that could not be refreshed keeps its forecast, as dim as the rest) */
+.limit.stale .pace {
+  color: var(--ink-2);
+  font-weight: 400;
 }
 .limit.stale .track {
   opacity: 0.45;
