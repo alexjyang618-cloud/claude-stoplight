@@ -61,6 +61,12 @@ test('a row with a bar on the plate has 110 for its name, and the rest adds up t
   assert.equal(px('#plate .part', 'width'), G.PLATE_W);
 });
 
+test('the panel takes as long to open as the page counts on', () => {
+  // (a button on it takes no answer until it has been in full sight for a moment: app.js, armFrom)
+  const opening = /#root\.open #panel\s*\{[^}]*transition: clip-path ([\d.]+)s/.exec(css);
+  assert.equal(Math.round(Number(opening[1]) * 1000), G.OPEN_MS);
+});
+
 test('the foot is the lamp alone, with the lamp in the middle of it', () => {
   assert.equal(px('#foot', 'height'), G.FOOT);
   assert.equal(G.FOOT, 2 * G.OPEN_INSET);

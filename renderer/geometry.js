@@ -24,6 +24,9 @@
   const FOOT = 60; // the lamp's end of the panel, across: the lamp and its margins
   const CELL = 28; // how high a session is
   const NAME_MOST = 120; // the most room a session's name has in its row
+  // How long the panel takes to open out of the lamp, in ms (style.css draws
+  // it): until then what is on it is still partly covered.
+  const OPEN_MS = 260;
   const LAMP_R = 20; // the lamp, opened
   const REST_R = 18; // and at rest
   const LAMP_INSET = 34; // the resting lamp's centre from the window's two near edges
@@ -166,6 +169,7 @@
     FOOT,
     CELL,
     NAME_MOST,
+    OPEN_MS,
     LAMP_R,
     REST_R,
     OPEN_INSET,

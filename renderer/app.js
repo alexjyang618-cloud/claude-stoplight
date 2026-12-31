@@ -222,16 +222,16 @@ function limitSaid(lim) {
 
 // The word beside the resting lamp, the first of these that there is: how long
 // the user has been waited for; that a turn stopped on an error; that turns
-// have finished and not yet been looked at; and, of the limit the dial shows,
-// that it is at red: when it will be full, or once it is, for how long it is
-// used up. (Not from a figure too old to trust: its arc on the dial is not red
-// either.)
+// have finished and not yet been looked at; and, of the limit that is at red
+// (the most pressing of them: reddestNow), when it will be full, or once it
+// is, for how long it is used up. That need not be the limit the dial shows,
+// which is the one that binds first, at red or not.
 function restWord(now, held, lim) {
   if (data.lamp === 'permission') return `Needs you ${fmtClock(held)}`;
   if (data.lamp === 'failed') return 'Stopped';
   const done = data.sessions.filter((s) => s.unread).length;
   if (done) return done > 1 ? `${done} finished` : 'Finished';
-  if (!lim || lim.stale || lim.tone !== 'red') return '';
+  if (!lim) return '';
   // (it begins the line)
   const name = upper(limitSaid(lim));
   if (lim.percent >= 100) return lim.resetsAt ? `${name} used up for ${fmtUntil(lim.resetsAt, now)}` : `${name} used up`;
@@ -401,8 +401,19 @@ function forecastSaid(r, now) {
 // The limit the lamp's ring shows: of every agent's, the one that binds first
 // (pace.js: tightest), with whose it is; or null when no figure is known.
 function tightestNow(now) {
-  const all = usageNow(now).flatMap((p) => p.list.map((r) => Object.assign({ agent: p.name }, r)));
-  return Pace.tightest(all.filter((r) => r.begun));
+  return Pace.tightest(limitsNow(now).filter((r) => r.begun));
+}
+
+// The limit to say aloud beside the resting lamp: of every agent's, the most
+// pressing of those at red (pace.js: reddest), or null when none is. (Not a
+// figure too old to trust: on the panel that one is drawn dim, and not in red.)
+function reddestNow(now) {
+  return Pace.reddest(limitsNow(now).filter((r) => r.begun && !r.stale));
+}
+
+// every agent's limits in one list, each with whose it is
+function limitsNow(now) {
+  return usageNow(now).flatMap((p) => p.list.map((r) => Object.assign({ agent: p.name }, r)));
 }
 
 // The agents that have figures, each with them: [{ id, name, plan, list }].
@@ -515,6 +526,7 @@ function setAttr(e, name, value) {
 // which would be right over them (style.css; the Delete key still hides it).
 function makeRow(id) {
   const r = { row: el('div', 'row'), dot: el('span', 'dot'), name: el('span', 'name'), mid: el('span', 'mid'), doing: el('span', 'doing'), count: el('span', 'count'), end: el('span', 'end'), time: el('span', 'time'), drop: el('span', 'drop', 'Hide'), ask: el('span', 'ask') };
+  r.made = Date.now(); // (its "Hide" has been in sight no longer than it has: see hotRow)
   r.row.dataset.id = id;
   r.row.tabIndex = 0;
   r.row.setAttribute('role', 'button');
@@ -543,7 +555,7 @@ function makeRow(id) {
       window.telltale.restore(id);
     } else if (e.target === r.drop) {
       // (like the buttons, only once it has been in sight for a moment)
-      if (hotRow.id === id && now - hotRow.since >= ARM_MS) window.telltale.remove(id);
+      if (hotRow.id === id && now - Math.max(hotRow.since, r.made) >= ARM_MS) window.telltale.remove(id);
     } else window.telltale.focusSession(id);
   });
   r.row.addEventListener('contextmenu', (e) => {
@@ -555,11 +567,22 @@ function makeRow(id) {
 
 let quietUntil = 0; // see SETTLE_MS
 
+// The panel opens out of the lamp, and until it has, its buttons are still
+// partly covered: one is in sight from when the panel is fully open, and no
+// sooner. This is the earliest that a button drawn or moved at `now` counts as
+// in sight from (see ARM_MS). (Where nothing may move, the panel is open at
+// once.)
+let openAt = 0; // when the panel last was, or will be, fully open
+const armFrom = (now) => Math.max(now, openAt);
+
 // Which session is under the pointer or the keyboard, and since when. Its
 // "Hide" takes a click only once that is ARM_MS: on its way out of the lamp's
 // corner the pointer crosses the ends of the rows, and a click meant for
 // something else must not hide one. (Seen on the rows themselves, where every
-// way of coming to be on one ends up.)
+// way of coming to be on one ends up. A row that went and was made again under
+// a pointer that had not moved is hot before it is in the list, which is not
+// seen here: so its "Hide" counts from when the row was made, if that is
+// later.)
 let hotRow = { id: null, since: 0 };
 new MutationObserver(() => {
   const row = listEl.querySelector('.row.hot');
@@ -620,7 +643,11 @@ function renderList(now) {
   // list: a session must not change places as it is about to be clicked. A new
   // one goes to the far end till then.
   // (one moved in the list would also drop the keyboard it has)
-  if ((hot && hot.id) || gone.size || listEl.contains(document.activeElement)) order = order.filter((id) => byId.has(id)).concat([...byId.keys()].filter((id) => !order.includes(id)));
+  // (And the pointer is asked for where it is, not only for what it is taken
+  // to be on: on its way to a plate it crosses rows while the plate's own
+  // subject is still the one that is lit, and a click may land on one.)
+  const over = Boolean(expanded && pointer && G.hit([listEl.getBoundingClientRect()].map((b) => ({ x: b.x, y: b.y, w: b.width, h: b.height })), pointer.x, pointer.y, 0));
+  if ((hot && hot.id) || over || gone.size || listEl.contains(document.activeElement)) order = order.filter((id) => byId.has(id)).concat([...byId.keys()].filter((id) => !order.includes(id)));
   else order = [...byId.keys()];
 
   // The rows of sessions that have gone are taken out first, so that those
@@ -693,7 +720,7 @@ function renderList(now) {
     // it can be answered here, if all of it can be read here
     const open = s.wait && s.wait.ask && !s.wait.more ? s.wait.ask : null;
     if (!open || !expanded) r.up = null;
-    else if (!r.up || r.up.ask !== open) r.up = { ask: open, since: now };
+    else if (!r.up || r.up.ask !== open) r.up = { ask: open, since: armFrom(now) };
     // (answered from the keyboard, the keyboard stays on the session)
     // (only from the keyboard: after a click the pointer has it, and it moves on)
     if (!open && r.acts.contains(document.activeElement) && document.activeElement.matches(':focus-visible')) r.row.focus({ preventScroll: true });
@@ -720,7 +747,7 @@ function renderList(now) {
     if (!r.up) continue;
     const box = r.yes.getBoundingClientRect();
     const at = `${Math.round(box.left)},${Math.round(box.top)}`;
-    if (r.up.at !== undefined && r.up.at !== at) r.up.since = now;
+    if (r.up.at !== undefined && r.up.at !== at) r.up.since = armFrom(now);
     r.up.at = at;
   }
   // shut, it goes back to the lamp's end, so it always opens on the most urgent
@@ -770,6 +797,9 @@ const inView = new Map(); // session id -> since when
 
 function watchSeen(now) {
   const box = listEl.getBoundingClientRect();
+  // (one that has left the list, hidden say, is not in view: should it come
+  // back, it is seen from then, and not from before it went)
+  for (const id of inView.keys()) if (!data.sessions.some((s) => s.id === id)) inView.delete(id);
   for (const s of data.sessions) {
     const r = rows.get(s.id);
     const at = expanded && s.unread && r ? r.row.getBoundingClientRect() : null;
@@ -783,7 +813,7 @@ listEl.addEventListener('scroll', () => {
   watchSeen(now);
   drawThumb();
   // another session is under the pointer now, and the buttons have moved with theirs
-  for (const r of rows.values()) if (r.up) Object.assign(r.up, { since: now, at: undefined });
+  for (const r of rows.values()) if (r.up) Object.assign(r.up, { since: armFrom(now), at: undefined });
   if (pointer) pointAt(pointer.x, pointer.y, true);
   if (shown) renderPlate(now);
 });
@@ -1031,9 +1061,10 @@ function readDay(chart, x) {
   if (shown) renderPlate(Date.now());
 }
 
-// When a limit resets: the time, and past a week off, when a weekday would no
-// longer say which, the day.
-const fmtReset = (t, now) => (t - now > 7 * 24 * 60 * MIN ? fmtDay(t) : fmtAt(t, now));
+// When a limit resets: the time, with the weekday when that is not today; and
+// past a week off, when a weekday would no longer say which, with the date
+// ("Jan 14, 9:00 AM", as the computer writes them).
+const fmtReset = (t, now) => (t - now > 7 * 24 * 60 * MIN ? new Date(t).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : fmtAt(t, now));
 
 // Over an agent's figures: of each limit what the panel does not say, what its
 // sessions have used, and the last days one by one.
@@ -1306,6 +1337,7 @@ function setExpanded(next, pin) {
       if (document.activeElement) document.activeElement.blur();
     }
     expanded = next;
+    if (expanded) openAt = Date.now() + (stillness.matches ? 0 : G.OPEN_MS);
     panel.inert = !expanded; // shut, its rows are out of the keyboard's reach too
     // (opened from the tray, the pointer is somewhere else: off the foot already)
     footArmed = expanded && !hovering;
@@ -1483,11 +1515,11 @@ function render() {
   const held = since === null ? 0 : Math.max(0, now - since);
   const urgent = data.lamp === 'permission' && held >= URGENT_MS;
   const idle = data.lamp === 'ready' || data.lamp === 'off';
-  // the limit the dial shows; and whether any limit is at red, which is not
-  // a time for the lamp to be faint
+  // the limit the dial shows; and the one at red, if any is, which is said in
+  // words at rest, and is not a time for the lamp to be faint
   const figures = usageNow(now);
   const lim = tightestNow(now);
-  const red = figures.some((p) => p.list.some((r) => r.tone === 'red' && !r.stale));
+  const red = reddestNow(now);
   setClass(
     root,
     classes(
@@ -1503,7 +1535,7 @@ function render() {
   );
   setBlink(urgent && !expanded && !stillness.matches);
 
-  const word = restWord(now, held, lim);
+  const word = restWord(now, held, red);
   setText(wordEl, word);
   restEl.classList.toggle('said', Boolean(word));
   if (!expanded) root.style.setProperty('--rest-w', `${restEl.offsetWidth}px`);
