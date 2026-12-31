@@ -161,3 +161,34 @@ test("Claude Code's hooks and Codex's are told apart from the user's, each in th
   assert.strictEqual(hooks.remove(both), true);
   assert.deepStrictEqual(both.hooks, {});
 });
+
+test('no folder name can end the hook\'s line early or start another command', () => {
+  const at = (dir) => hooks.codexCommand('PermissionRequest', { script: `${dir}\\telltale-codex-hook.cmd`, port: 47615 });
+  // names that are only names: the script is run, by its quoted path
+  for (const dir of ['C:\\Users\\alex\\.telltale', 'C:\\Users\\Ana María\\.telltale', "C:\\Users\\O'Neil\\.telltale", 'D:\\data dir\\.telltale', 'C:\\Users\\和\\.telltale']) {
+    assert.strictEqual(at(dir), `cmd.exe /d /c "${dir}\\telltale-codex-hook.cmd" PermissionRequest`);
+  }
+  // names with something in them that a shell gives a meaning to: the path is
+  // not written into the line at all
+  for (const ch of ['&', '^', '(', ')', '|', '<', '>', ';', ',', '=', '!', '%', '$', '`', '"']) {
+    const line = at(`C:\\Users\\Tom${ch}Jerry\\.telltale`);
+    assert.match(line, /^curl\.exe -s /, ch);
+    assert.ok(!line.includes('Jerry'), ch);
+  }
+});
+
+test("Windows' own programs are named in full where that needs no quoting", () => {
+  const opts = { script: 'C:\\Users\\alex\\.telltale\\telltale-codex-hook.cmd', port: 47615 };
+  const full = hooks.codexCommand('PermissionRequest', Object.assign({ system: 'C:\\WINDOWS\\System32' }, opts));
+  assert.strictEqual(full, 'C:\\WINDOWS\\System32\\cmd.exe /d /c "C:\\Users\\alex\\.telltale\\telltale-codex-hook.cmd" PermissionRequest');
+  assert.match(hooks.codexCommand('PermissionRequest', { script: 'C:\\a&b\\x.cmd', port: 1, system: 'C:\\WINDOWS\\System32' }), /^C:\\WINDOWS\\System32\\curl\.exe -s /);
+  // a System32 that would itself need quoting, or is not said: the bare names, as before
+  for (const system of ['C:\\Win dows\\System32', 'C:\\Win&dows\\System32', '', undefined, 'System32']) {
+    assert.match(hooks.codexCommand('PermissionRequest', Object.assign({ system }, opts)), /^cmd\.exe \/d \/c "/, String(system));
+  }
+  // and either way it is known for ours, and the same line is not installed twice
+  const settings = hooks.install({}, hooks.codex(Object.assign({ system: 'C:\\WINDOWS\\System32' }, opts)));
+  assert.strictEqual(hooks.installed(settings), true);
+  assert.strictEqual(hooks.complete(settings, hooks.codex(Object.assign({ system: 'C:\\WINDOWS\\System32' }, opts))), true);
+  assert.strictEqual(hooks.complete(settings, hooks.codex(opts)), false);
+});

@@ -90,3 +90,49 @@ test('what of a track has passed and what is to come are parted at the needle', 
   assert.equal(S.track({ used: 0, elapsed: 0, parts: 5 }).every((p) => p.kind === 'ahead'), true);
   assert.equal(S.track({ used: 0, elapsed: 1, parts: 5 }).every((p) => p.kind === 'track'), true);
 });
+
+test('whatever is asked of it, the pieces of a track tile it: whole pixels, in its room, none over another', () => {
+  const values = [-0.2, 0, 0.004, 0.01, 0.13, 0.25, 1 / 3, 0.5, 0.61, 0.75, 0.9, 0.996, 1, 1.3];
+  for (const parts of [1, 2, 4, 5, 6, 7, 12]) {
+    for (const elapsed of [null, ...values]) {
+      for (const used of values) {
+        const said = JSON.stringify({ used, elapsed, parts });
+        const list = S.track({ used, elapsed, parts });
+        for (const p of list) {
+          assert.ok(Number.isInteger(p.x) && Number.isInteger(p.w) && p.w > 0, said);
+          assert.ok(p.x >= 0 && p.x + p.w <= S.ZONE, said);
+        }
+        // the track itself: blocks in order, a gap of exactly GAP between two, the whole LENGTH long
+        const blocks = blocksOf(list);
+        assert.ok(blocks.length >= 1 && blocks.length <= parts, said);
+        for (let i = 1; i < blocks.length; i++) assert.equal(blocks[i].x - (blocks[i - 1].x + blocks[i - 1].w), S.GAP, said);
+        const first = blocks[0];
+        const last = blocks[blocks.length - 1];
+        assert.equal(last.x + last.w - first.x, S.LENGTH, said);
+        // what has passed ends at the needle, and what is to come starts there
+        for (const p of list.filter((q) => q.kind === 'track')) assert.ok(p.x + p.w <= S.NEEDLE, said);
+        for (const p of list.filter((q) => q.kind === 'ahead')) assert.ok(p.x >= S.NEEDLE, said);
+        // the filling lies on the blocks and nowhere else, and no two pieces of it share a pixel
+        const fill = list.filter((q) => q.kind === 'used' || q.kind === 'over').sort((a, b) => a.x - b.x);
+        for (let i = 0; i < fill.length; i++) {
+          assert.ok(blocks.some((b) => fill[i].x >= b.x && fill[i].x + fill[i].w <= b.x + b.w), said);
+          if (i) assert.ok(fill[i].x >= fill[i - 1].x + fill[i - 1].w, said);
+        }
+        // and the part of it beyond an even pace is the part beyond the needle
+        for (const p of list.filter((q) => q.kind === 'over')) assert.ok(p.x >= S.NEEDLE, said);
+        for (const p of list.filter((q) => q.kind === 'used')) assert.ok(elapsed === null || p.x + p.w <= S.NEEDLE, said);
+      }
+    }
+  }
+});
+
+test('a window is in its own parts, at every length there is', () => {
+  const HOUR = 60 * 60 * 1000;
+  const parts = (hours) => S.partsFor(hours * HOUR);
+  assert.deepEqual([1, 2, 5, 12].map(parts), [2, 2, 5, 12]); // its hours, and never one block alone
+  assert.deepEqual([13, 24, 36].map(parts), [6, 6, 6]); // a day, in fours of hours
+  assert.deepEqual([37, 7 * 24, 8 * 24].map(parts), [7, 7, 7]); // a week, in days
+  assert.deepEqual([8 * 24 + 1, 30 * 24, 45 * 24].map(parts), [4, 4, 4]); // a month, in weeks
+  assert.deepEqual([45 * 24 + 1, 365 * 24].map(parts), [12, 12]); // a year, in months
+  assert.deepEqual([0, -1, NaN, undefined].map((ms) => S.partsFor(ms)), [4, 4, 4, 4]); // no telling
+});

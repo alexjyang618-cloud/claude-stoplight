@@ -174,3 +174,12 @@ test('a plan is called what people call it', () => {
   assert.equal(usage.planName('unknown'), null);
   assert.equal(usage.planName(null), null);
 });
+
+test('a further limit with two windows has each told apart where there is room to', () => {
+  const two = { limitId: 'gpt-5.3-codex-spark', limitName: 'Spark', primary: { usedPercent: 31, windowDurationMins: 300, resetsAt: secs(NOW + 2 * HOUR) }, secondary: { usedPercent: 12, windowDurationMins: 10080, resetsAt: secs(NOW + 50 * HOUR) } };
+  const got = usage.fromLimits(fromApp({ spark: two }), NOW).readings.filter((r) => r.title);
+  assert.deepEqual(got.map((r) => [r.label, r.title]), [['Spark', 'Spark 5h'], ['Spark', 'Spark Week']]);
+  assert.equal(new Set(got.map((r) => r.key)).size, 2);
+  // (the plan's own are known by their window, and need no more said)
+  assert.ok(usage.fromLimits(fromFile(), NOW).readings.every((r) => r.title === undefined));
+});

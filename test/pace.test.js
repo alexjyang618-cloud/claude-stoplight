@@ -102,3 +102,13 @@ test('a figure that says how long its window is, is paced by that', () => {
   // and it is the figure's own word that counts, where the key has one too
   assert.equal(Pace.of({ key: 'session', percent: 10, resetsAt: NOW + 2 * HOUR, windowMs: 4 * HOUR }, NOW).expected, 50);
 });
+
+test('half a point is a point, over an even pace as under it', () => {
+  // halfway through the week an even pace has used 50%
+  const at = (percent) => week(percent, 3.5 * DAY);
+  assert.deepEqual([at(50.5).points, at(50.5).state], [1, 'over']);
+  assert.deepEqual([at(49.5).points, at(49.5).state], [-1, 'under']);
+  assert.deepEqual([at(50.4).points, at(50.4).state], [0, 'even']);
+  assert.deepEqual([at(49.6).points, at(49.6).state], [0, 'even']);
+  assert.equal(Object.is(at(50).points, -0), false);
+});

@@ -11,14 +11,14 @@ const STATUS_LINE_NOTE = {
 // What is said under each agent: followed or not, and whether it is there to
 // be followed at all.
 const AGENT_NOTE = {
-  claude: { on: 'Each session tells the widget what it is doing, through hooks in its settings.', off: 'Its sessions are not shown, and none of its files are touched.', absent: 'It was not found on this computer.' },
-  codex: { on: 'Each session is followed from the file Codex keeps of it. Nothing is installed for that.', off: 'Its sessions are not shown, and none of its files are touched.', absent: 'It was not found on this computer.' },
+  claude: { on: 'Each session tells Telltale what it is doing, through hooks in its settings.', off: 'Its sessions are not shown. The hooks and the status line command have been taken out of its settings.', absent: 'It was not found on this computer.' },
+  codex: { on: 'Each session is followed from the file Codex keeps of it.', off: 'Its sessions are not shown. The hook has been taken out of its settings.', absent: 'It was not found on this computer.' },
 };
 
 // How Codex's hook stands, said beside it. Codex runs a hook only once its
 // user has agreed to it.
 const CODEX_HOOK_NOTE = {
-  none: 'Not installed. The widget cannot tell when Codex is waiting for your permission.',
+  none: 'Not installed. Telltale cannot tell when Codex is waiting for your permission.',
   untrusted: 'Installed, and waiting for you to trust it. Codex asks the next time it starts; in the Codex app it is under Settings, Hooks.',
   trusted: 'Installed, and trusted. The lamp turns red when Codex is waiting for your permission.',
   disabled: 'Installed, but turned off in Codex.',
@@ -138,7 +138,7 @@ function show(s) {
   $('version').textContent = s.version;
   $('update').textContent = s.updateReady ? `Restart to install ${s.updateReady}` : 'Check for updates';
   $('update').dataset.does = s.updateReady ? 'install-update' : 'check-updates';
-  $('update-note').textContent = s.updateReady ? 'It is downloaded. Otherwise it installs when Telltale quits.' : 'Telltale also looks by itself, once a day.';
+  $('update-note').textContent = s.updateReady ? 'It is downloaded, and installs when Telltale next quits if not before.' : 'Telltale also looks by itself, once a day.';
   // the agents: one that is not on this computer cannot be followed
   const agents = Object.fromEntries((s.agents || []).map((a) => [a.id, a]));
   for (const id of ['claude', 'codex']) {
@@ -152,7 +152,7 @@ function show(s) {
   const codexOn = Boolean(agents.codex && agents.codex.present && s.codex);
   $('hooks-row').hidden = !claudeOn;
   $('hooks').textContent = s.hooksInstalled ? 'Remove' : 'Install';
-  $('hooks-note').textContent = s.hooksInstalled ? 'Installed. Claude Code reports to the widget.' : 'Not installed. The widget hears nothing from Claude Code.';
+  $('hooks-note').textContent = s.hooksInstalled ? 'Installed. Claude Code reports to Telltale.' : 'Not installed. Telltale hears nothing from Claude Code.';
   $('hooks-note').classList.toggle('warn', !s.hooksInstalled);
   $('codexHook-row').hidden = !codexOn;
   $('codexHook').textContent = s.codexHook ? 'Remove' : 'Install';
@@ -332,9 +332,16 @@ for (const b of document.querySelectorAll('[data-does]')) {
     } catch {
       note = 'That did not work.';
     }
-    running = false;
     say(b.dataset.says, note || '', SAID_MS);
-    refresh();
+    // The button may now do the opposite (Install has become Remove): it takes
+    // no second click until it has said so for a moment, as the panel's
+    // buttons take none until they have been in sight for one.
+    try {
+      await refresh();
+    } catch {}
+    setTimeout(() => {
+      running = false;
+    }, 600);
   });
 }
 

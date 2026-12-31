@@ -154,6 +154,13 @@ small {
 .row:has(input:disabled) > * {
   opacity: 0.45;
 }
+/* (but a row that says why it cannot be turned on is to be read) */
+.row:has(input:disabled) > .text:has(small:not(:empty)) {
+  opacity: 1;
+}
+.row:has(input:disabled) > .text:has(small:not(:empty)) > span {
+  color: var(--ink-2);
+}
 /* a control as wide as the row goes under its name */
 .row.under {
   display: block;

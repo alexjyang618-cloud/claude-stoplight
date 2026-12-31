@@ -31,6 +31,7 @@ const codexWatchLib = require('./lib/codex-watch');
 const codexUsageLib = require('./lib/codex-usage');
 const codexApp = require('./lib/codex-app');
 const codexTrust = require('./lib/codex-trust');
+const tipLib = require('./lib/tip');
 
 // Software rendering: drops the GPU process / shared textures, a big chunk of
 // the app's memory footprint. Plenty for a tiny widget with CSS animations.
@@ -454,16 +455,13 @@ function pushState() {
   if (win && !win.isDestroyed()) {
     // (whatever a hook may have put in a session, the rest of this still runs)
     try {
-      win.webContents.send('state', { lamp, sessions: sessionList(), agents: agentsOn() });
+      win.webContents.send('state', { lamp, sessions: sessionList(), agents: agentsOn(), found: AGENTS.filter(agentPresent) });
     } catch (err) {
       livenessLog(`state: could not be sent (${err && err.message})`);
     }
   }
   if (tray) {
-    const n = sessions.size;
-    const suffix = n ? ` (${n} session${n === 1 ? '' : 's'})` : '';
-    const quiet = snoozed() ? `\nNotifications snoozed until ${clockTime(config.snoozeUntil)}` : '';
-    tray.setToolTip(`${NAME} — ${LAMP_LABELS[lamp]}${suffix}${quiet}`);
+    showTip(lamp);
     showOnTray(lamp);
   }
   letClicksPass();
@@ -472,6 +470,19 @@ function pushState() {
   scheduleTimes();
   // (hidden behind a full-screen app, it is wanted back the moment Claude needs the user)
   if (hiddenForFullscreen) checkFullscreen();
+}
+
+// What the icon by the clock says under the pointer: the state, and each
+// agent's usage (lib/tip.js).
+let tipShown = '';
+
+function showTip(lamp, usage = usageNow()) {
+  if (!tray) return;
+  const note = snoozed() ? `Notifications snoozed until ${clockTime(config.snoozeUntil)}` : '';
+  const tip = tipLib.text({ name: NAME, state: LAMP_LABELS[lamp], sessions: sessions.size, providers: usage.providers, note });
+  if (tip === tipShown) return;
+  tipShown = tip;
+  tray.setToolTip(tip);
 }
 
 // The window takes the mouse only while the pointer is on the widget. The rest
@@ -748,6 +759,7 @@ const codexWatch = codexWatchLib.create({
 });
 // sessions first met in what was read as history: what ended then is not news
 const codexHistory = new Set();
+const codexRestored = new Map(); // session id -> { unreadAt, lastEvent } as it was remembered, while its history is read
 let codexPushTimer = null;
 
 // (a file is read many lines at a time: the page is told once)
@@ -769,6 +781,9 @@ function applyCodex(id, event, payload, now, ask, replay) {
     dismissed.delete(id);
   }
   const known = sessions.get(id) || null;
+  // (one remembered from before the widget was last shut: what its history
+  // says over again is not news of it. codexFound puts it back.)
+  if (replay && known && !codexHistory.has(id) && !codexRestored.has(id)) codexRestored.set(id, { unreadAt: known.unreadAt, lastEvent: known.lastEvent });
   const before = replay ? null : statsLib.mark(known);
   const r = sessionLib.onEvent(known, event, payload, now, ask);
   if (!r) return null;
@@ -856,8 +871,13 @@ function codexFound(t) {
   if (!codexLib.isSession(t.f)) return;
   const s = sessions.get(t.thread);
   if (!s) return;
-  // what it finished before anyone was following it is not marked as new
+  // what it finished before anyone was following it is not marked as new; and
+  // one that was remembered is as it was left, looked at or not, unless its
+  // file has gone on since
+  const was = codexRestored.get(t.thread);
+  codexRestored.delete(t.thread);
   if (codexHistory.delete(t.thread)) s.unreadAt = null;
+  else if (was && !(t.f.lastAt > was.lastEvent)) s.unreadAt = was.unreadAt;
   if (t.f.lastAt) s.lastEvent = Math.min(t.f.lastAt, Date.now());
   aboutCodex(t.thread, s);
   codexChanged();
@@ -970,7 +990,16 @@ let codexStarted = false;
 // Follow Codex, or stop following it, as it stands now.
 function followCodex() {
   const on = agentOn('codex');
-  if (on === codexStarted) return;
+  if (on === codexStarted) {
+    // (not followed, and not since the start: the sessions remembered from
+    // before are nobody's to keep up to date, and are not shown)
+    if (!on && [...sessions.values()].some((s) => s.provider === 'codex')) {
+      for (const [id, s] of [...sessions]) if (s.provider === 'codex') sessions.delete(id);
+      persistSessions();
+      pushState();
+    }
+    return;
+  }
   codexStarted = on;
   if (on) {
     codexWatch.start();
@@ -1029,10 +1058,14 @@ async function codexHook(event, payload, res) {
         applyCodex(session, got.event[0], got.event[1], Date.now(), null, false);
         watchCodexWaits();
       }, CODEX_REVIEW_MS);
-      return nothing();
+      nothing();
+      // (watched from now: a command the reviewer lets through is running long
+      // before the half minute is up, and is then no request to show)
+      watchCodexWaits();
+      return;
     }
     const s = sessions.get(session);
-    const hwnd = config.answer && !res.writableEnded ? codexWindowAway(s) : 0;
+    const hwnd = config.answer && !res.writableEnded && !res.destroyed ? codexWindowAway(s) : 0;
     const ask = hwnd ? holdAsk(res, payload, { t, hwnd }) : null;
     livenessLog(`codex: ${session.slice(0, 8)} asks leave for ${got.event[1].tool_name}${ask ? `, held for the panel as ${ask}` : ', answered in its own window'}`);
     applyCodex(session, got.event[0], got.event[1], now, ask, false);
@@ -1635,7 +1668,9 @@ function watchSessionsDir() {
 
 // What is asked of each (lib/hooks.js).
 const claudeKit = () => hooksLib.claude({ port: config.port, answer: config.answer });
-const codexKit = () => hooksLib.codex({ script: CODEX_SCRIPT, port: config.port });
+// (Windows' own programs are named in full in the hook's line: lib/hooks.js)
+const SYSTEM32 = process.platform === 'win32' && (process.env.SystemRoot || process.env.windir) ? path.win32.join(process.env.SystemRoot || process.env.windir, 'System32') : '';
+const codexKit = () => hooksLib.codex({ script: CODEX_SCRIPT, port: config.port, system: SYSTEM32 });
 
 function hooksInstalled() {
   return hooksLib.installed(readJson(CLAUDE_SETTINGS));
@@ -2766,7 +2801,9 @@ function usageNow() {
 }
 
 function pushUsage() {
-  if (win && !win.isDestroyed()) win.webContents.send('usage', usageNow());
+  const usage = usageNow();
+  if (win && !win.isDestroyed()) win.webContents.send('usage', usage);
+  showTip(sessionLib.lamp(sessions.values()), usage);
   checkLimits();
 }
 
@@ -2809,7 +2846,9 @@ function refreshCodexUsage(reason) {
         return null;
       }
     });
-    found = codexApp.find(process.env, process.platform, undefined, images.filter(Boolean));
+    // (a session's process is whoever holds its lock, which is Codex or the
+    // program Codex runs in: only Codex itself is started as Codex)
+    found = codexApp.find(process.env, process.platform, undefined, images.filter((file) => typeof file === 'string' && /^codex(\.exe)?$/i.test(path.win32.basename(file))));
   }
   if (!found) {
     const wait = codexUsageLib.onFailure(codexUsage, now);
@@ -3744,10 +3783,12 @@ function setUpAgents() {
     const installed = installCodexHook(false);
     config.codexSetupDone = true;
     saveConfig();
-    followCodex();
     if (installed) tellAboutCodex();
     refreshUsage('startup');
   }
+  // (whether or not it was set up just now: Codex may be put on this computer,
+  // or taken off it, while the widget runs)
+  followCodex();
 }
 
 // Codex will not run the hook until its user has agreed to it, and nothing on
@@ -3800,8 +3841,10 @@ function cleanUpAfterRename() {
       if (fs.existsSync(cache)) fs.rm(cache, { recursive: true, force: true, maxRetries: 5, retryDelay: 2000 }, gone(cache));
     }
     // and the old name's browser profile, which held nothing of the user's
+    // (where the old widget kept its files, so it is its profile and not that
+    // of some other program of the same name)
     const profile = path.join(app.getPath('appData'), LEGACY.name);
-    if (fs.existsSync(path.join(profile, 'Local State'))) fs.rm(profile, { recursive: true, force: true, maxRetries: 3, retryDelay: 1000 }, gone(profile));
+    if (fs.existsSync(path.join(os.homedir(), LEGACY.dataDir, 'config.json')) && fs.existsSync(path.join(profile, 'Local State'))) fs.rm(profile, { recursive: true, force: true, maxRetries: 3, retryDelay: 1000 }, gone(profile));
   }, 60 * 1000);
 }
 

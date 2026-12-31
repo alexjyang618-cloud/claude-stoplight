@@ -37,7 +37,8 @@
     if (!(left > 0) || left > windowMs + SLACK_MS) return null;
     const elapsed = windowMs - Math.min(left, windowMs);
     const expected = (elapsed / windowMs) * 100;
-    const points = Math.round(bar.percent - expected);
+    // (half a point either way is a point, over as under)
+    const points = Math.sign(bar.percent - expected) * Math.round(Math.abs(bar.percent - expected)) || 0;
     const state = points > 0 ? 'over' : points < 0 ? 'under' : 'even';
     let runsOutAt = null;
     if (state === 'over' && bar.percent < 100 && elapsed >= SETTLED * windowMs) {

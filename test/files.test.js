@@ -69,6 +69,13 @@ test('the files kept under an earlier name are brought over once, and nothing is
   assert.deepEqual(readJson(path.join(to, 'config.json')), { port: 47615 });
   // the old folder is as it was
   assert.deepEqual(fs.readdirSync(from).sort(), ['config.json', 'liveness.log', 'state.json', 'usage.json']);
+  // settings deleted to start afresh: the old ones come back, and the books that are here stay
+  fs.rmSync(path.join(to, 'config.json'));
+  fs.writeFileSync(path.join(to, 'state.json'), '{"sessions":["mine"]}');
+  assert.equal(bringOver(from, to, names), true);
+  assert.deepEqual(readJson(path.join(to, 'config.json')), { port: 47615 });
+  assert.deepEqual(readJson(path.join(to, 'state.json')), { sessions: ['mine'] });
+  fs.writeFileSync(path.join(to, 'state.json'), '{"sessions":[]}');
   // and once the new one has settings of its own, they are left alone
   fs.writeFileSync(path.join(to, 'config.json'), '{"port":1}');
   fs.writeFileSync(path.join(from, 'state.json'), '{"sessions":[1]}');
