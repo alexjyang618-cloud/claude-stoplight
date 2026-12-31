@@ -5,32 +5,34 @@ A lamp in the corner of your Windows desktop that shows what your coding agents 
 | Lamp | Meaning |
 |---|---|
 | *(hollow ring)* | No sessions running |
-| Green | Ready for your next prompt. *Done* beside it means a turn has finished that you haven't looked at |
-| Amber, a hand going round it | An agent is working, or the subagents it launched are |
-| Red, the wait time beside it | An agent is waiting on you (a permission prompt, a question, a plan to review) |
+| Green | Ready for your next prompt. *Finished* beside it means a turn has finished that you haven't looked at |
+| Amber, breathing | An agent is working, or the subagents it launched are |
+| Red, *Needs you 4m* beside it | An agent is waiting on you (a permission prompt, a question, a plan to review) |
 | Red, *Stopped* beside it | A turn ended in an error, such as a rate limit. Green again once you have looked |
 
 With several sessions running, the lamp shows the most urgent of them, whichever agent's it is.
 
-**At rest** all you see is the lamp, 36 px across. The rest of its window is transparent, and clicks on it pass straight through to whatever is beneath.
+**Around the light is a ring**, open at the bottom: a gauge of the limit that binds first, which is one already reached, else the one that runs out soonest, else the fullest. It is filled as far as that limit is used, in amber or red when the limit is heading for trouble, and never in green, which is a session's colour. With no usage figures there is no ring.
+
+**At rest** all you see is the lamp, 36 px across, with a word beside it when there is something to say: how long you have been waited for, that a turn has stopped or finished, or, with none of those, a limit at red (*Week full in 42m*, *Claude week used up for 1d 1h*). The rest of its window is transparent, and clicks on it pass straight through to whatever is beneath.
 
 **Press Ctrl + Alt + J**, wherever you are, to go to the session that has waited on you longest. Press it again for the next, then for those that stopped or finished. With nobody waiting, it opens the panel. The keys can be changed in Settings.
 
 **Rest the pointer on it** and a panel opens out of the lamp, along the edge of the screen:
 
-- **Usage**, on a scale: each agent's limits drawn against the time they have to last (see [Plan usage](#plan-usage)).
-- **Sessions**, two abreast, the most urgent nearest the lamp. One that is waiting on you has the whole width, with what it is asking and the buttons to answer it.
-- **The state in a word** beside the lamp, and how long it has held.
+- **Usage**: a bar for each of each agent's limits, with a tick where an even pace would be, and where the limit is heading (see [Plan usage](#plan-usage)).
+- **Sessions**, one to a row, the most urgent nearest the lamp. One that is waiting on you has under its row what it is asking and the buttons to answer it.
+- **The lamp**, at the end of the sessions.
 
-The opened lamp has a light for each session, in its colour: round for Claude's, square for Codex's, as everywhere on the panel. A bead goes round it while anything is working.
+The opened lamp has a light for each session, in its colour: round for Claude's, square for Codex's, as on the rows. The ring is round them still.
 
-The panel shuts when the pointer leaves. A click on the tray icon opens it too, and holds it open for the keyboard: the arrow keys move between sessions, Enter goes to one, Delete removes it, Esc shuts the panel.
+The panel shuts when the pointer leaves. A click on the tray icon opens it too, and holds it open for the keyboard: Up and Down move through each agent's usage, the sessions and the lamp, in the order they lie on screen; Enter goes to a session, Delete hides it, PageUp and PageDown scroll a plate that is taller than it has room for, and Esc shuts the panel.
 
-**Point at something** in the panel and a plate opens over it (under it, when the widget is at the top of the screen) with the detail. Nothing in the panel moves to make room.
+**Point at something** in the panel and a plate opens beside it, level with it, on the side away from the screen's edge, with the detail. Nothing in the panel moves to make room.
 
-- **On a session**: what you last asked it and, once it has finished, the start of what the agent said (which is how two sessions in one project are told apart); the call it is on, in full, and how long that has taken; the subagents it has running, each with its task, what it is doing and for how long; the model and how full its context is; the tokens it has used, and for Claude Code in a terminal what it says the session has cost and how many lines it has changed; its permission mode when that is not the usual one; the branch its folder is on; any commands left running in the background; and its folder.
-- **On an agent's usage**: how each limit stands against an even pace, when it runs out at this rate if it does, when it resets; that agent's tokens and sessions of the last 24 hours, 7 days and 30 days; a bar for each of the last fourteen days; and which models the week's tokens went to.
-- **On the state beside the lamp**: the day's work. How many turns were finished today, how long they took, how often you were waited for and for how long each time, the tokens used; the same for the last seven days; and which agents and projects the week's tokens went to.
+- **On a session**: how it stands; whose it is and its model; its folder and the branch that is on; what you last asked it and, once it has finished, the start of what the agent said (which is how two sessions in one project are told apart); the call it is on, in full, and how long that has taken; the subagents it has running, each with its task, what it is doing and for how long; any commands left running in the background; how full its context is; its permission mode when that is not the usual one; the tokens it has used, and for Claude Code in a terminal what it says the session has cost and how many lines it has changed.
+- **On an agent's usage**: how old the figures are; of each limit, when it resets, where an even pace would be by now and, if it runs out first, at what time; that agent's tokens and sessions of the last 24 hours, 7 days and 30 days; which models the week's tokens went to, each with a bar for its share; and a bar for each of the last fourteen days (fewer when the earliest had nothing, though never under a week), with the busiest named. Point at a day to read it.
+- **On the lamp**: what the ring shows, and the day's work. How many turns were finished today, how long they took, how often you were waited for and for how long in all, the tokens used; the same for the last seven days; and which agents and projects the week's tokens went to. The panel opens with the pointer on the lamp, so this plate waits until the pointer has been off it and come back.
 
 The plate stays while the pointer is on it, so a long command can be scrolled through, and it does not change to something else while the pointer is on its way there.
 
@@ -67,18 +69,18 @@ It is on by default. **Settings → Sessions → Allow and deny from the panel**
 
 ## The sessions
 
-- **What each is doing** is under its name: *Edit: main.js*, *Shell: npm test*, *Waiting for 2 agents*, *Compacting the conversation*, *Finished*, *Stopped: rate limit*. One that needs you says what for, in full: *Allow Bash?* and the command, or the question.
+- **Each is one row**: its mark, its name, what it is about, and at the end how it stands and since when (*Ready 4m*, *Working 40s*, *Needs you 1m*, *Finished 12m ago*, *Stopped 31m ago*). What it is about is the call it is on while it works (*Edit: main.js*, *Shell: npm test*, *2 subagents at work*, *Compacting the conversation*), and otherwise the start of what you last asked it, or a command left in the background (*Still running npm run dev*), or why it stopped. One that needs you says what for, with *Allow Bash?* on the row and the command or the question under it.
 - **Whose it is** is the shape of its mark: round for Claude's, square for Codex's. The plate says so in words.
 - **The most urgent is nearest the lamp.** The order holds still while the pointer is on the list, so a session never changes places as you go to click it. With more than fit, the list scrolls, a whole row at a time.
 - **A click** brings that session's window to the front. It is found from the session's own process: the terminal window its console is in, or else the program it runs under, such as an editor or a desktop app. It cannot pick a tab within a window, or a session within an app. If there is no window to be found, the row says so.
-- **Context**: from 80% full, the row says so, since an agent compacts a conversation as it runs out of room.
+- **Context**: from 80% full, the row says so where it has room, since an agent compacts a conversation as it runs out of it. The plate always has the figure.
 - **Subagents are part of their session**, never sessions of their own. When an agent launches some and stops to wait for them, the session goes on working until the last has reported back. A background *command* (a dev server, say) is different: the agent may never hear from it again, so the session is ready, and says what is still running.
 - **Finished turns** are in bold until they have been in view for a moment. One scrolled out of sight stays marked.
-- **Names**: a session is named after its project folder, or by the name you gave it (`/rename` in Claude Code, or the name Codex has for the thread); two in the same folder are told apart by the agent's own names for them.
-- **Remove a session** with the cross that shows on it under the pointer, or from its right-click menu. The panel stays open, and the session keeps its place until it shuts: click it to undo. Removed, it stays off the panel and out of the lamp until it is put to use again. **Reset sessions** in the menu brings back any that are still running.
+- **Names**: a session is named after its project folder, or by the name you gave it (`/rename` in Claude Code, or the name Codex has for the thread); two in the same folder are told apart by the agent's own names for them. One in your own user folder is called *Home*.
+- **Hide a session** with the word **Hide** that shows at the end of its row under the pointer, with the Delete key, or with **Remove from the list** in its right-click menu. The panel stays open, and the session keeps its place until it shuts: click it to undo. Hidden, it stays off the panel and out of the lamp until it is put to use again. **Reset sessions** in the menu brings back any that are still running.
 - **Right-click a session** to go to its window, open its folder, copy its folder's path, or copy the command that resumes it (`claude --resume …`, `codex resume …`).
 - **Take up a session that has ended.** The tray menu's **Resume a session** lists the last dozen that you had typed something into, each with how long ago it ended. Choosing one opens a terminal in its folder (Windows Terminal if you have it, else a plain console) with its agent resuming it. **Start a session in** does the same for a new one, in any of the folders lately used; with both agents followed there is one such menu for each.
-- **Idle sessions can put themselves away.** With **Settings → Sessions → Put away idle sessions after** set to a number of hours, a session nobody has used for that long is taken off the list as if you had removed it, and is back the moment it is used. Never one with a result you have not looked at, or commands still running. Off (0) by default.
+- **Idle sessions can put themselves away.** With **Settings → Sessions → Put away idle sessions after** set to a number of hours, a session nobody has used for that long is taken off the list as if you had hidden it, and is back the moment it is used. Never one with a result you have not looked at, or commands still running. Off (0) by default.
 - **Notifications**: once a session has waited on you for 30 seconds (adjustable), Windows shows a notification naming the session and what it wants. Another comes when a turn of two minutes or more finishes, with the start of what the agent said, or when any turn ends in an error. Click one to go to the session. Each goes by itself once the wait is over, or the result has been looked at. **Snooze notifications** in the tray menu holds them off for half an hour, an hour, four hours, or until tomorrow morning.
 - **On your phone too**, if you want: give Telltale the address of an [ntfy](https://ntfy.sh) topic (**Settings → Notifications**) and each notification is posted there as well. It is off until you give an address, and it is the one thing Telltale sends anywhere: the session's name and what it is asking, as the notification on the computer reads. **Send a test** tries it.
 - **A long wait**: after five minutes the lamp's housing turns red and the light blinks.
@@ -88,25 +90,30 @@ It is on by default. **Settings → Sessions → Allow and deny from the panel**
 
 ## Plan usage
 
-A limit is so much to use in so much time, and what matters is how the one stands against the other. So each limit is drawn as a track the length of its window, and every track is slid along until the present moment in it is under one needle, which they all share:
+A limit is so much to use in so much time, and what matters is how the one stands against the other. So each limit has a bar, filled as far as what you have used, with a tick where an even pace would be by now: the pace that would use the whole window exactly at its reset.
 
 ```
-                      Past   Now   To come          Used   Pace  Resets
- ● Claude    5h     ██ ██ █▒ ▒▒│── ──                42%   −18%     2h
-   Max 20x   Week    ██ ██ ██ █│█ ── ──              61%    +4%     3d
- ■ Codex     5h          █▒ ▒▒ │── ── ── ──          12%   −18%     3h
-   Plus      Week      ██ ██ █▒│── ── ──             33%   −10%     4d
+ Claude  Max 5x         ╷ Even pace     Used  At this pace    Resets in
+ 5 hours       ▓░░░░░░░░░░░░░░░░░│░       5%  Reaches 5%            26m
+ Week          ▓▓▓▓▓▓▓▓▓▓▓▓▓▓░░░░│░      71%  Reaches 83%         1d 1h
+ Week · Fable  ▓▓▓▓▓▓▓▓▓▓▓░░░░░░░│░      56%  Reaches 66%         1d 1h
+
+ Codex  Plus
+ 5 hours       ░░░░░░░░░░░░░░░░░░░░       0%  Not started             –
+ Week          ▓▓│░░░░░░░░░░░░░░░░░       9%  Just lasts         6d 10h
+ ──────────────────────────────────────────────────────────────────────
+ ● Home   What is listening on port 47615, and is…      Ready 4m     ◔
 ```
 
-- **Left of the needle** is the part of the window that has passed, in blocks: the hours of five, the days of a week. **Right of it** is what is still to come, drawn as a line.
-- **The filling** is what you have used. One that stops short of the needle is in hand. One that runs past it has been used ahead of an even pace, and the part past the needle is amber.
-- **Used** is the figure itself. **Pace** is how you stand against an even pace, the one that would use the whole window exactly at its reset: **−18%** is 18% in hand, **+4%** in amber is 4% more than lasts until the reset. **Resets** is how long until the limit starts again.
-- **Near the limit the whole filling is coloured**: amber from 75% if you are over the pace, and red from 90% whatever the pace.
-- A window that has not begun, or whose length is not known, has no pace: its filling ends at the needle.
+- **The bar** is what you have used. One that stops short of the tick is in hand; one that runs past it has been used ahead of an even pace.
+- **At this pace** says where that leads. *Reaches 83%* is what will have been used by the reset. *Just lasts* is within a point or two of an even pace, either side. *Full in 42m* runs out before it resets, and *Limit reached* has. A window that has not begun says *Not started*, one in its first moments *Too soon to say*, and one whose reset has passed since it was last read *Has reset*.
+- **Resets in** is how long until the limit starts again.
+- **Colour says where a limit is heading**, not how full it is: amber when it runs out before it resets, red when it is at its limit, or at 90% or more and over the pace.
+- **A limit that is reached holds the shorter ones**: with the week used up, the five hours read *Waits for the week*. A model's own limit and a spend limit are left out of this.
 
-One look down the needle says how every limit stands, for both agents at once. An agent with no figures yet has no place on the scale, and with one agent the scale is simply shorter.
+An agent with no figures yet is not listed.
 
-**Claude's figures** are the same numbers as Claude Code's `/usage`: the 5-hour window, the weekly all-models window, and the weekly window for the top model (named by the API, e.g. *Fable*). An account with a monthly spend limit has a fourth, **Spend**, with what has been spent and of how much on its plate.
+**Claude's figures** are the same numbers as Claude Code's `/usage`: the 5-hour window, the weekly all-models window, and the weekly window for the top model (named by the API, e.g. *Fable*). An account with a monthly spend limit has a fourth, **Spend**, with what has been spent and of how much in place of where it is heading.
 
 **Codex's figures** are those of its `/status`: the windows the plan has, known by their length (5-hour and weekly on most plans, monthly on some), and any further limits the service names.
 
@@ -120,7 +127,7 @@ See [Where the usage figures come from](#where-the-usage-figures-come-from).
 
 ## Moving it
 
-Drag it by the lamp, open or shut, or by the state beside it. The panel always opens towards the middle of the screen, so in the top-left corner it opens to the right with the plate under it. It lives only in the system tray (look in the hidden-icons overflow ^ menu), never in the taskbar or Alt-Tab. The icon there is the lamp too, in the same colours, for when a full-screen window covers the widget: drag it out of the overflow to keep it in sight.
+Drag it by the lamp, open or shut, or at rest by the word beside it. The panel always opens towards the middle of the screen, so in the top-left corner it opens to the right and downwards, with the plate to its right. It lives only in the system tray (look in the hidden-icons overflow ^ menu), never in the taskbar or Alt-Tab. The icon there is the lamp too, in the same colours, for when a full-screen window covers the widget: drag it out of the overflow to keep it in sight.
 
 ## Install
 
@@ -163,7 +170,7 @@ The one thing the files do not say in time is that Codex is waiting for your per
 
 ### Both
 
-The widget listens, tracks each session's state, and draws the lamp. At rest it does next to nothing: while the panel is shut the only thing that moves is the hand going round the lamp, and only while an agent is working. It takes events only from local programs like curl: a request that carries a browser's `Origin` header, or is addressed to any host but `127.0.0.1` or `localhost`, is refused, so a web page can't feed it fake sessions. It stores its own data in `%USERPROFILE%\.telltale\`. Apart from looking for its own updates, it sends nothing anywhere, with two exceptions that are yours to turn off: Anthropic's usage service is asked for the figures only it has (see below), and notifications go to your phone if you have given an address for that.
+The widget listens, tracks each session's state, and draws the lamp. At rest it does next to nothing: while the panel is shut the only thing that moves is the light in the lamp, which breathes while an agent is working. It takes events only from local programs like curl: a request that carries a browser's `Origin` header, or is addressed to any host but `127.0.0.1` or `localhost`, is refused, so a web page can't feed it fake sessions. It stores its own data in `%USERPROFILE%\.telltale\`. Apart from looking for its own updates, it sends nothing anywhere, with two exceptions that are yours to turn off: Anthropic's usage service is asked for the figures only it has (see below), and notifications go to your phone if you have given an address for that.
 
 ## Where the usage figures come from
 
@@ -199,7 +206,7 @@ claude -p /usage --setting-sources local --strict-mcp-config --no-session-persis
 
 ### When a figure cannot be refreshed
 
-Nothing is reported as an error. The figure stays up; once it is a quarter of an hour old it is drawn dim, and its plate says when it was read. When its reset time passes it returns to zero. What went wrong is noted in `%USERPROFILE%\.telltale\liveness.log`. The last figures are remembered across restarts.
+Nothing is reported as an error. The figure stays up; once it is a quarter of an hour old it is drawn dim, and its agent's line says when it was read (a limit that is reached stays as it is, since an agent at its limit sends nothing newer). When its reset time passes it returns to zero. What went wrong is noted in `%USERPROFILE%\.telltale\liveness.log`. The last figures are remembered across restarts.
 
 With no figure at all for any agent, the panel says what would bring one.
 
@@ -226,7 +233,7 @@ Settings is one window with its groups down the side. Every change takes effect 
 
 - **Size** (70–150%).
 - **Appearance**: light or dark with Windows, or one of them always.
-- **Dim when idle**: fades the lamp when it is green or unlit.
+- **Dim when idle**: fades the lamp when it is green or unlit, unless a limit is at red.
 - **Click through when idle**: when green or unlit, clicks pass straight through the lamp to whatever is beneath it. Hovering still opens the panel, and an open panel takes clicks as usual.
 - **Hide over full-screen apps**: see above (off by default).
 - **Start with Windows.**

@@ -1,5 +1,50 @@
 # Changelog
 
+## 3.1.0 (2026-12-31)
+
+**The opened panel and its plates are redrawn, so that what wants your attention can be picked out at a look.** The panel is narrower, each limit is a plain bar, sessions go one to a row, and the detail stands beside the panel instead of over it.
+
+**Usage**
+
+- **Each limit is a bar**, filled as far as what you have used, with a tick where an even pace would be by now. The scale, with its blocks and its needle, is gone. Each limit is named for what it is (*5 hours*, *Week*, *Week · Fable*), and how long until it resets is said in two units (*1d 1h*).
+- **At this pace** says where a limit is heading, in place of how far over or under the pace it is. *Reaches 83%* is what will have been used by the reset. *Just lasts* is within a point or two of an even pace, either side of it, which counts as on it. *Full in 42m* runs out before it resets, and *Limit reached* has. A window that has not begun says *Not started*, one in its first moments *Too soon to say*, and one whose reset has passed with nothing newer *Has reset*.
+- **Colour follows where a limit is heading**, not how full it is: amber when it runs out before it resets, red when it is at its limit, or at 90% or more and over the pace. One that lasts is not coloured, however full it is.
+- **A limit that is reached holds the shorter ones.** With the week used up, what is left of the five hours cannot be used, so that row reads *Waits for the week*, without colour. A model's own limit and a spend limit are measured by something else, and are left out of this.
+- **Old figures are dim**, and their age is said once, on the agent's line: *Max 5x · as of 2:14 PM*.
+
+**Sessions**
+
+- **One to a row**, across the panel, the most urgent nearest the lamp. Each has its name, what it is about (the call it is on while it works, else the start of what you last asked it), and at the end how it stands and since when: *Ready 4m*, *Working 40s*, *Needs you 1m*, *Finished 12m ago*.
+- **A session in your own user folder is called Home.** It used to take the folder's name, which is your user name and says nothing of the session.
+- **Hide** takes the place of the time on the row under the pointer, where a cross used to be. The row keeps its place until the panel shuts, and a click takes it back.
+- **Subagents are called subagents** (*2 subagents at work*), an agent being Claude or Codex.
+
+**The lamp**
+
+- **It is one thing, shut and open**: a light, or a light for each session, inside a ring that is open at the bottom.
+- **The ring shows the limit that binds first**: one already reached, else the one that runs out soonest, else the fullest. It takes amber or red with that limit, and is never green, which is a session's colour.
+- **While an agent works, its light breathes.** The hand and the bead that went round the lamp are gone.
+- **A limit at red is said beside the resting lamp** (*Week full in 42m*, *Claude week used up for 1d 1h*) when there is nothing to say of your sessions, and the lamp is not dimmed meanwhile. *Done* there now reads *Finished*.
+
+**The plates**
+
+- **Beside the panel**, in one column and level with what they describe.
+- **On an agent's usage**: when each limit resets, by the clock; where an even pace would be by now and, for a limit that runs out first, at what time; tokens and sessions as a table; each model with a bar for its share; and the day chart across the whole width, with its peak named. Point at a day to read it.
+- **On a session**: how it stands, whose it is, its model, folder and branch, what you asked and what was said, what is running now, and how full its context is, with a bar.
+- **On the lamp**: *Today*, which opens with what the ring shows, then the day's and the week's figures, and the agents and projects with a bar each.
+
+**The keyboard** goes through the whole panel: Up and Down move through each agent's usage, the sessions and the lamp, in the order they lie on screen, and PageUp and PageDown scroll a plate that is taller than it has room for.
+
+**Fixed**
+
+- **The usage plate cut off its chart's title and its models' names**, broke *24 hours* over two lines, and hid a model behind a scrollbar.
+- **A model with next to nothing of the week's tokens read 0%.** It reads *<1%*.
+- **A limit that was reached went dim after a quarter of an hour**, as though its figure could not be trusted.
+- **In a bottom corner, the mark that shows where you are in a long list of sessions sat at the top** while the list was at its bottom.
+- **A session ending could take the keyboard off another's row.**
+
+**For those who build it**: `scripts/picture/` takes a picture of the widget's page with made-up data, with no port, no hooks and nothing of yours behind it, so that a change can be looked at in every state without staging each one in the running app. The header of `picture.js` says how.
+
 ## 3.0.0 (2026-12-31)
 
 **Clawd is now Telltale, and follows Codex as well as Claude Code.** Both at once, or whichever of them you use: an agent that is not on the computer is simply not there, and one installed later is picked up within a minute. **Settings → Agents** turns either off.
