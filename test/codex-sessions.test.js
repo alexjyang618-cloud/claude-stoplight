@@ -251,3 +251,19 @@ test('a call that gives something back while its command waits to be allowed has
   assert.equal(p.s.state, 'working');
   assert.deepEqual([p.view().tool, p.view().subject], ['Shell', 'npm publish']);
 });
+
+test('a remembered session whose history is read again is as it was left, unless a turn has ended since', () => {
+  const ended = T + 60 * SEC;
+  // looked at before the widget was shut, and nothing since: still looked at
+  assert.equal(codex.markAfterHistory(ended, { unreadAt: null, lastEvent: ended }), null);
+  // not looked at: still to look at, from when it was
+  assert.equal(codex.markAfterHistory(ended, { unreadAt: ended, lastEvent: ended }), ended);
+  // something was heard of it after the turn ended (it was named, say): the same
+  assert.equal(codex.markAfterHistory(ended, { unreadAt: null, lastEvent: ended + 5 * SEC }), null);
+  // a turn ended while the widget was shut: that is news
+  assert.equal(codex.markAfterHistory(ended + 300 * SEC, { unreadAt: null, lastEvent: ended }), ended + 300 * SEC);
+  // in the middle of a turn there is nothing to mark, whatever was remembered
+  assert.equal(codex.markAfterHistory(null, { unreadAt: ended, lastEvent: ended }), null);
+  // and one that was not remembered at all keeps what its history left it
+  assert.equal(codex.markAfterHistory(ended, null), ended);
+});

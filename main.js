@@ -871,13 +871,14 @@ function codexFound(t) {
   if (!codexLib.isSession(t.f)) return;
   const s = sessions.get(t.thread);
   if (!s) return;
-  // what it finished before anyone was following it is not marked as new; and
-  // one that was remembered is as it was left, looked at or not, unless its
-  // file has gone on since
+  // What it finished before anyone was following it is not marked as new. And
+  // one that was remembered is as it was left, looked at or not: its history
+  // says over again that its last turn ended, and that is news only if the
+  // turn ended after the last that was known of it.
   const was = codexRestored.get(t.thread);
   codexRestored.delete(t.thread);
   if (codexHistory.delete(t.thread)) s.unreadAt = null;
-  else if (was && !(t.f.lastAt > was.lastEvent)) s.unreadAt = was.unreadAt;
+  else s.unreadAt = codexLib.markAfterHistory(s.unreadAt, was);
   if (t.f.lastAt) s.lastEvent = Math.min(t.f.lastAt, Date.now());
   aboutCodex(t.thread, s);
   codexChanged();
