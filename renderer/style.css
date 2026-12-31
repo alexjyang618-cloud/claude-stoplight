@@ -584,6 +584,14 @@ td {
   line-height: 16px;
   color: var(--ink-2);
 }
+/* (with nothing running there is no time to say, and the word alone is level
+   with the lamp's middle, as the line beside it is) */
+.b #foot:has(#clock:empty) {
+  padding-bottom: 21px;
+}
+.t #foot:has(#clock:empty) {
+  padding-top: 21px;
+}
 /* The word beside the resting lamp goes first, and these come after it: the two
    may say the same thing in two places. */
 #status,
