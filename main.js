@@ -80,7 +80,7 @@ const CODEX_INDEX = path.join(CODEX_DIR, 'session_index.jsonl');
 // the script its one hook runs (lib/hooks.js)
 const CODEX_SCRIPT = path.join(DATA_DIR, hooksLib.CODEX_SCRIPT);
 
-// The window has room for the opened panel and the plate over it, and never
+// The window has room for the opened panel and the plate beside it, and never
 // resizes: resizes can't animate smoothly on Windows. At rest all of it but the
 // lamp is fully transparent, and it lets the mouse through wherever the widget
 // is not (letClicksPass), so it obstructs nothing.

@@ -358,6 +358,8 @@ function forecastSaid(r, now) {
   const even = `Even pace is ${Math.round(pace.expected)}% now`;
   if (!pace.settled) return `${even}, too soon to say where this leads`;
   if (pace.runsOutAt) return `${even}, full at ${fmtAt(pace.runsOutAt, now)}`;
+  // (a point or two either side of it leads nowhere that can be said)
+  if (pace.state === 'even') return `${even}, and this is on it`;
   return `${even}, on course for ${Math.min(pace.projected, 100)}%`;
 }
 
