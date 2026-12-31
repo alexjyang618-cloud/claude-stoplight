@@ -88,6 +88,9 @@ test('the opened lamp has a light for each session, all inside its ring and none
   // (one alone is the light the lamp has at rest, in the same place)
   assert.deepEqual(G.lights(1), [{ x: G.LAMP_R, y: G.LAMP_R, r: G.LIGHT_R }]);
   assert.equal(px('#light-dot', 'r'), G.LIGHT_R);
+  // (as small as it gets when it breathes is how it is drawn where nothing may move)
+  assert.equal(px('.lamp-working #light-dot', 'r'), G.LIGHT_LOW_R);
+  assert.ok(css.includes(`50% { transform: scale(${(G.LIGHT_LOW_R / G.LIGHT_R).toFixed(3)}); }`));
   for (let n = 1; n <= 30; n++) {
     const list = G.lights(n);
     assert.equal(list.length, Math.min(n, G.LIGHTS_MAX), `${n} sessions`);

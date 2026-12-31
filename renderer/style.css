@@ -521,6 +521,12 @@ td {
 .act:active {
   background: var(--track);
 }
+/* (pressed from the keyboard the pointer is not on it, and its words are in the
+   shell's colour: its ground stays one they read on) */
+.act.yes:active {
+  background: var(--ink-2);
+  border-color: var(--ink-2);
+}
 .act:focus-visible {
   outline: 2px solid var(--ink);
   outline-offset: 2px;
@@ -708,7 +714,8 @@ td {
 .open .light.is-working {
   animation: breathe 2.4s ease-in-out infinite;
 }
-/* (from 5.5 to 3.5 and back, at full colour; app.js keeps all of them in step) */
+/* (from 5.5 to 3.5 and back, at full colour; app.js keeps all of them in step.
+   Where nothing may move it is drawn at 3.5, still: see the end of this file.) */
 @keyframes breathe {
   0%, 100% { transform: scale(1); }
   50% { transform: scale(0.636); }
@@ -1026,6 +1033,7 @@ td {
   #thumb,
   .light,
   #light-dot,
+  #light-ping,
   #dial circle {
     forced-color-adjust: none;
   }
@@ -1066,5 +1074,10 @@ td {
   .ping #light-ping,
   .flinch #lights {
     animation: none;
+  }
+  /* With nothing moving, a light at work would differ from one that is ready
+     by its colour alone: it is drawn as small as it gets when it breathes. */
+  .lamp-working #light-dot {
+    r: 3.5px;
   }
 }

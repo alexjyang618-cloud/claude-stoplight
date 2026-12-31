@@ -66,12 +66,18 @@ let cfg = { scale: 1, dimIdle: false, clickThroughIdle: false, corner: 'br' };
 
 const MIN = 60 * 1000;
 
-function fmtDur(ms) {
-  const m = Math.floor(ms / MIN);
-  if (m < 1) return '<1m';
+// minutes as two units at most, and the second only when it is something:
+// "42m", "2h 5m", "2h", "5d 3h", "5d"
+function twoUnits(m) {
   if (m < 60) return `${m}m`;
   const h = Math.floor(m / 60);
-  return h < 24 ? `${h}h ${m % 60}m` : `${Math.floor(h / 24)}d ${h % 24}h`;
+  const [big, small] = h < 24 ? [`${h}h`, m % 60 ? `${m % 60}m` : ''] : [`${Math.floor(h / 24)}d`, h % 24 ? `${h % 24}h` : ''];
+  return small ? `${big} ${small}` : big;
+}
+
+function fmtDur(ms) {
+  const m = Math.floor(ms / MIN);
+  return m < 1 ? '<1m' : twoUnits(m);
 }
 
 // the same, counting the first minute in seconds: where a wait that has just
@@ -83,10 +89,7 @@ function fmtClock(ms) {
 // "3h 20m" / "2d 4h" until an instant
 function fmtUntil(t, now) {
   const m = Math.ceil((t - now) / MIN);
-  if (!(m > 0)) return 'now';
-  if (m < 60) return `${m}m`;
-  const h = Math.floor(m / 60);
-  return h < 24 ? `${h}h ${m % 60}m` : `${Math.floor(h / 24)}d ${h % 24}h`;
+  return m > 0 ? twoUnits(m) : 'now';
 }
 
 // "14:20" today and "Thu" on another day: when a figure was read, in the
@@ -546,6 +549,26 @@ function renderList(now) {
   if ((hot && hot.id) || gone.size || listEl.contains(document.activeElement)) order = order.filter((id) => byId.has(id)).concat([...byId.keys()].filter((id) => !order.includes(id)));
   else order = [...byId.keys()];
 
+  // The rows of sessions that have gone are taken out first, so that those
+  // that stay are already in their places and none has to be moved: a row that
+  // is moved drops the keyboard it has. And when the row that went had the
+  // keyboard itself, its neighbour has it from now: the next one out from the
+  // lamp, else the one before; with no session left, the lamp.
+  let heir = null;
+  for (const [id, r] of rows) {
+    if (byId.has(id)) continue;
+    if (expanded && r.row.contains(document.activeElement)) {
+      const stays = (e) => e && byId.has(e.dataset.id);
+      let next = r.row.nextElementSibling;
+      while (next && !stays(next)) next = next.nextElementSibling;
+      let before = r.row.previousElementSibling;
+      while (before && !stays(before)) before = before.previousElementSibling;
+      heir = next || before || footEl;
+    }
+    r.row.remove();
+    rows.delete(id);
+  }
+
   order.forEach((id, i) => {
     const s = byId.get(id);
     let r = rows.get(id);
@@ -557,6 +580,7 @@ function renderList(now) {
       setText(r.time, '');
       setText(r.doing, 'Hidden until it is used again. Click to undo');
       setText(r.count, '');
+      setAttr(r.row, 'aria-label', `${s.label}, hidden until it is used again. Click to undo`);
       r.row.removeAttribute('aria-description');
       r.ask.hidden = r.acts.hidden = true;
       r.up = null;
@@ -584,6 +608,10 @@ function renderList(now) {
     setText(r.doing, w.doing);
     // a context nearly full is worth a word before it is compacted
     setText(r.count, w.count || (s.context && s.context.percent >= FULL_PERCENT ? `Context ${s.context.percent}%` : ''));
+    // In words, all of it, always: under the pointer or the keyboard the end of
+    // the row gives way to "Hide", and what it said must not go with it.
+    const stands = r.time.textContent;
+    setAttr(r.row, 'aria-label', [s.label, `${stands.charAt(0).toLowerCase()}${stands.slice(1)}`, r.doing.textContent, w.ask, r.count.textContent].filter(Boolean).join(', '));
     r.ask.hidden = !ask;
     setText(r.ask, ask);
     // it can be answered here, if all of it can be read here
@@ -600,14 +628,13 @@ function renderList(now) {
     else r.ever.removeAttribute('aria-description');
     if (listEl.children[i] !== r.row) listEl.insertBefore(r.row, listEl.children[i] || null);
   });
-  for (const [id, r] of rows) {
-    if (byId.has(id)) continue;
-    r.row.remove();
-    rows.delete(id);
-  }
   listEl.hidden = !order.length;
   listNone.hidden = order.length > 0;
   fitList();
+  if (heir) {
+    heir.focus({ preventScroll: true });
+    if (listEl.contains(heir)) heir.scrollIntoView({ block: 'nearest' });
+  }
   // A button that has moved since it was last drawn (a session before it has
   // gone, or changed its size) is one the pointer did not go to: it has to be
   // in sight, where it now is, for a moment before it takes an answer.
@@ -891,7 +918,9 @@ function dayChart(days) {
   const said = read ? `${read.at === today ? 'Today' : `${weekday(read.at)} ${fmtDay(read.at)}`} \u00b7 ${fmtTokens(read.tokens)}` : `Peak ${fmtTokens(peak.tokens)}, ${when}`;
   const row = el('div', 'bars');
   row.setAttribute('role', 'img');
-  row.setAttribute('aria-label', `Tokens used on each of the last ${bars.length} days, ${fmtTokens(peak.tokens)} at most`);
+  // (in words, every day of it: the bars say no more than that)
+  const each = bars.map((d) => `${d.at === today ? 'today' : `${weekday(d.at)} ${fmtDay(d.at)}`} ${fmtTokens(d.tokens)}`);
+  row.setAttribute('aria-label', `Tokens used on each of the last ${bars.length} days: ${each.join(', ')}`);
   for (const d of bars) {
     // (the day being read is the one in the first ink; today, while none is)
     const bar = el('span', d === (read || bars[bars.length - 1]) ? 'now' : '');
@@ -1132,6 +1161,14 @@ document.addEventListener('keydown', (e) => {
   } else if (row && e.key === 'Delete') {
     e.preventDefault();
     if (!gone.has(row.dataset.id)) window.telltale.remove(row.dataset.id);
+  } else if (e.key === 'PageUp' || e.key === 'PageDown') {
+    // A plate with more on it than it has room for is read with these: the
+    // rule that "Always allow" would add may be long, and is to be read to its
+    // end before it is answered. (With no such plate they are the list's.)
+    const page = plate.hidden ? null : plate.firstElementChild;
+    if (!page || page.scrollHeight <= page.clientHeight + 1) return;
+    e.preventDefault();
+    page.scrollTop += (e.key === 'PageUp' ? -1 : 1) * Math.max(G.CELL, page.clientHeight - 2 * G.CELL);
   } else if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
     e.preventDefault();
     const all = stops();
@@ -1344,6 +1381,8 @@ function setBlink(on) {
   root.classList.remove('blink');
 }
 const stillness = window.matchMedia('(prefers-reduced-motion: reduce)');
+// (asked for while a light is blinking, it stops at once)
+stillness.addEventListener('change', () => render());
 
 // -------------------------------------------------------------------- render
 
