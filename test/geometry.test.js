@@ -38,6 +38,17 @@ test('the style sheet is drawn to the same measurements', () => {
   assert.equal(px('#foot', 'width'), G.FOOT);
 });
 
+test('the usage columns and the gaps between them fill the panel between its margins', () => {
+  const { WIDTH, TICK } = require('../renderer/meter.js');
+  const padding = /#usage\s*\{[^}]*padding: \d+px (\d+)px \d+px;/.exec(css);
+  assert.equal(Number(padding[1]), G.EDGE);
+  const grid = /\.limit\s*\{[^}]*grid-template-columns: ([^;]+);/.exec(css);
+  const columns = grid[1].trim().split(/\s+/).map((size) => Number(size.replace(/px$/, '')));
+  assert.deepEqual(columns, [84, 10, WIDTH, 8, 40, 12, 108, 10, 56]);
+  assert.equal(columns.reduce((sum, width) => sum + width, 0), G.PANEL_W - 2 * G.EDGE);
+  assert.equal(px('.track .tick', 'width'), TICK);
+});
+
 test('at rest the lamp is in the middle of its housing; opened, it is as far from one edge of the panel as from the other', () => {
   for (const [side, prop] of [['.r', 'right'], ['.l', 'left'], ['.b', 'bottom'], ['.t', 'top']]) {
     assert.equal(px(`${side} #lamp`, prop) + G.LAMP_R, G.LAMP_INSET, `${side} lamp`);

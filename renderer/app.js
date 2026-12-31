@@ -5,8 +5,8 @@ const URGENT_MS = 5 * 60 * 1000; // red this long, the housing turns red too
 // A background command says nothing until it ends. One that has been running
 // this long (a dev server) is no longer worth a word on its session's row.
 const BG_STALE_MS = 60 * 60 * 1000;
-// A usage figure this old is drawn dim, with its age in place of its reset
-// time. While an agent is replying the figures arrive with every reply, so
+// A usage figure this old is drawn dim, with its age in place of the
+// forecast. While an agent is replying the figures arrive with every reply, so
 // only one that could not be refreshed gets this far.
 const USAGE_STALE_MS = 15 * 60 * 1000;
 // The panel opens once the pointer has rested on the lamp this long, so it
@@ -20,8 +20,6 @@ const CLOSE_DELAY_MS = 180;
 const PLATE_OPEN_MS = 160;
 const PLATE_CLOSE_MS = 160;
 const NOTE_MS = 4000;
-const AMBER_PERCENT = 75; // a usage figure this high is near its limit
-const RED_PERCENT = 90; // and this high, very
 // An answer is taken only from a button that has been in sight this long, so a
 // click already on its way to something else does not allow anything; and for a
 // moment after one, clicks go nowhere, since the rows have just moved up.
@@ -37,8 +35,6 @@ const root = $('root');
 const panel = $('panel');
 const usageEl = $('usage');
 const usageNone = $('usage-none');
-const scaleHead = $('scale-head');
-const needleEl = $('needle');
 const listEl = $('list');
 const listNone = $('list-none');
 const thumbEl = $('thumb');
@@ -217,15 +213,8 @@ const classes = (...list) => list.filter(Boolean).join(' ');
 
 // --------------------------------------------------------------------- usage
 
-// Plan usage, on a scale: every limit of every agent on a track of its own, all
-// under one needle (scale.js says how, and why). Beside each track, three
-// figures: what has been used, how that stands against an even pace, and how
-// long until it resets.
-//
-// Whose a limit or a session is, is said by a mark: round for Claude's, square
-// for Codex's. (Not by a colour. Colour says how much attention something
-// wants, and nothing else.)
-const Scale = window.WidgetScale;
+// A bar for each limit, with a tick where an even pace would be.
+const Meter = window.WidgetMeter;
 const AGENTS = { claude: 'Claude', codex: 'Codex' };
 const agentName = (id) => (Object.hasOwn(AGENTS, id) ? AGENTS[id] : AGENTS.claude);
 const isSquare = (id) => id === 'codex';
@@ -233,31 +222,35 @@ const SVG = 'http://www.w3.org/2000/svg';
 // As many of one agent's limits as the panel has room for. The plate beside
 // them has them all.
 const LIMITS_MAX = 4;
-const TRACK_H = 20;
 
 const limitsEl = $('limits');
 const provs = new Map(); // agent -> its part of the usage, and the pieces of it
 
 function makeProv(id) {
-  const v = { id, el: el('div', 'prov'), who: el('div', 'who'), name: el('span', 'pname'), plan: el('span', 'plan'), limits: new Map(), sig: '' };
+  const v = { id, el: el('div', 'prov'), name: el('span', 'pname'), plan: el('span', 'plan'), limits: [] };
   v.el.dataset.id = id;
   v.el.setAttribute('role', 'group');
   v.el.tabIndex = 0; // (its plate is for the keyboard too)
-  const mark = el('i');
-  mark.setAttribute('aria-hidden', 'true');
-  v.who.append(mark, v.name, v.plan);
-  v.el.append(v.who);
+  const who = el('div', 'who');
+  const agent = el('div', 'agent');
+  const even = el('span', 'h-even', 'Even pace');
+  const used = el('span', 'h-used', 'Used');
+  const pace = el('span', 'h-pace', 'At this pace');
+  const left = el('span', 'h-left', 'Resets in');
+  for (const head of [even, used, pace, left]) head.setAttribute('aria-hidden', 'true');
+  agent.append(v.name, v.plan, even);
+  who.append(agent, used, pace, left);
+  v.el.append(who);
   return v;
 }
 
 function makeLimit() {
-  const g = { row: el('div', 'limit'), label: el('span', 'label'), track: document.createElementNS(SVG, 'svg'), val: el('span', 'val'), pace: el('span', 'pace'), rest: el('span', 'rest'), drawn: '' };
+  const g = { row: el('div', 'limit'), label: el('span', 'label'), track: el('span', 'track'), fill: el('span', 'fill'), tick: el('span', 'tick'), val: el('span', 'val'), pace: el('span', 'pace'), rest: el('span', 'rest') };
   g.row.setAttribute('role', 'meter');
   g.row.setAttribute('aria-valuemin', '0');
   g.row.setAttribute('aria-valuemax', '100');
-  g.track.setAttribute('class', 'track');
-  g.track.setAttribute('viewBox', `0 0 ${Scale.ZONE} ${TRACK_H}`);
   g.track.setAttribute('aria-hidden', 'true');
+  g.track.append(g.fill, g.tick);
   g.row.append(g.label, g.track, g.val, g.pace, g.rest);
   return g;
 }
@@ -302,8 +295,6 @@ function readings(bars, now) {
       tone: Pace.tone(percent, pace),
       // (a window with nothing used and no end is one that has yet to start)
       begun: Boolean(percent || spent || (!rolled && b.resetsAt)),
-      // how many parts the old scale drew its window in (it goes with scale.js)
-      parts: Scale.partsFor(b.windowMs > 0 ? b.windowMs : Pace.WINDOW_MS[b.key] || 0),
     };
   });
 }
@@ -350,16 +341,7 @@ function usageNow(now) {
   return (usage.providers || []).map((p) => ({ id: p.id, name: p.name || agentName(p.id), plan: p.plan || '', list: readings(p.bars, now) })).filter((p) => p.list.length);
 }
 
-// "40m", "3h", "2d": how long, in the room there is for it
-function fmtShort(ms) {
-  const m = Math.max(1, Math.ceil(ms / MIN));
-  if (m < 60) return `${m}m`;
-  const h = Math.floor(m / 60);
-  return h < 48 ? `${h}h` : `${Math.floor(h / 24)}d`;
-}
-
-// Against an even pace: a figure (+18% is 18% over it), its colour, and where it
-// leads.
+// How a limit stands against an even pace, in words on the plate.
 function paceWords(r, now) {
   const { pace } = r;
   // (in a line: what has been spent, how old the figure is, where it leads, when it resets)
@@ -370,9 +352,8 @@ function paceWords(r, now) {
   if (r.resetsAt) more.push(`Resets ${fmtAt(r.resetsAt, now)}`);
   // (a window with nothing used and no end is one that has yet to start)
   else if (!r.percent && !r.spent) more.push('Not begun');
-  const short = !pace ? '' : pace.state === 'even' ? '\u00b10%' : `${pace.state === 'over' ? '+' : '\u2212'}${Math.abs(pace.points)}%`;
   const said = !pace ? '' : pace.state === 'even' ? 'on an even pace' : `${Math.abs(pace.points)}% ${pace.state} an even pace`;
-  return { short, said, cls: classes('pace', r.percent >= RED_PERCENT ? 'red' : pace && pace.state), more };
+  return { said, cls: classes('pace', r.percent >= Pace.NEAR ? 'red' : pace && pace.state), more };
 }
 
 // What would bring figures, when there are none: only a terminal session of
@@ -389,56 +370,55 @@ function renderUsage(now) {
   const all = usageNow(now);
   setText(usageNone, usageHint());
   usageNone.hidden = all.length > 0 || !usageNone.textContent;
-  scaleHead.hidden = needleEl.hidden = limitsEl.hidden = !all.length;
+  limitsEl.hidden = !all.length;
   usageEl.hidden = !all.length && usageNone.hidden;
+  // If the first agent has gone, leave the next one in place so it keeps
+  // the keyboard. Its heading now has the column heads.
+  for (const [id, v] of provs) {
+    if (all.some((p) => p.id === id)) continue;
+    v.el.remove();
+    provs.delete(id);
+  }
   all.forEach((p, i) => {
     let v = provs.get(p.id);
     if (!v) provs.set(p.id, (v = makeProv(p.id)));
     if (limitsEl.children[i] !== v.el) limitsEl.insertBefore(v.el, limitsEl.children[i] || null);
     const list = p.list.slice(0, LIMITS_MAX);
     setClass(v.el, classes('prov', hot && hot.usage === p.id && 'hot'));
-    setClass(v.who, classes('who', isSquare(p.id) && 'sq'));
     setText(v.name, p.name);
-    // (the plan goes under the name, where a second limit gives it a line)
-    setText(v.plan, list.length > 1 ? p.plan : '');
-    v.who.style.gridRow = `1 / span ${list.length}`;
+    setText(v.plan, p.plan);
     v.el.setAttribute('aria-label', `${p.name} usage${p.plan ? `, ${p.plan}` : ''}`);
-    const sig = list.map((r) => r.key).join();
-    if (sig !== v.sig) {
-      v.sig = sig;
-      v.limits = new Map(list.map((r) => [r.key, makeLimit()]));
-      v.el.replaceChildren(v.who, ...[...v.limits.values()].map((g) => g.row));
+    while (v.limits.length > list.length) v.limits.pop().row.remove();
+    while (v.limits.length < list.length) {
+      const limit = makeLimit();
+      v.limits.push(limit);
+      v.el.append(limit.row);
     }
-    for (const r of list) {
-      const g = v.limits.get(r.key);
-      const over = Boolean(r.pace && r.pace.state === 'over');
-      const w = paceWords(r, now);
-      const near = r.percent >= RED_PERCENT ? 'gone-red' : r.percent >= AMBER_PERCENT && over ? 'near' : '';
-      setClass(g.row, classes('limit', near, r.stale && 'stale'));
-      setText(g.label, r.label);
+    list.forEach((r, j) => {
+      const g = v.limits[j];
+      const w = forecast(r, now);
+      setClass(g.row, classes('limit', r.stale && 'stale', !r.begun && 'inactive', r.percent >= 100 && 'reached'));
+      setText(g.label, r.name);
       setText(g.val, `${r.percent}%`);
-      setText(g.pace, w.short || '\u2013');
-      setClass(g.pace, w.cls);
-      // (when it resets is known however old the figure is: its age is on the plate)
-      setText(g.rest, r.resetsAt ? fmtShort(r.resetsAt - now) : '\u2013');
-      // (drawn again only when it would come out differently: to the pixel)
-      // (one that reads as on its pace is drawn on it, and not a pixel to either side)
-      const used = r.pace && r.pace.state === 'even' ? r.elapsed : r.percent / 100;
-      const drawn = `${Math.round(used * Scale.LENGTH)}:${r.elapsed === null ? '' : Math.round(r.elapsed * Scale.LENGTH)}:${r.parts}`;
-      if (drawn !== g.drawn) {
-        g.drawn = drawn;
-        g.track.innerHTML = Scale.draw({ used, elapsed: r.elapsed, parts: r.parts }, TRACK_H);
-      }
-      g.row.setAttribute('aria-label', `${p.name} ${r.title || r.label} usage`);
+      setText(g.pace, w.text);
+      setClass(g.pace, classes('pace', w.cls));
+      setText(g.rest, r.resetsAt ? fmtUntil(r.resetsAt, now) : '\u2013');
+
+      const { fill, tick } = Meter.measure(r.percent, r.elapsed);
+      setClass(g.fill, classes('fill', r.tone));
+      g.fill.style.width = `${fill}px`;
+      g.tick.hidden = tick === null;
+      if (tick !== null) g.tick.style.left = `${tick}px`;
+
+      const said = [`${r.percent}%`, forecastSaid(r, now).replace(/^Even/, 'even'), r.spent];
+      if (!r.begun || r.percent >= 100) said.push(w.text.toLowerCase());
+      if (r.stale) said.push(`as of ${fmtAt(r.asOf, now)}`);
+      if (r.resetsAt) said.push(`resets ${fmtAt(r.resetsAt, now)}`);
+      g.row.setAttribute('aria-label', `${p.name} ${r.title} usage`);
       g.row.setAttribute('aria-valuenow', String(r.percent));
-      g.row.setAttribute('aria-valuetext', [`${r.percent}%`, w.said, ...w.more].filter(Boolean).join(', '));
-    }
+      g.row.setAttribute('aria-valuetext', said.filter(Boolean).join(', '));
+    });
   });
-  for (const [id, v] of provs) {
-    if (all.some((p) => p.id === id)) continue;
-    v.el.remove();
-    provs.delete(id);
-  }
 }
 
 // ------------------------------------------------------------------ sessions

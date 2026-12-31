@@ -11,18 +11,12 @@
        the lamp's state; everything hangs from that corner -->
   <div id="root" class="r b lamp-off">
 
-    <!-- Opened: plan usage on a scale, and under it the sessions, with the
+    <!-- Opened: plan usage, and under it the sessions, with the
          lamp at their end. -->
     <div id="panel" role="group" aria-label="Sessions and plan usage" inert>
-      <!-- Every limit of every agent, each on a track of its own, all under
-           one needle (scale.js). app.js draws them; the hint shows when there
-           are none, and says what would bring some. -->
+      <!-- A bar for each limit. When there are none the hint says what
+           would bring some. -->
       <div id="usage" role="group" aria-label="Plan usage">
-        <div id="scale-head" aria-hidden="true">
-          <span class="past">Past</span><span class="now">Now</span><span class="come">To come</span>
-          <span class="h-used">Used</span><span class="h-pace">Pace</span><span class="h-left">Resets</span>
-        </div>
-        <div id="needle" aria-hidden="true"></div>
         <div id="limits"></div>
         <p id="usage-none" hidden></p>
       </div>
@@ -64,7 +58,7 @@
   </div>
   <script src="geometry.js"></script>
   <script src="pace.js"></script>
-  <script src="scale.js"></script>
+  <script src="meter.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

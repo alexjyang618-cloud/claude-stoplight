@@ -122,167 +122,136 @@ td {
 
 /* --------------------------------------------------------------------- usage */
 
-/* Plan usage, on a scale (scale.js). Each limit has a track the length of its
-   window, in blocks that are the window's own parts, and every track is slid
-   along until the present moment in it is under the needle that runs down
-   through them all. So what is left of the needle has passed and what is right
-   of it is to come; a track filled short of the needle is in hand, and one
-   filled past it is ahead of an even pace, by the part in amber.
-
-   Six columns: whose it is, which limit, its track, and three figures (used,
-   against the pace, time left), each as wide as the most it can hold. */
 #usage {
   flex: none;
-  position: relative;
-  padding: 12px 16px 7px;
-}
-#scale-head {
-  position: relative;
-  height: 16px;
-  margin-bottom: 7px;
-  color: var(--ink-2);
-  white-space: nowrap;
-}
-#scale-head span {
-  position: absolute;
-  top: 0;
-}
-/* (the needle is 274px into the columns: 78 + 46 + half of the tracks' 300) */
-#scale-head .past { right: 304px; }
-#scale-head .now {
-  left: 244px;
-  width: 60px;
-  text-align: center;
-  color: var(--ink);
-}
-#scale-head .come { left: 304px; }
-#scale-head .h-used { right: 84px; }
-#scale-head .h-pace { right: 44px; }
-#scale-head .h-left { right: 0; }
-#needle {
-  position: absolute;
-  left: 289px;
-  top: 31px;
-  bottom: 7px;
-  width: 2px;
-  background: var(--ink);
-  pointer-events: none;
+  padding: 12px 16px 8px;
 }
 
 /* One agent's limits. Its part is lit as a whole under the pointer, a little
    wider than what is in it. */
 .prov {
-  display: grid;
-  grid-template-columns: 78px 46px 300px 40px 40px 44px;
-  grid-auto-rows: 20px;
-  align-items: center;
   margin: 0 -10px;
-  padding: 3px 10px;
+  padding: 4px 10px;
   border-radius: 6px;
   white-space: nowrap;
 }
 .prov + .prov {
-  margin-top: 2px;
+  margin-top: 4px;
 }
-/* Whose they are: the agent's mark, its name, and under it the plan. The mark
-   is the agent's shape, in ink: round for Claude, square for Codex, here and
-   on every session of its. */
+
+/* The heads share the first agent's line. The name and plan have all the
+   room up to the key at the far end of the bars. */
+.who,
+.limit {
+  display: grid;
+  grid-template-columns: 84px 10px 120px 8px 40px 12px 108px 10px 56px;
+  align-items: center;
+}
 .who {
-  grid-column: 1;
-  align-self: start;
-  position: relative;
-  padding-left: 18px;
-  overflow: hidden;
+  height: 20px;
+  color: var(--ink-2);
 }
-.who i {
-  position: absolute;
-  left: 0;
-  top: 6px;
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: var(--ink-2);
+.prov:not(:first-child) .who [aria-hidden] {
+  display: none;
 }
-.who.sq i,
+.who .agent {
+  grid-column: 1 / 4;
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
 .dot.sq {
   border-radius: 1.5px;
 }
 .pname {
-  display: block;
+  flex: none;
+  color: var(--ink);
   font-size: 13px;
-  font-weight: 500;
-  line-height: 20px;
+  font-weight: 600;
+}
+.plan,
+.limit .label,
+.limit .pace {
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.plan {
-  display: block;
-  line-height: 20px;
-  color: var(--ink-2);
-  overflow: hidden;
-  text-overflow: ellipsis;
+.h-even {
+  flex: none;
+  margin-left: auto;
+}
+.h-even::before {
+  content: '';
+  display: inline-block;
+  width: 2px;
+  height: 8px;
+  margin-right: 4px;
+  background: var(--ink);
 }
 .limit {
-  display: contents;
-}
-.limit .label {
-  grid-column: 2;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  height: 22px;
 }
 .limit .track {
   grid-column: 3;
-  display: block;
-  width: 300px;
-  height: 20px;
+  position: relative;
+  height: 6px;
+  border-radius: 3px;
+  background: var(--track);
 }
-.limit .val,
-.limit .pace,
-.limit .rest {
+.track .fill {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--ink-2);
+}
+.track .fill.amber { background: var(--amber-ink); }
+.track .fill.red { background: var(--red); }
+/* A pixel of the shell on either side keeps the tick clear over the fill. */
+.track .tick {
+  position: absolute;
+  top: -2px;
+  width: 2px;
+  height: 10px;
+  background: var(--ink);
+  outline: 1px solid var(--shell);
+}
+.h-used,
+.limit .val {
+  grid-column: 5;
   text-align: right;
 }
 .limit .val {
-  grid-column: 4;
+  font-size: 13px;
   font-weight: 600;
 }
+.h-pace,
 .limit .pace {
-  grid-column: 5;
-}
-.limit .rest {
-  grid-column: 6;
+  grid-column: 7;
   color: var(--ink-2);
 }
-.s-track,
-.s-ahead { fill: var(--track); }
-.s-used { fill: var(--ink); }
-.s-over { fill: var(--amber); }
-/* near the limit the whole of it is coloured, and its figure with it: amber
-   from 75% when it is over its pace, and red from 90% whatever its pace */
-.near .s-used { fill: var(--amber); }
-.gone-red .s-used,
-.gone-red .s-over { fill: var(--red); }
-.near .val { color: var(--amber-ink); }
-.gone-red .val { color: var(--red-ink); }
-/* against an even pace: what has been overspent is said in amber; what is in
-   hand wants no attention, and is said quietly */
-.pace {
-  color: var(--ink-2);
-}
-.pace.over {
-  font-weight: 600;
+.limit .pace.amber {
   color: var(--amber-ink);
-}
-.pace.red {
   font-weight: 600;
-  color: var(--red-ink);
 }
-/* a figure that could not be refreshed: still shown, but plainly old */
+.limit .pace.red {
+  color: var(--red-ink);
+  font-weight: 600;
+}
+.h-left,
+.limit .rest {
+  grid-column: 9;
+  text-align: right;
+  color: var(--ink-2);
+}
+/* At the limit, the reset is what is being waited for. */
+.limit.reached .rest {
+  color: var(--ink);
+}
+.limit.inactive .val,
 .limit.stale .label,
 .limit.stale .val {
   color: var(--ink-2);
 }
-.limit.stale .track,
-.limit.stale .pace {
+.limit.stale .track {
   opacity: 0.45;
 }
 #usage-none {
@@ -1004,17 +973,13 @@ td {
    drawn with nothing but a background (the bars, the dots) would be gone. */
 @media (forced-colors: active) {
   .dot,
-  .who i,
-  #needle,
+  .h-even::before,
+  .limit .track,
   #plate .scale,
   #plate .scale .fill,
   .bars span,
   #thumb,
   .light,
-  .s-track,
-  .s-ahead,
-  .s-used,
-  .s-over,
   #light-dot,
   #light-hand,
   #light-bead circle {
