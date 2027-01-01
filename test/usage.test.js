@@ -87,6 +87,18 @@ test('a figure that is missing is no figure, not an empty gauge', () => {
   assert.equal(usage.fromStatusLine({ rate_limits: { five_hour: { used_percentage: '12.4' } } }, T0)[0].percent, 12);
 });
 
+test('a limit is full only when the service says all of it is used', () => {
+  const said = (v) => usage.fromStatusLine({ rate_limits: { seven_day: { used_percentage: v } } }, T0)[0].percent;
+  // (99.6% of a week still has some of it left: rounded to 100 it would read
+  // as used up, and hold the five hours back on the panel)
+  assert.deepEqual([99.4, 99.5, 99.6, 99.99, '99.7'].map(said), [99, 99, 99, 99, 99]);
+  assert.deepEqual([100, 100.0, 104, '100'].map(said), [100, 100, 100, 100]);
+  // everything else is rounded as it was
+  assert.deepEqual([0, 0.4, 0.5, 41.2, 98.5].map(said), [0, 0, 1, 41, 99]);
+  const [api] = usage.fromApi({ limits: [{ kind: 'weekly_all', percent: 99.6 }] }, T0);
+  assert.equal(api.percent, 99);
+});
+
 test('an idle session\'s status line does not pass old figures off as new', () => {
   const HOUR = 60 * MIN;
   const window1 = (T0 + 2 * HOUR) / 1000; // reset times, in the seconds Claude Code sends

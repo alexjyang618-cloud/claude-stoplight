@@ -76,6 +76,22 @@ test('a limit with no windows says nothing, and never passes for the plan having
   }
 });
 
+test('a limit is full only when the service says all of it is used', () => {
+  const week = (v) => usage.fromLimits(fromFile({ secondary: { used_percent: v, window_minutes: 10080, resets_at: secs(NOW + 100 * HOUR) } }), NOW).readings.find((r) => r.key === 'weekly').percent;
+  assert.deepEqual([99.4, 99.6, 99.99, '99.6'].map(week), [99, 99, 99, 99]);
+  assert.deepEqual([100, 100.4, '100'].map(week), [100, 100, 100]);
+  assert.deepEqual([0.4, 57.4, 57.5].map(week), [0, 57, 58]);
+  // nor is a cap with a little left to spend
+  const cap = (limit) => usage.fromLimits(fromFile({ individual_limit: limit }), NOW).readings.find((r) => r.key === 'spend').percent;
+  assert.equal(cap({ remaining_percent: 0.4 }), 99);
+  assert.equal(cap({ used: 99.8, limit: 100, unit: 'usd' }), 99);
+  assert.equal(cap({ remaining_percent: 0 }), 100);
+  // so a week at 99.6% holds nothing back (renderer/pace.js: holders)
+  const Pace = require('../renderer/pace');
+  const bars = usage.fromLimits(fromFile({ secondary: { used_percent: 99.6, window_minutes: 10080, resets_at: secs(NOW + 100 * HOUR) } }), NOW).readings;
+  assert.deepEqual(Pace.holders(bars, NOW), [-1, -1]);
+});
+
 test('a spending cap is a figure of its own, in dollars when it is in dollars', () => {
   const usd = usage.fromLimits(fromFile({ individual_limit: { limit: '50', used: '12.5', remaining_percent: 75, resets_at: secs(NOW + 200 * HOUR), unit: 'usd' } }), NOW);
   const cap = usd.readings.find((r) => r.key === 'spend');
