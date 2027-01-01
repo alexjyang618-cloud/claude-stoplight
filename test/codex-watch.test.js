@@ -547,3 +547,33 @@ test('a thread that is expected is followed however long it has been quiet', asy
   await h.w.sync();
   assert.equal(h.w.thread(A), null);
 });
+
+test('a file a hook pointed at that is not there is not looked for in place of the one that is', async () => {
+  // The hook of a thread that was closed before it could be followed. Its file
+  // is put away since, and the thread is taken up again in a later one.
+  const h = home();
+  h.write(A, meta(A) + started(NOW, 'old'));
+  h.w.know(A, h.file(A));
+  h.lock(A, false);
+  await h.w.sync();
+  assert.equal(h.w.thread(A), null);
+  fs.unlinkSync(h.file(A));
+  h.write(A, meta(A) + started(NOW, 'new'), '31');
+  h.lock(A);
+  h.now += 5000;
+  await h.w.sync();
+  assert.equal(h.w.thread(A).file, h.file(A, '31'));
+  assert.equal(h.w.thread(A).f.turn, 'new');
+
+  // And one whose thread is open all the while: the file it named has gone,
+  // and the thread is found by the folders, as any other is.
+  const g = home();
+  g.lock(B);
+  g.w.know(B, g.file(B));
+  await g.w.sync();
+  assert.equal(g.w.thread(B), null);
+  g.write(B, meta(B) + started(NOW, 'new'), '31');
+  g.now += 2500;
+  await g.w.sync();
+  assert.equal(g.w.thread(B).file, g.file(B, '31'));
+});
