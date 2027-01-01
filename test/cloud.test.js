@@ -111,7 +111,16 @@ test('after being told it asks too often, it asks half as often for a day', () =
   assert.equal(K.pace(s, NOW + 20 * MIN), 2 * K.WORKING_MS);
   s.lastAttemptAt = NOW + 20 * MIN;
   assert.equal(ask(s, NOW + 21 * MIN + 30 * 1000, 'open').why, 'asked recently');
+  K.onSuccess(s, NOW + 25 * HOUR, [rowOf({ at: NOW + 25 * HOUR })]);
   assert.equal(K.pace(s, NOW + 25 * HOUR), K.WORKING_MS);
+});
+
+test('an answer that has grown old no longer says what is working', () => {
+  const s = answered([rowOf(), rowOf({ id: 'cse_b', state: 'waiting' })]);
+  assert.deepEqual(K.rowsNow(s, NOW + 59 * MIN).map((r) => r.state), ['working', 'waiting']);
+  assert.deepEqual(K.rowsNow(s, NOW + 61 * MIN).map((r) => r.state), ['idle', 'waiting']);
+  // and what nothing has happened in for half a day is not shown at all
+  assert.deepEqual(K.rowsNow(s, NOW + 13 * HOUR), []);
 });
 
 test('each kind of refusal has its own wait, and a new sign-in is tried at once', () => {
