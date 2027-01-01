@@ -202,6 +202,18 @@ test('when nothing wakes a session whose subagents are done, it is finished afte
   assert.equal(p.lamp(), 'working');
 });
 
+test('a clock put back does not leave a session waiting to be woken for as long as it was put back by', () => {
+  const p = play();
+  p.at(0, 'UserPromptSubmit');
+  p.at(1, 'SubagentStart', agent('a1'));
+  p.at(2, 'Stop', running('a1'));
+  p.at(100, 'SubagentStop', agent('a1'));
+  assert.equal(S.onTime(p.s, T0 + 101 * SEC, false), null); // (not due yet, by a clock left alone)
+  // an hour back: it is never set further off than it waits for, so it is due
+  assert.ok(S.onTime(p.s, T0 + 100 * SEC - 60 * MIN, false));
+  assert.deepEqual([p.state(), S.nextTime(p.s)], ['ready', null]);
+});
+
 test('a subagent that starts, or is heard from again, before the session is woken is still work', () => {
   const p = play();
   p.at(0, 'UserPromptSubmit');

@@ -15,6 +15,8 @@ test('a tool call heard just after its session closed does not bring it back', (
   assert.equal(ended.late('PreToolUse', undefined, NOW), false);
   // one that only could not be found has not said that it is over
   assert.equal(ended.late('PreToolUse', { at: NOW, pid: 4242 }, NOW + SEC), false);
+  // (the clock put back an hour since: not for the whole of that hour)
+  assert.equal(ended.late('PreToolUse', closed, NOW - 3600 * SEC), false);
 });
 
 test('a start, a prompt or a request does bring it back, however soon', () => {
@@ -26,6 +28,7 @@ test('the process a session has just gone from is not the session come back, and
   assert.equal(ended.leaving({ pid: 77 }, closed, NOW + SEC), false);
   assert.equal(ended.leaving({ pid: 4242 }, closed, NOW + ended.GUARD_MS), false);
   assert.equal(ended.leaving({ pid: 4242 }, undefined, NOW), false);
+  assert.equal(ended.leaving({ pid: 4242 }, closed, NOW - 3600 * SEC), false); // (the clock put back an hour since)
 });
 
 const used = { used: true, cwd: 'C:\\dev\\api', provider: 'claude' };
