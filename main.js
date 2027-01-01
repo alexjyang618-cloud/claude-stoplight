@@ -35,6 +35,9 @@ const codexUsageLib = require('./lib/codex-usage');
 const codexApp = require('./lib/codex-app');
 const codexTrust = require('./lib/codex-trust');
 const tipLib = require('./lib/tip');
+const cloudLib = require('./lib/cloud');
+const cloudWatchLib = require('./lib/cloud-watch');
+const cloudClaude = require('./lib/cloud-claude');
 
 // Software rendering: drops the GPU process / shared textures, a big chunk of
 // the app's memory footprint. Plenty for a tiny widget with CSS animations.
@@ -114,6 +117,7 @@ const DEFAULTS = {
   idleHours: 0, // put a session away once it has sat unused this long; 0 for never
   claude: true, // follow Claude Code, where it is installed
   codex: true, // and Codex
+  claudeCloud: true, // and the sessions of Claude Code's that run in the cloud (lib/cloud.js)
 };
 const AGENTS = ['claude', 'codex'];
 const AGENT_NAMES = { claude: 'Claude', codex: 'Codex' };
@@ -255,6 +259,7 @@ function loadConfig() {
   config.theme = THEMES.includes(config.theme) ? config.theme : DEFAULTS.theme;
   config.shortcut = shortcutOf(config.shortcut, DEFAULTS.shortcut);
   for (const agent of AGENTS) config[agent] = config[agent] !== false;
+  config.claudeCloud = config.claudeCloud !== false;
   config.codexStale = Array.isArray(config.codexStale) ? config.codexStale.filter((h) => typeof h === 'string').slice(-20) : [];
 }
 
@@ -401,7 +406,8 @@ function flushSessions() {
   if (!persistTimer) return;
   clearTimeout(persistTimer);
   persistTimer = null;
-  const rows = (map) => [...map].map(([id, s]) => [id, sessionLib.serialize(s)]);
+  // (a cloud session is not kept here: what was last known of it is in the books of its service)
+  const rows = (map) => [...map].filter(([, s]) => !s.cloud).map(([id, s]) => [id, sessionLib.serialize(s)]);
   try {
     writeJson(STATE_PATH, { sessions: rows(sessions), hidden: rows(removed), dismissed: [...dismissed], ended });
   } catch {}
@@ -612,8 +618,9 @@ function pruneSessions() {
   for (const [id, s] of [...sessions, ...removed]) {
     // (a copy is only of a session that is still held off)
     if (!removed.has(id) || dismissed.has(id)) {
-      // (a Codex session is vouched for by its lock, for as long as that is held)
-      if (s.pid || (s.provider === 'codex' && codexWatch.thread(id))) continue;
+      // (a Codex session is vouched for by its lock, for as long as that is held,
+      // and one in the cloud by its service's list)
+      if (s.pid || s.cloud || (s.provider === 'codex' && codexWatch.thread(id))) continue;
       if (s.lastEvent && s.lastEvent >= cutoff) continue;
     }
     forget(id);
@@ -1264,6 +1271,190 @@ function watchCodexWaits() {
       if (over) applyCodex(id, over[0], over[1], now, null, false);
     }
   }, 700);
+}
+
+// ------------------------------------------------------------ cloud sessions
+
+// A session that runs on its maker's servers tells nothing to this computer:
+// the service is asked for the list of them, seldom (lib/cloud.js says when,
+// and lib/cloud-watch.js does the asking). Each row of the answer is a session
+// here like any other, under an id of its own kind, with a page in place of a
+// window. What was last known of them is kept in a file of its own, with the
+// books that say when the service may next be asked.
+const CLOUD_PATH = path.join(DATA_DIR, 'cloud.json');
+let cloudSaved = {}; // agent -> its books, as they are on disk
+let cloudSaveTimer = null;
+
+function loadCloud() {
+  const saved = readJson(CLOUD_PATH);
+  cloudSaved = saved && typeof saved === 'object' && !Array.isArray(saved) ? saved : {};
+}
+
+// (written at once: a request about to go out is on record before it goes, so
+// that quitting in the middle of one is no way round the wait between two)
+function saveCloud(agent, books) {
+  cloudSaved[agent] = books;
+  clearTimeout(cloudSaveTimer);
+  cloudSaveTimer = null;
+  try {
+    writeJson(CLOUD_PATH, cloudSaved);
+  } catch (err) {
+    livenessLog(`cloud: the books could not be written (${err && err.message})`);
+  }
+}
+
+function flushCloud() {
+  for (const [agent, watch] of cloudWatches) cloudSaved[agent] = cloudLib.serialize(watch.state());
+  try {
+    writeJson(CLOUD_PATH, cloudSaved);
+  } catch {}
+}
+
+// A scripted run has no service to ask: it is given answers by the script, and
+// a clock the script moves (lib/smoke.js).
+const smokeCloud = { answers: {}, skew: 0 };
+const cloudNow = () => Date.now() + (SMOKE ? smokeCloud.skew : 0);
+
+function cloudFetch(agent) {
+  if (!SMOKE) return (url, options) => fetch(url, options);
+  return async () => {
+    const a = smokeCloud.answers[agent];
+    if (!a) throw new Error('there is no service in a scripted run');
+    return new Response(typeof a.body === 'string' ? a.body : JSON.stringify(a.body), { status: a.status || 200, headers: a.headers || {} });
+  };
+}
+
+// How each agent's service is asked, and its answer read.
+const CLOUDS = {
+  claude: () => ({
+    // Claude Code's own sign-in, as the usage figures are asked for with
+    credentials() {
+      if (SMOKE) return smokeCloud.answers.claude ? { token: 'scripted', expired: false } : null;
+      const json = readJson(CLAUDE_CREDENTIALS);
+      const c = usageLib.credentials(json, Date.now());
+      return c.token ? Object.assign(c, { org: cloudClaude.orgOf(json) }) : null;
+    },
+    request: (c) => cloudClaude.request({ token: c.token, org: c.org, version: app.getVersion() }),
+    read: cloudClaude.rows,
+    hosts: ['api.anthropic.com'],
+    // its sign-in has lapsed with a session at work: Claude Code renews it, as for the usage figures
+    renew() {
+      if (Date.now() >= usageState.renewAt) renewSignIn('timer');
+    },
+  }),
+};
+const cloudWatches = new Map(); // agent -> the watch kept on its service
+
+const cloudOn = (agent) => Object.hasOwn(CLOUDS, agent) && agentOn(agent) && config[`${agent}Cloud`] !== false;
+
+// Follow each agent's cloud sessions, or stop following them, as it stands now.
+function followCloud() {
+  for (const agent of Object.keys(CLOUDS)) {
+    const on = cloudOn(agent);
+    let watch = cloudWatches.get(agent);
+    if (on === Boolean(watch && watch.running())) continue;
+    if (on) {
+      if (!watch) {
+        const how = CLOUDS[agent]();
+        watch = cloudWatchLib.create({
+          name: `${agent} cloud`,
+          credentials: how.credentials,
+          request: how.request,
+          read: how.read,
+          hosts: how.hosts,
+          saved: cloudSaved[agent],
+          save: (books) => saveCloud(agent, books),
+          on: { rows: (rows, opts) => cloudRows(agent, rows, opts), renew: how.renew },
+          fetch: cloudFetch(agent),
+          now: cloudNow,
+          log: livenessLog,
+        });
+        cloudWatches.set(agent, watch);
+      }
+      livenessLog(`${agent} cloud: followed`);
+      watch.start();
+      continue;
+    }
+    watch.stop();
+    // turned off, what was known of them is not kept for a later day. (An
+    // agent that is only not there just now may be back.)
+    if (config[`${agent}Cloud`] === false || config[agent] === false) watch.forget();
+    livenessLog(`${agent} cloud: no longer followed`);
+    let changed = false;
+    for (const map of [sessions, removed]) {
+      for (const [id, s] of [...map]) {
+        if (!s.cloud || s.provider !== agent) continue;
+        forget(id);
+        changed = true;
+      }
+    }
+    if (changed) pushState();
+  }
+}
+
+// Something has prompted a look: the panel was opened, the computer woke.
+// (Whether the service is asked is the books' to say.)
+function lookAtCloud(reason) {
+  for (const watch of cloudWatches.values()) if (watch.running()) watch.look(reason);
+}
+
+// The cloud sessions of one agent, as its service last listed them. Each is
+// taken into the session shown for it; one no longer listed, or with nothing
+// happening in it for too long to be shown, is over. One the user took off
+// the widget is kept up to date out of sight, and is back when it is put to
+// use: work begun, or a question asked, since they did.
+function cloudRows(agent, rows, { news }) {
+  if (!cloudOn(agent)) return;
+  const now = Date.now();
+  const listed = new Set();
+  let changed = false;
+  for (const r of rows) {
+    const id = cloudLib.idOf(agent, r.id);
+    listed.add(id);
+    if (dismissed.has(id) && cloudLib.wakes(r, dismissed.get(id))) {
+      const kept = removed.get(id);
+      removed.delete(id);
+      dismissed.delete(id);
+      if (kept) sessions.set(id, kept);
+      changed = true;
+    }
+    const hidden = dismissed.has(id);
+    const map = hidden ? removed : sessions;
+    const known = map.get(id) || null;
+    const before = hidden ? null : statsLib.mark(known);
+    const out = cloudLib.take(known, r, { provider: agent, now, news: news && !hidden, modelName: contextLib.modelName });
+    map.set(id, out.session);
+    if (hidden || !out.changed) continue;
+    noteStats(before, out.session, now);
+    if (out.react) react(out.react);
+    changed = true;
+  }
+  for (const map of [sessions, removed]) {
+    for (const [id, s] of [...map]) {
+      if (!s.cloud || s.provider !== agent || listed.has(id)) continue;
+      forget(id);
+      changed = true;
+    }
+  }
+  if (!changed) return;
+  persistSessions();
+  pushState();
+}
+
+// A click on a cloud session opens its page, which is where it is answered and
+// read; and what is done there is what changes it, so it is looked at sooner
+// for a while.
+function goToCloud(id, s) {
+  const url = s.cloud.url;
+  if (!url || !/^https:\/\//i.test(url)) {
+    if (win && !win.isDestroyed()) win.webContents.send('note', { id, text: 'It has no page to open' });
+    return;
+  }
+  shell.openExternal(url).catch((err) => livenessLog(`cloud: its page could not be opened (${err && err.message})`));
+  livenessLog(`cloud: ${String(id).slice(0, 24)} opened in the browser`);
+  markSeen([id]);
+  const watch = cloudWatches.get(s.provider);
+  if (watch) watch.visit();
 }
 
 // ------------------------------------------------------------------- context
@@ -2470,7 +2661,7 @@ function applySettings(next) {
   config.pruneHours = savedLib.number(next.pruneHours, 1, 168, was.pruneHours);
   config.idleHours = savedLib.number(next.idleHours, 0, 168, was.idleHours);
   config.notifyAfterSec = savedLib.number(next.notifyAfterSec, 0, 3600, was.notifyAfterSec);
-  for (const key of ['statusLine', 'statusLineShow', 'usageRenew', 'dimIdle', 'clickThroughIdle', 'hideFullscreen', 'notify', 'notifySound', 'notifyDone', 'notifyUsage', 'answer']) {
+  for (const key of ['statusLine', 'statusLineShow', 'usageRenew', 'dimIdle', 'clickThroughIdle', 'hideFullscreen', 'notify', 'notifySound', 'notifyDone', 'notifyUsage', 'answer', 'claudeCloud']) {
     config[key] = flag(key, Boolean(was[key]));
   }
   if (THEMES.includes(next.theme)) config.theme = next.theme;
@@ -2522,12 +2713,14 @@ function switchAgent(agent) {
       for (const [id, s] of [...sessions]) if (s.provider !== 'codex') sessions.delete(id);
       for (const ask of [...asks.keys()]) if (!asks.get(ask).codex) letGo(ask);
     }
+    followCloud();
   } else {
     if (on) {
       hooksLib.unsettle(config, setupTried, agent);
       hooksLib.firstSetup(config, agent, setupTried, (quiet) => installCodexHook(false, quiet));
     } else removeCodexHook(false);
     followCodex();
+    followCloud();
   }
   saveConfig();
   persistSessions();
@@ -2557,6 +2750,8 @@ function settingsForPage() {
     // ('none', 'untrusted', 'trusted', 'disabled')
     codexHook: agentPresent('codex') && codexHookInstalled(),
     codexTrust: agentPresent('codex') ? codexTrustNow() : 'none',
+    // the sessions that run in the cloud: shown or not
+    claudeCloud: config.claudeCloud !== false,
     name: NAME,
     port: config.port,
     portNote,
@@ -2656,6 +2851,10 @@ const whereabouts = (s) => ({ pid: s.pid, folder: folderName(s.cwd) });
 function goToSession(id) {
   const s = sessions.get(id);
   if (!s) return;
+  if (s.cloud) {
+    goToCloud(id, s);
+    return;
+  }
   let found = false;
   try {
     found = desk.focus(whereabouts(s));
@@ -3199,7 +3398,10 @@ function renewSignIn(reason) {
         : `usage: Claude Code was run to renew its sign-in and left it expired (${how}); next try in ${Math.round(wait / 60000)} min`
     );
     saveUsage();
-    if (ok) refreshUsage(reason);
+    if (ok) {
+      refreshUsage(reason);
+      lookAtCloud('wake');
+    }
   });
 }
 
@@ -3782,6 +3984,16 @@ const menuText = (s) => String(s).replace(/&/g, '&&');
 // else, so it is all within reach of the pointer.
 function buildSessionMenu(id) {
   const s = sessions.get(id);
+  // one in the cloud has a page, and no window, folder or command of its own
+  if (s && s.cloud) {
+    const url = s.cloud.url;
+    return Menu.buildFromTemplate([
+      { label: 'Open it in the browser', enabled: Boolean(url), click: () => goToSession(id) },
+      { label: 'Copy its link', enabled: Boolean(url), click: () => clipboard.writeText(url) },
+      { type: 'separator' },
+      { label: 'Remove from the list', click: () => removeSessions([id]) },
+    ]);
+  }
   // (a folder, and nothing else that could be opened by that name)
   let cwd = null;
   try {
@@ -3842,6 +4054,7 @@ function resetSessions() {
   pushState();
   // those still running come back at once
   syncSessions();
+  for (const watch of cloudWatches.values()) if (watch.running()) watch.show();
   if (codexStarted) {
     codexWatch.clear();
     codexWatch.sync().then(() => codexWatch.poll());
@@ -3974,6 +4187,7 @@ ipcMain.on('widget:live', (_e, region) => {
   // The panel has opened, however it was opened: what it shows is worth
   // bringing up to date. (Both are spaced out by those who do them.)
   if (live.open && !wasOpen) {
+    lookAtCloud('open');
     refreshUsage('hover');
     refreshActivity('open');
   }
@@ -4058,6 +4272,7 @@ function setUpAgents() {
   // (whether or not it was set up just now: Codex may be put on this computer,
   // or taken off it, while the widget runs)
   followCodex();
+  followCloud();
 }
 
 // Codex will not run the hook until its user has agreed to it, and nothing on
@@ -4254,6 +4469,7 @@ if (!app.requestSingleInstanceLock()) {
     loadUsage();
     loadActivity();
     loadStats();
+    loadCloud();
     startServer();
     createWindow();
     createTray();
@@ -4282,6 +4498,7 @@ if (!app.requestSingleInstanceLock()) {
       checkLimits();
       showTip(sessionLib.lamp(sessions.values()));
       refreshUsage('timer');
+      lookAtCloud('wake');
     });
 
     // First-run setup: install each agent's hooks once; enable autostart on the
@@ -4320,6 +4537,7 @@ if (!app.requestSingleInstanceLock()) {
     flushSessions();
     flushUsage();
     flushStats();
+    flushCloud();
   });
   app.on('window-all-closed', () => app.quit());
 }
