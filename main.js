@@ -4110,6 +4110,13 @@ function toggleCodexHook(interactive) {
   return 'Installed. Codex asks you to trust it the next time it starts.';
 }
 
+// Either of them chosen in the menu: what came of it is said in a dialog, and
+// an open settings page is brought up to date.
+function fromMenu(toggle) {
+  toggle(true);
+  refreshSettingsPage();
+}
+
 // The menu of the tray icon, and for a right-click anywhere else on the widget.
 function buildMenu() {
   const list = sessionList();
@@ -4160,8 +4167,9 @@ function buildMenu() {
         refreshSettingsPage();
       },
     },
-    ...(agentOn('claude') ? [{ label: hooksInstalled() ? 'Remove Claude Code hooks' : 'Install Claude Code hooks', click: () => toggleHooks(true) }] : []),
-    ...(agentOn('codex') ? [{ label: codexHookInstalled() ? 'Remove the Codex hook' : 'Install the Codex hook', click: () => toggleCodexHook(true) }] : []),
+    // (and its buttons are to say what there is left to do)
+    ...(agentOn('claude') ? [{ label: hooksInstalled() ? 'Remove Claude Code hooks' : 'Install Claude Code hooks', click: () => fromMenu(toggleHooks) }] : []),
+    ...(agentOn('codex') ? [{ label: codexHookInstalled() ? 'Remove the Codex hook' : 'Install the Codex hook', click: () => fromMenu(toggleCodexHook) }] : []),
     { type: 'separator' },
     updateReady
       ? { label: `Restart to install v${updateReady}`, click: installUpdate }
