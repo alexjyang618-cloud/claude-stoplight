@@ -1876,7 +1876,9 @@ let namesAt = 0;
 // not on it (see NAMES_AGE_MS).
 function refreshNames() {
   const age = Math.abs(Date.now() - namesAt); // (either way: the clock may have been put back)
-  const pids = [...sessions.values()].map((s) => s.pid).filter(Boolean);
+  // (only Claude Code's are told by them: a Codex session's program is the
+  // holder of its lock, and named when that is found)
+  const pids = [...sessions.values()].filter((s) => s.provider !== 'codex').map((s) => s.pid).filter(Boolean);
   if (!desk.available || !pids.length || age < NAMES_SPACING_MS) return false;
   if (age < NAMES_AGE_MS && pids.every((pid) => names.has(pid))) return false;
   namesAt = Date.now();
