@@ -4342,11 +4342,11 @@ function buildMenu() {
   ]);
 }
 
+let openedOver = 0; // the window that had the keyboard when the panel took it
+
 // Opens the panel and leaves it open, with the keyboard on it, until the user
 // presses Esc or goes elsewhere; asked again, it closes. The way in for the
 // keyboard, and for a widget set to let clicks through.
-let openedOver = 0; // the window that had the keyboard when it was opened
-
 function openPanel() {
   if (!win || win.isDestroyed()) return;
   try {
