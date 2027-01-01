@@ -53,23 +53,26 @@ if (process.platform === 'win32') app.setAppUserModelId(app.isPackaged ? APP_ID 
 
 // TELLTALE_SMOKE=<folder>: play a scripted session at ourselves, save what the
 // widget showed there, and exit (lib/smoke.js). For checking a build unattended.
-const SMOKE = process.env.TELLTALE_SMOKE || '';
+const SMOKE = process.env.TELLTALE_SMOKE ? path.resolve(process.env.TELLTALE_SMOKE) : '';
+// (a run that ends early leaves no report, so one an earlier run left in the
+// folder must not be there to be read in its place: scripts/check-smoke.js)
+if (SMOKE) fs.rmSync(path.join(SMOKE, 'report.json'), { force: true });
 
 // TELLTALE_DATA_DIR moves the widget's own files, for running a second copy
 // under test. Claude Code keeps its files under CLAUDE_CONFIG_DIR when that is
 // set, and Codex under CODEX_HOME, so the widget looks there too.
 //
-// A scripted run writes to all three. Any of them it has not been pointed
-// somewhere for, it keeps in a folder of its own beside what it saves, so
-// that it can never be the user's settings it rewrites, whatever it was
-// started with.
-const own = (name, usual) => (SMOKE ? path.join(SMOKE, name) : usual);
-const DATA_DIR = process.env.TELLTALE_DATA_DIR || own('data', path.join(os.homedir(), `.${SLUG}`));
+// A scripted run writes to all three, so it goes by none of these: each is a
+// folder of its own beside what it saves. Whatever it was started with, it can
+// never be the user's settings it rewrites. (The programs it starts are told
+// the same.)
+const own = (name, set, usual) => (SMOKE ? path.join(SMOKE, name) : set || usual);
+const DATA_DIR = own('data', process.env.TELLTALE_DATA_DIR, path.join(os.homedir(), `.${SLUG}`));
 // Where it kept them under its old name: what is there is brought over, once.
 const OLD_DATA_DIR = process.env.TELLTALE_DATA_DIR || SMOKE ? null : path.join(os.homedir(), LEGACY.dataDir);
 const CONFIG_PATH = path.join(DATA_DIR, 'config.json');
 const STATE_PATH = path.join(DATA_DIR, 'state.json');
-const CLAUDE_DIR = process.env.CLAUDE_CONFIG_DIR || own('claude', path.join(os.homedir(), '.claude'));
+const CLAUDE_DIR = own('claude', process.env.CLAUDE_CONFIG_DIR, path.join(os.homedir(), '.claude'));
 const CLAUDE_SETTINGS = path.join(CLAUDE_DIR, 'settings.json');
 // Claude Code's own config file: beside the folder, or in it when the folder
 // has been moved
@@ -78,7 +81,7 @@ const CLAUDE_CONFIG = process.env.CLAUDE_CONFIG_DIR || SMOKE ? path.join(CLAUDE_
 // signed in (the file is looked for, and read only to ask after its cloud
 // sessions, when its user has asked for those), its sessions as it writes
 // them, and the names it has given them.
-const CODEX_DIR = process.env.CODEX_HOME || own('codex', path.join(os.homedir(), '.codex'));
+const CODEX_DIR = own('codex', process.env.CODEX_HOME, path.join(os.homedir(), '.codex'));
 const CODEX_HOOKS = path.join(CODEX_DIR, 'hooks.json');
 const CODEX_CONFIG = path.join(CODEX_DIR, 'config.toml');
 const CODEX_AUTH = path.join(CODEX_DIR, 'auth.json');
@@ -87,6 +90,17 @@ const CODEX_ARCHIVED = path.join(CODEX_DIR, 'archived_sessions');
 const CODEX_INDEX = path.join(CODEX_DIR, 'session_index.jsonl');
 // the script its one hook runs (lib/hooks.js)
 const CODEX_SCRIPT = path.join(DATA_DIR, hooksLib.CODEX_SCRIPT);
+if (SMOKE) Object.assign(process.env, { TELLTALE_DATA_DIR: DATA_DIR, CLAUDE_CONFIG_DIR: CLAUDE_DIR, CODEX_HOME: CODEX_DIR });
+
+// Electron keeps a profile of its own, and lets only one copy of the program
+// run against each (the lock asked for at the end of this file). A copy with
+// files of its own keeps its profile with them, so that it runs beside the
+// installed one, unless it has been given a profile on the command line.
+if ((SMOKE || process.env.TELLTALE_DATA_DIR) && !app.commandLine.hasSwitch('user-data-dir')) {
+  const profile = SMOKE ? path.join(SMOKE, 'profile') : path.resolve(DATA_DIR, 'profile');
+  fs.mkdirSync(profile, { recursive: true });
+  app.setPath('userData', profile);
+}
 
 // The window has room for the opened panel and the plate beside it, and never
 // resizes: resizes can't animate smoothly on Windows. At rest all of it but the
@@ -3504,7 +3518,7 @@ function refreshClaudeUsage(reason) {
 // their status line is left exactly as it was.
 const wrapperTrials = new Map(); // nonce -> called when the wrapper's forward arrives
 let statusLineBusy = false;
-let statusLineSettled = Promise.resolve(); // the install in flight, for a scripted run to wait on
+let statusLineSettled = Promise.resolve(); // the install in flight, or the last, for a scripted run to wait on
 
 function savedStatusLine() {
   return statusline.isCommand(config.statusLineOriginal) ? config.statusLineOriginal : null;
@@ -3624,10 +3638,15 @@ function statusLineWanted() {
 }
 
 // Make settings.json's statusLine ours, if it is not already. Quiet: there is
-// nothing here the user needs to answer.
-async function installStatusLine() {
+// nothing here the user needs to answer. Asked while an install is under way,
+// it starts no other, and what it returns is done when that one is.
+function installStatusLine() {
   // the commands are Windows ones, and so is everything they are run through
-  if (statusLineBusy || process.platform !== 'win32') return;
+  if (!statusLineBusy && process.platform === 'win32') statusLineSettled = putStatusLine();
+  return statusLineSettled;
+}
+
+async function putStatusLine() {
   statusLineBusy = true;
   let retry = false;
   try {
@@ -3692,7 +3711,7 @@ async function installStatusLine() {
     statusLineBusy = false;
     // asked to remove it while this was under way
     if (!statusLineWanted() && statusLineInstalled()) removeStatusLine();
-    // (a call made while this one was busy returned at once: this is its turn.
+    // (a call made while this one was busy started nothing: this is its turn.
     // Here, since the returns above go no further than this block.)
     if (retry) await installStatusLine();
     refreshSettingsPage(); // (it says how the status line stands)
@@ -4273,7 +4292,7 @@ function setUpAgents() {
   presence.clear();
   const claude = agentOn('claude') && hooksLib.firstSetup(config, 'claude', setupTried, (quiet) => installHooks(false, quiet));
   if (claude && (claude.ok || !claude.again)) {
-    if (config.statusLine && hooksInstalled()) statusLineSettled = installStatusLine();
+    if (config.statusLine && hooksInstalled()) installStatusLine();
     watchSessionsDir();
     syncSessions();
     refreshSettingsPage();
@@ -4350,6 +4369,22 @@ function cleanUpAfterRename() {
 }
 
 // ---------------------------------------------------------------- scripted run
+
+// What an earlier run left in the folder (its settings, its stand-ins for the
+// agents' folders) would be taken for how things stand, so a folder one has
+// been in is started afresh. Only such a folder, which the mark says: before
+// the first run there may be settings put in it for the run. The port stays,
+// since changing it is how a run that found its port taken is put right.
+function startAfresh() {
+  const mark = path.join(SMOKE, 'scripted-run');
+  if (fs.existsSync(mark)) {
+    const { port } = readJson(CONFIG_PATH) || {};
+    for (const dir of [DATA_DIR, CLAUDE_DIR, CODEX_DIR]) fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
+    if (port) writeJson(CONFIG_PATH, { port });
+  }
+  fs.mkdirSync(SMOKE, { recursive: true });
+  fs.writeFileSync(mark, 'A scripted run of Telltale has been here. The next one starts this folder afresh.\n');
+}
 
 function runSmoke() {
   require('./lib/smoke')({
@@ -4486,6 +4521,9 @@ if (!app.requestSingleInstanceLock()) {
 } else {
   app.on('second-instance', openPanel);
 
+  // (with the lock held, no other run has these folders)
+  if (SMOKE) startAfresh();
+
   // (nor Ctrl+R, Ctrl+W and the rest: neverZoomed)
   Menu.setApplicationMenu(null);
 
@@ -4542,7 +4580,7 @@ if (!app.requestSingleInstanceLock()) {
       if (hooksInstalled() && !hooksComplete()) installHooks(false);
       // the status line goes wherever the hooks are, unless it has been turned
       // off (and if taking it out failed last time, this is the next try)
-      if (config.statusLine && hooksInstalled()) statusLineSettled = installStatusLine();
+      if (config.statusLine && hooksInstalled()) installStatusLine();
       else if (!config.statusLine && statusLineInstalled()) removeStatusLine();
     }
     if (agentOn('codex') && codexHookInstalled()) {
