@@ -183,9 +183,18 @@ td {
 }
 .plan,
 .limit .label,
+.limit .label .of,
 .limit .pace {
   overflow: hidden;
   text-overflow: ellipsis;
+}
+/* (a further limit's window stays in sight, however long the model's name) */
+.limit .label {
+  display: flex;
+}
+.limit .label .window {
+  flex: none;
+  white-space: pre;
 }
 .limit {
   height: 22px;

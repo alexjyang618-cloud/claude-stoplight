@@ -160,6 +160,28 @@
     return bar.label;
   }
 
+  // The names of one agent's limits, as they are shown. A further limit may
+  // have two windows, and both go by the model's name: where two would read
+  // alike, each is said with its window (its title, lib/codex-usage.js).
+  function limitNames(bars) {
+    const names = (bars || []).map(limitName);
+    return names.map((name, i) => {
+      const alike = names.indexOf(name) !== names.lastIndexOf(name);
+      return (alike && bars[i].title) || name;
+    });
+  }
+
+  // A limit as it is named in a sentence, where the panel's column of names is
+  // not there to say what "5 hours" are: "5-hour limit", "week", and one
+  // model's by the model, "Fable week". `lim` has its name as shown. A model's
+  // name keeps its capital wherever it stands.
+  function limitSpoken(lim) {
+    if (lim.key === 'model') return `${lim.label} week`;
+    if (lim.key === 'session' && lim.label === '5h') return '5-hour limit';
+    if (isFurther(lim.key)) return lim.name;
+    return `${lim.name.charAt(0).toLowerCase()}${lim.name.slice(1)}`;
+  }
+
   // Which limit the lamp's ring shows is the user's to choose (Settings, Plan
   // usage): AUTO, the one that binds first, or one limit by name, written
   // "<agent>:<key>" ("claude:weekly").
@@ -198,7 +220,8 @@
         return i < 0 ? USUAL.length : i;
       };
       bars.sort((a, b) => rank(a) - rank(b));
-      for (const b of bars) out.push({ value: choiceOf(agent.id, b.key), label: `${agent.name}: ${limitName(b)}` });
+      const names = limitNames(bars);
+      bars.forEach((b, i) => out.push({ value: choiceOf(agent.id, b.key), label: `${agent.name}: ${names[i]}` }));
     }
     if (isChoice(chosen) && !out.some((c) => c.value === chosen)) {
       // (a further limit's key has a colon of its own: the agent ends at the first)
@@ -218,5 +241,5 @@
     return (list || []).find((r) => r && choiceOf(r.provider, r.key) === choice) || null;
   }
 
-  return { WINDOW_MS, TOLERANCE, NEAR, AUTO, of, tone, holders, tightest, reddest, limitName, isChoice, choices, chosen };
+  return { WINDOW_MS, TOLERANCE, NEAR, AUTO, of, tone, holders, tightest, reddest, limitName, limitNames, limitSpoken, isChoice, choices, chosen };
 });

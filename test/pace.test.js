@@ -322,3 +322,20 @@ test('every limit there is to choose for the ring is one that can be kept', () =
   const lost = Pace.choices({ agents, providers: [], chosen: 'codex:gpt_spark:weekly' });
   assert.deepEqual(lost[lost.length - 1], { value: 'codex:gpt_spark:weekly', label: 'Codex: gpt spark, Week (no figures now)' });
 });
+
+test("a further limit's two windows are told apart by name", () => {
+  const bars = plan();
+  assert.deepEqual(Pace.limitNames(bars), ['5 hours', 'Week', 'GPT 5.3 Co 5h', 'GPT 5.3 Co Week']);
+  // one with no other to be taken for goes by its name alone
+  assert.deepEqual(Pace.limitNames(bars.slice(0, 3)), ['5 hours', 'Week', 'GPT 5.3 Co']);
+  const list = Pace.choices({ agents: [{ id: 'codex', name: 'Codex' }], providers: [{ id: 'codex', bars }] });
+  assert.deepEqual(list.slice(1).map((c) => c.label), ['Codex: 5 hours', 'Codex: Week', 'Codex: GPT 5.3 Co 5h', 'Codex: GPT 5.3 Co Week']);
+});
+
+test("a limit named in a sentence keeps a model's capital", () => {
+  assert.equal(Pace.limitSpoken({ key: 'session', label: '5h', name: '5 hours' }), '5-hour limit');
+  assert.equal(Pace.limitSpoken({ key: 'weekly', label: 'Week', name: 'Week' }), 'week');
+  assert.equal(Pace.limitSpoken({ key: 'model', label: 'Fable', name: 'Week \u00b7 Fable' }), 'Fable week');
+  assert.equal(Pace.limitSpoken({ key: 'spend', label: 'Spend', name: 'Spend' }), 'spend');
+  assert.equal(Pace.limitSpoken({ key: 'gpt_spark:weekly', label: 'GPT 5.3 Co', name: 'GPT 5.3 Co Week' }), 'GPT 5.3 Co Week');
+});

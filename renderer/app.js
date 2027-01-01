@@ -205,15 +205,6 @@ function summary() {
   return { since: null };
 }
 
-// A limit as it is named in a sentence, where the panel's column of names is
-// not there to say what "5 hours" are: "5-hour limit", "week", and one
-// model's by the model, "Fable week".
-function limitSpoken(lim) {
-  if (lim.key === 'model') return `${lim.label} week`;
-  if (lim.key === 'session' && lim.label === '5h') return '5-hour limit';
-  return lower(lim.name);
-}
-
 // And as it is named beside the lamp: with whose it is first, when two agents
 // are followed ("Claude week"). A model's name says whose it is by itself.
 function limitSaid(lim) {
@@ -302,24 +293,26 @@ function makeProv(id) {
 }
 
 function makeLimit() {
-  const g = { row: el('div', 'limit'), label: el('span', 'label'), track: el('span', 'track'), fill: el('span', 'fill'), tick: el('span', 'tick'), val: el('span', 'val'), pace: el('span', 'pace'), rest: el('span', 'rest') };
+  const g = { row: el('div', 'limit'), label: el('span', 'label'), of: el('span', 'of'), window: el('span', 'window'), track: el('span', 'track'), fill: el('span', 'fill'), tick: el('span', 'tick'), val: el('span', 'val'), pace: el('span', 'pace'), rest: el('span', 'rest') };
   g.row.setAttribute('role', 'meter');
   g.row.setAttribute('aria-valuemin', '0');
   g.row.setAttribute('aria-valuemax', '100');
   g.track.setAttribute('aria-hidden', 'true');
   g.track.append(g.fill, g.tick);
+  g.label.append(g.of, g.window);
   g.row.append(g.label, g.track, g.val, g.pace, g.rest);
   return g;
 }
 
 // what a limit is called (pace.js, which the settings' list of them shares)
-const { limitName } = Pace;
+const { limitName, limitSpoken } = Pace;
 
 // Each figure of one agent as it stands now, for the panel, the plate and the
 // lamp's ring.
 function readings(bars, now) {
   // which of them wait for another that is reached (pace.js: holders)
   const by = Pace.holders(bars, now);
+  const names = Pace.limitNames(bars);
   return (bars || []).map((b, i) => {
     // (by its name, as it is said in the middle of a sentence: "week")
     const held = by[i] >= 0 ? lower(limitName(bars[by[i]])) : '';
@@ -331,7 +324,10 @@ function readings(bars, now) {
     return {
       key: b.key,
       label: b.label,
-      name: limitName(b),
+      name: names[i],
+      // (a further limit's name may be followed by its window, which the
+      // panel's column keeps in sight when the name is cut short)
+      window: names[i] === limitName(b) ? '' : names[i].slice(limitName(b).length),
       title: b.title || limitName(b), // (in full, where there is room for it)
       percent,
       resetsAt: rolled ? null : b.resetsAt,
@@ -463,7 +459,8 @@ function renderUsage(now) {
       const g = v.limits[j];
       const w = forecast(r, now);
       setClass(g.row, classes('limit', r.stale && 'stale', !r.begun && 'inactive', r.held && 'held', r.percent >= 100 && !r.held && 'reached'));
-      setText(g.label, r.name);
+      setText(g.of, r.name.slice(0, r.name.length - r.window.length));
+      setText(g.window, r.window);
       setText(g.val, `${r.percent}%`);
       setText(g.pace, w.text);
       setClass(g.pace, classes('pace', w.cls));
