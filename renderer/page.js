@@ -12,8 +12,38 @@
 
   // The sessions the lamp's spoken label names: those that make it what it is.
   // (One that stopped on an error keeps the error once it has been looked at,
-  // and is then as ready as any other.)
-  const lampNames = (lamp, sessions) => sessions.filter((s) => (lamp === 'failed' ? lightOf(s) === 'failed' : s.state === lamp)).map((s) => s.label);
+  // and is then as ready as any other.) One that runs in the cloud is said to.
+  const lampNames = (lamp, sessions) => sessions.filter((s) => (lamp === 'failed' ? lightOf(s) === 'failed' : s.state === lamp)).map((s) => (s.cloud ? `${s.label} (in the cloud)` : s.label));
+
+  // A session that runs in the cloud (lib/cloud.js) is on its maker's servers
+  // and not on this computer, and `cloud` says where it works there; every
+  // other session has none. It has no call, folder or prompt to speak of, and
+  // can be answered only on its own page.
+
+  // Where it is, in words.
+  const whereCloud = (cloud) => (cloud && cloud.repo ? `In the cloud \u00b7 ${cloud.repo}` : 'In the cloud');
+
+  // What its row is about when it asks nothing: what its service says it is
+  // doing, or what it ended with when it stopped, and failing that where it is.
+  function cloudAbout(s) {
+    if (s.state === 'working') return s.subject || 'Working in the cloud';
+    return (s.failure && s.said) || whereCloud(s.cloud);
+  }
+
+  // Whose a session is, as its plate has it. `name` is its agent's.
+  const whoseSaid = (name, s) => (s.cloud ? `${name} \u00b7 in the cloud` : name);
+
+  // And as its mark is labelled for a screen reader: whose it is where there is
+  // more than one agent to tell apart (`many`), and that it is in the cloud;
+  // '' when there is neither to say.
+  const whoseSpoken = (name, s, many) => (s.cloud ? (many ? `${name}, in the cloud` : 'In the cloud') : many ? name : '');
+
+  // What its row's spoken label adds after its name, given what the row says it
+  // is about: nothing where that has said it already.
+  const cloudSpoken = (s, about) => (s.cloud && !/^(In|Working in) the cloud\b/.test(about) ? 'in the cloud' : '');
+
+  // What a click on it does, as its plate says.
+  const cloudOpens = (s) => (s.wait ? 'Answer it on its page: a click opens it in the browser.' : 'A click opens it in the browser.');
 
   // A folder as it is said: the user's own folder is written ~, so a path on
   // show says no more about them than it must. (C:\Users\name\dev\x is
@@ -90,5 +120,5 @@
     return most > 0 && next.length ? Math.max(0, Math.min(...next) - most) : 0;
   }
 
-  return { SEEN_MS, lightOf, lampNames, tildePath, look, rowOrder, reveal, endSpace };
+  return { SEEN_MS, lightOf, lampNames, whereCloud, cloudAbout, whoseSaid, whoseSpoken, cloudSpoken, cloudOpens, tildePath, look, rowOrder, reveal, endSpace };
 });

@@ -147,6 +147,8 @@ function words(s) {
     if (s.wait.kind === 'question') return { doing: `Question${who}`, ask: s.wait.subject };
     return { doing: `${s.wait.tool ? `Allow ${s.wait.tool}?` : 'Needs your permission'}${who}`, ask: s.wait.subject };
   }
+  // one in the cloud has no call or prompt to show (renderer/page.js)
+  if (s.cloud) return { doing: Page.cloudAbout(s) };
   // (in the middle of a turn, or asked for between two)
   if (s.compacting) return { doing: 'Compacting the conversation' };
   // (one line of it, and nothing when it is not known: the plate has the rest)
@@ -682,11 +684,13 @@ function renderList(now) {
     // one that is waiting on the user has what it asks under it
     setClass(r.row, classes('row', `is-${state}`, s.wait && 'asks', s.unread && 'unread', isHot(id) && 'hot'));
     setAttr(r.row, 'aria-description', 'Delete hides it from the list');
-    setClass(r.dot, classes('dot', isSquare(s.provider) && 'sq'));
-    // (whose it is, which is the mark's shape, in words: with one agent followed there is nothing to tell apart)
-    if ((data.agents || []).length > 1) {
+    setClass(r.dot, classes('dot', isSquare(s.provider) && 'sq', s.cloud && 'cloud'));
+    // (whose it is and where, which is the mark's shape and whether it is hollow, in words:
+    // with one agent followed there is nothing to tell apart by shape)
+    const whose = Page.whoseSpoken(agentName(s.provider), s, (data.agents || []).length > 1);
+    if (whose) {
       r.dot.setAttribute('role', 'img');
-      r.dot.setAttribute('aria-label', agentName(s.provider));
+      r.dot.setAttribute('aria-label', whose);
     } else {
       r.dot.removeAttribute('role');
       r.dot.removeAttribute('aria-label');
@@ -699,7 +703,7 @@ function renderList(now) {
     // In words, all of it, always: under the pointer or the keyboard the end of
     // the row gives way to "Hide", and what it said must not go with it.
     const stands = r.time.textContent;
-    setAttr(r.row, 'aria-label', [s.label, `${stands.charAt(0).toLowerCase()}${stands.slice(1)}`, r.doing.textContent, w.ask, r.count.textContent].filter(Boolean).join(', '));
+    setAttr(r.row, 'aria-label', [s.label, Page.cloudSpoken(s, r.doing.textContent), `${stands.charAt(0).toLowerCase()}${stands.slice(1)}`, r.doing.textContent, w.ask, r.count.textContent].filter(Boolean).join(', '));
     r.ask.hidden = !ask;
     setText(r.ask, ask);
     // it can be answered here, if all of it can be read here
@@ -959,9 +963,12 @@ function sessionPlate(s, now) {
       // (its name and its branch are what tell it from the next: both are
       // read to their end, on a second line when one is not enough)
       head(s.label, stateSaid(s, now), 'strong wraps'),
-      el('div', 'note one', [agentName(s.provider), c && c.model].filter(Boolean).join(' \u00b7 ')),
+      el('div', 'note one', [Page.whoseSaid(agentName(s.provider), s), c && c.model].filter(Boolean).join(' \u00b7 ')),
       s.cwd && el('div', 'note two', folderLine(s.cwd)),
-      s.branch && el('div', 'note two', `Branch ${s.branch}`)
+      s.branch && el('div', 'note two', `Branch ${s.branch}`),
+      // one in the cloud works on a repository and a branch there, and in no folder here
+      s.cloud && s.cloud.repo && el('div', 'note two', s.cloud.repo.replace(/\//g, '/\u200b')),
+      s.cloud && s.cloud.branch && el('div', 'note two', `Branch ${s.cloud.branch}`)
     ),
   ];
   if (s.wait) {
@@ -974,9 +981,11 @@ function sessionPlate(s, now) {
     list.push(
       part(
         head(words(s).doing),
+        // (there are no buttons for one in the cloud: where to answer it comes first)
+        s.cloud && el('div', 'note', Page.cloudOpens(s)),
         // (why a request has no buttons comes first: the rest may run to pages)
         s.wait.more && el('div', 'note', 'Too long to show in full. Answer it in its own window.'),
-        !s.wait.ask && !s.wait.more && s.wait.kind === 'permission' && s.provider === 'codex' && el('div', 'note', 'Codex is asking in its own window.'),
+        !s.cloud && !s.wait.ask && !s.wait.more && s.wait.kind === 'permission' && s.provider === 'codex' && el('div', 'note', 'Codex is asking in its own window.'),
         full && el('div', 'whole', unbroken(full))
       )
     );
@@ -984,9 +993,11 @@ function sessionPlate(s, now) {
   // what it was asked, and how it answered: what tells one session from the
   // next (and one that is asking was asked something too)
   if (s.asked) list.push(part(head('You asked'), el('div', 'full', s.asked)));
-  if (!s.wait && s.said && s.state === 'ready' && !s.failure) list.push(part(head(`${agentName(s.provider)} said`, s.turnMs >= MIN ? `after ${fmtDur(s.turnMs)}` : ''), el('div', 'full', s.said)));
+  // (one in the cloud that stopped may still have said what it came to)
+  if (!s.wait && s.said && s.state === 'ready' && (!s.failure || s.cloud)) list.push(part(head(`${agentName(s.provider)} said`, s.turnMs >= MIN ? `after ${fmtDur(s.turnMs)}` : ''), el('div', 'full', s.said)));
   // Why it stopped, as a sentence. (That it did, and when, is at the top.)
-  if (!s.wait && s.failure) list.push(part(el('div', 'full', `${upper(String(s.failure))}${/[.!?]$/.test(s.failure) ? '' : '.'}`)));
+  // (in the cloud no reason is given, only that it stopped, which the top has)
+  if (!s.wait && s.failure && !(s.cloud && s.failure === 'stopped')) list.push(part(el('div', 'full', `${upper(String(s.failure))}${/[.!?]$/.test(s.failure) ? '' : '.'}`)));
   // the call it is on, in full, and how long that has taken (one that has ended is not running)
   if (!s.wait && s.state === 'working' && !s.compacting && s.tool && s.toolSince && !(s.stopped && s.agents.length)) {
     list.push(part(head('Running now', fmtDur(now - s.toolSince)), el('div', 'whole', unbroken(call(s.tool, s.full || s.subject)))));
@@ -1010,6 +1021,7 @@ function sessionPlate(s, now) {
   if (Number.isFinite(s.cost) && s.cost > 0) about.push(['Cost', fmtUsd(s.cost)]);
   if (s.added || s.removed) about.push(['Lines', `+${s.added || 0} \u2212${s.removed || 0}`]);
   if (about.length) list.push(part(table('about', about)));
+  if (s.cloud && !s.wait) list.push(part(el('div', 'note', Page.cloudOpens(s))));
   return list;
 }
 
@@ -1447,7 +1459,7 @@ const { lightOf } = Page; // what a session's light says
 
 function renderLights() {
   const list = data.sessions.slice(0, G.LIGHTS_MAX);
-  const key = list.map((s) => `${isSquare(s.provider) ? 's' : 'r'}:${lightOf(s)}`).join();
+  const key = list.map((s) => `${isSquare(s.provider) ? 's' : 'r'}${s.cloud ? 'c' : ''}:${lightOf(s)}`).join();
   if (key === lightsKey) return;
   lightsKey = key;
   const places = G.lights(list.length);
@@ -1456,9 +1468,14 @@ function renderLights() {
       const { x, y, r } = places[i];
       // a square as heavy to the eye as the round light it stands beside
       const half = isSquare(s.provider) ? r * 0.9 : r;
+      // one in the cloud is drawn hollow, as its mark is: its line lies inside
+      // where the light's edge would be, so it is no larger than the rest
+      const line = s.cloud ? G.hollow(r) : 0;
+      const side = half - line / 2;
       const e = document.createElementNS(SVG, 'rect');
-      for (const [name, value] of Object.entries({ x: x - half, y: y - half, width: 2 * half, height: 2 * half, rx: isSquare(s.provider) ? r * 0.34 : half })) e.setAttribute(name, value.toFixed(2));
-      e.setAttribute('class', `light is-${lightOf(s)}`);
+      for (const [name, value] of Object.entries({ x: x - side, y: y - side, width: 2 * side, height: 2 * side, rx: isSquare(s.provider) ? r * 0.34 - line / 4 : side })) e.setAttribute(name, value.toFixed(2));
+      if (line) e.setAttribute('stroke-width', line.toFixed(2));
+      e.setAttribute('class', classes('light', `is-${lightOf(s)}`, s.cloud && 'cloud'));
       return e;
     })
   );

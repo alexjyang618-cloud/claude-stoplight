@@ -87,3 +87,37 @@ test('a list can rest at its end with a whole row at its top', () => {
   // a last row taller than the room is read to its end as it is
   assert.equal(Page.endSpace(laid(28, 121), 56), 0);
 });
+
+const cloud = (more) => session('c', Object.assign({ cloud: { repo: 'sam/api', branch: 'fix' }, subject: null, said: null }, more));
+
+test('a cloud session asking nothing is about what its service says of it, and failing that where it is', () => {
+  assert.equal(Page.cloudAbout(cloud({ state: 'working', subject: 'Running the tests' })), 'Running the tests');
+  assert.equal(Page.cloudAbout(cloud({ state: 'working' })), 'Working in the cloud');
+  // finished, it is where it is: what it said is on its plate
+  assert.equal(Page.cloudAbout(cloud({ said: 'All done.' })), 'In the cloud \u00b7 sam/api');
+  assert.equal(Page.cloudAbout(cloud({ cloud: { repo: null, branch: 'fix' } })), 'In the cloud');
+  // one that stopped is about what it came to, when it says
+  assert.equal(Page.cloudAbout(cloud({ failure: 'stopped', said: 'The build broke.' })), 'The build broke.');
+  assert.equal(Page.cloudAbout(cloud({ failure: 'stopped' })), 'In the cloud \u00b7 sam/api');
+});
+
+test('that a session is in the cloud is said wherever whose it is is said, and only once on a row', () => {
+  const here = session('h', { cloud: null });
+  assert.equal(Page.whoseSaid('Codex', cloud()), 'Codex \u00b7 in the cloud');
+  assert.equal(Page.whoseSaid('Codex', here), 'Codex');
+  assert.equal(Page.whoseSpoken('Claude', cloud(), true), 'Claude, in the cloud');
+  assert.equal(Page.whoseSpoken('Claude', cloud(), false), 'In the cloud');
+  assert.equal(Page.whoseSpoken('Claude', here, true), 'Claude');
+  assert.equal(Page.whoseSpoken('Claude', here, false), '');
+  assert.equal(Page.cloudSpoken(cloud(), 'Running the tests'), 'in the cloud');
+  assert.equal(Page.cloudSpoken(cloud(), 'Question'), 'in the cloud');
+  assert.equal(Page.cloudSpoken(cloud(), 'In the cloud \u00b7 sam/api'), '');
+  assert.equal(Page.cloudSpoken(cloud(), 'Working in the cloud'), '');
+  assert.equal(Page.cloudSpoken(here, 'Running the tests'), '');
+  assert.deepEqual(Page.lampNames('ready', [here, cloud()]), ['h', 'c (in the cloud)']);
+});
+
+test("a cloud session's plate says that a click opens it in the browser, which is where one that asks is answered", () => {
+  assert.equal(Page.cloudOpens(cloud({ wait: { kind: 'question' } })), 'Answer it on its page: a click opens it in the browser.');
+  assert.equal(Page.cloudOpens(cloud()), 'A click opens it in the browser.');
+});

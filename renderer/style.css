@@ -414,14 +414,21 @@ td {
   height: 9px;
   margin-top: 10px;
   border-radius: 50%;
-  background: var(--green);
+  color: var(--green);
+  background: currentColor;
 }
 .dot.sq {
   border-radius: 1.5px;
 }
-.is-working .dot { background: var(--amber); }
+.is-working .dot { color: var(--amber); }
 .is-permission .dot,
-.is-failed .dot { background: var(--red); }
+.is-failed .dot { color: var(--red); }
+/* One that runs in the cloud has its mark hollow, in the state's colour: it is
+   not here. (A hidden row's ring, and the unlit lamp's, are in grey.) */
+.dot.cloud {
+  background: none;
+  border: 2px solid currentColor;
+}
 
 .name {
   max-width: 120px;
@@ -763,7 +770,7 @@ td {
    Where nothing may move it is drawn at 3.5, still: see the end of this file.) */
 @keyframes breathe {
   0%, 100% { transform: scale(1); }
-  50% { transform: scale(0.636); }
+  50% { transform: scale(var(--low, 0.636)); }
 }
 /* waited on for five minutes, the housing is red: the dial is not drawn on
    it, and the light is the housing's own ink */
@@ -788,14 +795,22 @@ td {
   transition: opacity 0.12s linear 0.18s;
 }
 .light {
-  fill: var(--green);
+  color: var(--green);
+  fill: currentColor;
 }
 .light.is-working {
-  fill: var(--amber);
+  color: var(--amber);
 }
 .light.is-permission,
 .light.is-failed {
-  fill: var(--red);
+  color: var(--red);
+}
+/* (hollow, as a cloud session's mark on its row is: app.js sets how thick) */
+.light.cloud {
+  fill: none;
+  stroke: currentColor;
+  /* (breathed as deep as a full light, its line would thin away to a smudge) */
+  --low: 0.82;
 }
 
 /* A long turn has finished: a ring goes out from the lamp, once. One was
