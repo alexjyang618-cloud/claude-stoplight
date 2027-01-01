@@ -1487,6 +1487,12 @@ function cloudRows(agent, rows, { news }) {
   for (const map of [sessions, removed]) {
     for (const [id, s] of [...map]) {
       if (!s.cloud || s.provider !== agent || listed.has(id)) continue;
+      // The copy of one still held off the widget is kept for as long as it
+      // is held off: it is what the session's next row is compared with, and
+      // without it work begun in a session that had gone quiet for a day
+      // would be taken for how it stands, and run unseen. (It goes when the
+      // removal is forgotten: pruneSessions.)
+      if (map === removed && dismissed.has(id)) continue;
       forget(id);
       changed = true;
     }
