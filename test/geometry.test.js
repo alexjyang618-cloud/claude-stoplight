@@ -268,3 +268,170 @@ test('a hollow light has a line that is seen and a hole in it, however many ligh
     }
   }
 });
+
+// ------------------------------------------------------------ the division
+
+// What joins the lights, as the rings of its outline ([[x, y], ...] each), and
+// whether a point is inside a ring.
+const rings = (path) => path.split('M').filter(Boolean).map((ring) => ring.replace('Z', '').split('L').map((p) => p.split(' ').map(Number)));
+const within = (ring, x, y) => {
+  let inside = false;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const [[xi, yi], [xj, yj]] = [ring[i], ring[j]];
+    if (yi > y !== yj > y && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) inside = !inside;
+  }
+  return inside;
+};
+const inShape = (path, x, y) => rings(path).filter((ring) => within(ring, x, y)).length % 2 === 1;
+// the lights of so many sessions, that long into the division
+const bodiesAt = (n, ms) => G.lights(n).map((place) => G.daughter(place, G.LIGHT_R, G.split(ms)));
+
+test('a light is drawn as it always was: round or a rounded square, full or hollow', () => {
+  const place = { x: 12.8, y: 20, r: 3.1 };
+  assert.deepEqual(G.lightBox(place, false, false), { x: 12.8 - 3.1, y: 20 - 3.1, width: 6.2, height: 6.2, rx: 3.1, line: 0 });
+  // a square one is as heavy to the eye as the round light it stands beside
+  const half = 3.1 * 0.9;
+  assert.deepEqual(G.lightBox(place, true, false), { x: 12.8 - half, y: 20 - half, width: 2 * half, height: 2 * half, rx: 3.1 * 0.34, line: 0 });
+  // one in the cloud is hollow: its line lies inside where the light's edge would be
+  const line = G.hollow(3.1);
+  assert.deepEqual(G.lightBox(place, false, true), { x: 12.8 - (3.1 - line / 2), y: 20 - (3.1 - line / 2), width: 2 * (3.1 - line / 2), height: 2 * (3.1 - line / 2), rx: 3.1 - line / 2, line });
+  const square = G.lightBox(place, true, true);
+  assert.equal(square.width + square.line, 2 * half);
+  assert.equal(square.rx, 3.1 * 0.34 - line / 4);
+});
+
+test('as it begins to divide every light is the one light: in the middle, as large, round and full', () => {
+  const at = G.split(0);
+  assert.deepEqual(at, { out: 0, size: 0, join: 1, stem: 1, lamp: 0, tint: 0, form: 0, hole: 0 });
+  for (let n = 1; n <= G.LIGHTS_MAX; n++) {
+    for (const place of G.lights(n)) assert.deepEqual(G.daughter(place, G.LIGHT_R, at), { x: G.LAMP_R, y: G.LAMP_R, r: G.LIGHT_R });
+    // (and nothing is drawn under them: together they are that light and no more)
+    assert.equal(G.joined(bodiesAt(n, 0), at), '', `${n} lights`);
+  }
+  // whatever it is to be: a square one is round, and one in the cloud has no hole yet
+  for (const [square, cloud] of [[true, false], [false, true], [true, true]]) {
+    const box = G.lightBox({ x: 20, y: 20, r: G.LIGHT_R }, square, cloud, at.form, at.hole);
+    assert.equal(box.rx, box.width / 2);
+    assert.equal((box.width + box.line) / 2, G.LIGHT_R);
+    if (cloud) assert.equal(box.width / 2 - box.line / 2, 0, 'no hole');
+  }
+});
+
+test('when it has divided every light is in its place, as it is drawn, and nothing joins them', () => {
+  for (const ms of [G.SPLIT_MS, G.SPLIT_MS + 1, 10 * G.SPLIT_MS]) {
+    const at = G.split(ms);
+    assert.deepEqual(at, { out: 1, size: 1, join: 0, stem: 0, lamp: 1, tint: 1, form: 1, hole: 1 });
+    for (let n = 1; n <= G.LIGHTS_MAX; n++) {
+      for (const place of G.lights(n)) {
+        const now = G.daughter(place, G.LIGHT_R, at);
+        for (const side of ['x', 'y', 'r']) assert.ok(Math.abs(now[side] - place[side]) < 1e-9, `${n} lights`);
+      }
+      assert.equal(G.joined(G.lights(n), at), '', `${n} lights`);
+    }
+  }
+  // and it takes as long as the lamp's own way to where it opens
+  assert.ok(css.includes(`#root.open #lamp {\r\n  transition: right ${G.SPLIT_MS / 1000}s var(--iris),`) || css.includes(`#root.open #lamp {\n  transition: right ${G.SPLIT_MS / 1000}s var(--iris),`));
+});
+
+test('on the way every light draws straight out from the middle and only grows smaller, and each part of it only goes on', () => {
+  let last = G.split(0);
+  for (let ms = 4; ms <= G.SPLIT_MS; ms += 4) {
+    const at = G.split(ms);
+    for (const part of ['out', 'size', 'lamp', 'tint', 'form', 'hole']) assert.ok(at[part] >= last[part] && at[part] <= 1, `${part} at ${ms}`);
+    for (const part of ['join', 'stem']) assert.ok(at[part] <= last[part] && at[part] >= 0, `${part} at ${ms}`);
+    const [was, now] = [G.daughter(G.lights(5)[1], G.LIGHT_R, last), G.daughter(G.lights(5)[1], G.LIGHT_R, at)];
+    const place = G.lights(5)[1];
+    const out = (p) => Math.hypot(p.x - G.LAMP_R, p.y - G.LAMP_R);
+    assert.ok(out(now) >= out(was) && now.r <= was.r, `at ${ms}`);
+    // (straight: always on the line from the middle to its place)
+    assert.ok(Math.abs((now.x - G.LAMP_R) * (place.y - G.LAMP_R) - (now.y - G.LAMP_R) * (place.x - G.LAMP_R)) < 1e-9);
+    last = at;
+  }
+  // They are bodies of their own size before they are in their places; they
+  // part before they take their colours, since what is one body is one
+  // colour; and one in the cloud is hollow only once nothing joins it.
+  const mid = G.split(G.SPLIT_MS / 2);
+  assert.ok(mid.size > mid.out);
+  for (let ms = 0; ms <= G.SPLIT_MS; ms += 4) {
+    const at = G.split(ms);
+    if (at.tint > 0.25) assert.ok(at.join === 0, `at ${ms}`);
+    if (at.hole > 0) assert.ok(at.stem < 0.3, `at ${ms}`);
+  }
+});
+
+test('two lights that divide are one body with a waist, which narrows to a neck and then parts', () => {
+  const c = G.LAMP_R;
+  let waist = Infinity;
+  let parted = false;
+  let necked = 0;
+  for (let ms = 8; ms < G.SPLIT_MS; ms += 8) {
+    const at = G.split(ms);
+    const [a, b] = bodiesAt(2, ms);
+    const path = G.joined([a, b], at);
+    const apart = b.x - a.x - a.r - b.r > 0;
+    // how far the body reaches up from the middle, between the two: half its waist
+    let up = 0;
+    while (up < 8 && (inShape(path, c, c - up - 0.05) || Math.hypot(a.x - c, up + 0.05) < a.r)) up += 0.05;
+    if (inShape(path, c, c) || !apart) {
+      assert.ok(!parted, `joined again at ${ms}`);
+      // (one body: one outline, with no hole in it)
+      if (path) assert.equal(rings(path).length, 1, `at ${ms}`);
+      // the waist never wider than the bodies on either side of it, and never grows
+      assert.ok(up <= a.r + 0.05, `a waist of ${up} between bodies of ${a.r} at ${ms}`);
+      if (apart) {
+        assert.ok(up <= waist + 0.05, `the waist grows at ${ms}`);
+        assert.ok(up < a.r * 0.85, `a neck of ${up} at ${ms}`);
+        necked++;
+        waist = up;
+      }
+    } else parted = true;
+    // what joins them keeps inside the belt about the two: it is no fatter than they are
+    for (const ring of rings(path)) for (const [x, y] of ring) assert.ok(Math.abs(y - c) <= a.r + 0.15 && x >= a.x - a.r - 0.05 && x <= b.x + b.r + 0.05, `at ${ms}`);
+  }
+  // they are still joined for a while after they no longer touch, by a neck
+  // that comes down to a fraction of them; and they do part
+  assert.ok(necked >= 3, `${necked} frames of a neck`);
+  assert.ok(waist < G.lights(2)[0].r * 0.35, `a neck of ${waist} at the last`);
+  assert.ok(parted);
+});
+
+test('however many lights there are, they are one body while they divide, and it keeps within their own reach', () => {
+  const c = G.LAMP_R;
+  for (let n = 2; n <= G.LIGHTS_MAX; n++) {
+    for (const ms of [60, 120, 180, 220]) {
+      const at = G.split(ms);
+      const bodies = bodiesAt(n, ms);
+      const path = G.joined(bodies, at);
+      // one outline goes round all of them (whatever holes it has inside it)
+      const outer = rings(path).filter((ring) => bodies.every((b) => within(ring, b.x, b.y)));
+      assert.equal(outer.length, 1, `${n} lights at ${ms}`);
+      // (it keeps a hair inside the bodies' edges, and never reaches past the furthest of them)
+      const reach = Math.max(...bodies.map((b) => Math.hypot(b.x - c, b.y - c) + b.r));
+      for (const [x, y] of outer[0]) assert.ok(Math.hypot(x - c, y - c) <= reach, `${n} lights at ${ms}`);
+    }
+  }
+});
+
+test('a light that breathes, or is smaller than the rest, is joined as it is seen', () => {
+  // (the bodies are given as they are drawn at that moment, whatever their sizes)
+  const at = G.split(200);
+  const [a, b] = bodiesAt(2, 200);
+  const small = { ...b, r: b.r * 0.64 };
+  const path = G.joined([a, small], at);
+  assert.equal(rings(path).length, 1);
+  assert.ok(inShape(path, (a.x + small.x) / 2, G.LAMP_R));
+  for (const ring of rings(path)) for (const [x] of ring) assert.ok(x <= small.x + small.r + 0.05);
+  // and one alone has nothing to be joined to
+  assert.equal(G.joined([a], at), '');
+  assert.equal(G.joined([], at), '');
+});
+
+test('the one light is changed for the lights at once, opening and shutting, so that nothing is seen of it', () => {
+  const rule = (selector) => (new RegExp(`(?:^|\\n)${selector.replace(/[.#:()]/g, '\\$&')} \\{([^}]*)\\}`).exec(css) || [])[1] || '';
+  assert.match(rule('.open:not(.lamp-off) #light-dot'), /opacity: 0;/);
+  assert.match(rule('#lights'), /opacity: 0;/);
+  assert.match(rule('.open #lights'), /opacity: 1;/);
+  for (const selector of ['.open:not(.lamp-off) #light-dot', '#lights', '.open #lights']) assert.ok(!rule(selector).includes('transition'), selector);
+  // (what joins them is drawn as they are)
+  assert.match(css, /\.light,\s*\.join \{/);
+});

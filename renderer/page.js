@@ -10,6 +10,41 @@
   // has looked at, at work, or ready.
   const lightOf = (s) => (s.wait ? 'permission' : s.failure && s.unread ? 'failed' : s.state);
 
+  // A colour part of the way from one to another, each as [red, green, blue]:
+  // `k` is how far, from 0 to 1. (What the one light is drawn in as the red
+  // housing leaves it: app.js, drawSplit.)
+  const mix = (from, to, k) => from.map((c, i) => Math.round(c + (to[i] - c) * Math.max(0, Math.min(1, k))));
+
+  // And from one of a light's colours to another, by way of the colours
+  // between them round the wheel, not straight across it: from red to green
+  // it goes through amber, as a traffic light would, and is never the brown
+  // that red and green make mixed. (A light that comes from the one light's
+  // colour to its own.) A colour with no hue in it is mixed straight.
+  function tint(from, to, k) {
+    // a colour as where it is round the wheel (in sixths), how strong, and how light
+    const wheel = (c) => {
+      const [r, g, b] = c.map((v) => v / 255);
+      const [most, least] = [Math.max(r, g, b), Math.min(r, g, b)];
+      const span = most - least;
+      const light = (most + least) / 2;
+      const hue = !span ? 0 : most === r ? ((g - b) / span + 6) % 6 : most === g ? (b - r) / span + 2 : (r - g) / span + 4;
+      return [hue, span ? span / (1 - Math.abs(2 * light - 1)) : 0, light];
+    };
+    const [a, b] = [wheel(from), wheel(to)];
+    if (a[1] < 0.1 || b[1] < 0.1) return mix(from, to, k);
+    const far = Math.max(0, Math.min(1, k));
+    const turn = ((b[0] - a[0] + 9) % 6) - 3; // the short way round
+    const hue = (a[0] + turn * far + 6) % 6;
+    const strong = a[1] + (b[1] - a[1]) * far;
+    const light = a[2] + (b[2] - a[2]) * far;
+    const span = (1 - Math.abs(2 * light - 1)) * strong;
+    const part = (at) => {
+      const x = (at + hue) % 6;
+      return Math.round((light - span / 2 + span * Math.max(0, Math.min(1, Math.min(x, 4 - x)))) * 255);
+    };
+    return [part(2), part(0), part(4)];
+  }
+
   // The sessions the lamp's spoken label names: those that make it what it is.
   // (One that stopped on an error keeps the error once it has been looked at,
   // and is then as ready as any other.) One that runs in the cloud is said to.
@@ -120,5 +155,5 @@
     return most > 0 && next.length ? Math.max(0, Math.min(...next) - most) : 0;
   }
 
-  return { SEEN_MS, lightOf, lampNames, whereCloud, cloudAbout, whoseSaid, whoseSpoken, cloudSpoken, cloudOpens, tildePath, look, rowOrder, reveal, endSpace };
+  return { SEEN_MS, lightOf, mix, tint, lampNames, whereCloud, cloudAbout, whoseSaid, whoseSpoken, cloudSpoken, cloudOpens, tildePath, look, rowOrder, reveal, endSpace };
 });
