@@ -3364,17 +3364,20 @@ function handleStatusLine(payload) {
   // own count
   const cost = payload.cost && typeof payload.cost === 'object' ? payload.cost : null;
   const figure = (v) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : null);
+  let news = false; // (most of its runs say what the last one did)
   if (s && cost) {
     const extra = { cost: figure(cost.total_cost_usd), added: figure(cost.total_lines_added), removed: figure(cost.total_lines_removed) };
     if (JSON.stringify(extra) !== JSON.stringify(extras.get(payload.session_id))) {
       extras.set(payload.session_id, extra);
-      if (!context) pushState();
+      news = true;
     }
   }
   if (s && context) {
-    s.context = contextLib.withStatusLine(s.context, context);
-    pushState();
+    const had = s.context;
+    s.context = contextLib.withStatusLine(had, context);
+    if (s.context !== had) news = true;
   }
+  if (news) pushState();
   const readings = usageLib.fromStatusLine(payload, now);
   if (usageLib.applyStatusLine(usageState, readings, { now, fresh, activeAt: heard ? s.lastEvent : 0 })) {
     saveUsage();

@@ -81,6 +81,11 @@ test("what the status line says stands over the transcript only for as long as i
   // with no figure (before a first reply, or after compacting) it names the model and no more
   assert.deepEqual(C.withStatusLine(said, { percent: null, model: 'Fable' }), { model: 'Fable', percent: 41, tokens: null, size: 200000, exact: false });
   assert.deepEqual(C.withStatusLine(null, { percent: null, model: null }), { model: null, percent: null, tokens: null, size: null, exact: false });
+  // said again, it is no news: what there was is given back, and not a copy of it
+  assert.equal(C.withStatusLine(said, { percent: 41, model: 'Opus' }), said);
+  assert.equal(C.withStatusLine(said, { percent: 41, model: null }), said);
+  assert.notEqual(C.withStatusLine(said, { percent: 42, model: 'Opus' }), said);
+  assert.equal(C.withStatusLine(read, { percent: 20, model: null }).exact, true); // (the same figure, and now to be gone by)
   // and when nothing will say it again, the transcript's are read from then on
   assert.deepEqual(C.unpinned(said), Object.assign({}, said, { exact: false }));
   assert.equal(C.unpinned(read), read);
