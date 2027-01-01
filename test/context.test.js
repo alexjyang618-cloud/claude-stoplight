@@ -54,6 +54,57 @@ test('the last reply of a transcript says how much was sent for it', () => {
   assert.equal(C.fromTranscript('nothing here\n'), null);
 });
 
+// an open file of this text, which notes how much is asked of it
+function opened(text, mtimeMs = 1000) {
+  const bytes = Buffer.from(text);
+  const f = {
+    asked: [],
+    stat: async () => ({ size: bytes.length, mtimeMs }),
+    read: async (into, at, length, from) => {
+      f.asked.push(length);
+      return { bytesRead: bytes.copy(into, at, from, from + length) };
+    },
+  };
+  return f;
+}
+
+test('only the end of a transcript is read, and more of it where one enormous result fills that', async () => {
+  const KB = 1024;
+  const long = `${JSON.stringify({ type: 'user', message: { content: 'x'.repeat(300 * KB) } })}\n`;
+  const near = opened(`${long}${long}${reply({ input_tokens: 7 })}\n`);
+  assert.deepEqual((await C.lastReply(near)).found, { tokens: 7, model: 'Opus 5.6' });
+  assert.deepEqual(near.asked, [256 * KB]);
+  const behind = opened(`${long.repeat(3)}${reply({ input_tokens: 7 })}\n${long}`);
+  assert.equal((await C.lastReply(behind)).found.tokens, 7);
+  assert.deepEqual(behind.asked, [256 * KB, 1024 * KB]);
+  // and no further back than 4 MB
+  const far = opened(`${reply({ input_tokens: 7 })}\n${long.repeat(20)}`);
+  assert.equal((await C.lastReply(far)).found, null);
+  assert.deepEqual(far.asked, [256 * KB, 1024 * KB, 4096 * KB]);
+  // a short one is read once, whole
+  const short = opened('nothing here\n');
+  assert.equal((await C.lastReply(short)).found, null);
+  assert.deepEqual(short.asked, [13]);
+});
+
+test('a transcript that is as it was when last read is not read again', async () => {
+  const text = `${reply({ input_tokens: 7 })}\n`;
+  const last = await C.lastReply(opened(text));
+  const same = opened(text);
+  assert.equal(await C.lastReply(same, last), last);
+  assert.deepEqual(same.asked, []);
+  // added to, or written anew to the same length
+  const more = await C.lastReply(opened(`${text}${reply({ input_tokens: 9 })}\n`), last);
+  assert.equal(more.found.tokens, 9);
+  const anew = await C.lastReply(opened(`${reply({ input_tokens: 8 })}\n`, 2000), last);
+  assert.equal(anew.found.tokens, 8);
+  // nothing found is an answer too, and the dearest to come by
+  const none = await C.lastReply(opened('nothing here\n'));
+  const still = opened('nothing here\n');
+  assert.equal((await C.lastReply(still, none)).found, null);
+  assert.deepEqual(still.asked, []);
+});
+
 test('after a compaction it is not known until the next reply', () => {
   const boundary = JSON.stringify({ type: 'system', subtype: 'compact_boundary', compactMetadata: { trigger: 'auto', preTokens: 180000 } });
   const before = reply({ input_tokens: 180000 });
