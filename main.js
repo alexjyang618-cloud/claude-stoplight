@@ -338,6 +338,7 @@ function loadSessions() {
   const saved = readJson(STATE_PATH);
   dismissed = dismissLib.restore(saved && saved.dismissed, Date.now());
   ended = restoreEnded(saved && saved.ended, Date.now());
+  codexWaits = codexLib.waitsKept(saved && saved.codexWaits);
   if (saved && Array.isArray(saved.sessions)) {
     const now = Date.now();
     const back = (rows) => sessionLib.restoreAll(rows, now).filter(([, s]) => s.pid || now - s.lastEvent <= RESTORE_UNVERIFIED_MS);
@@ -381,6 +382,7 @@ function forget(id) {
   extras.delete(id);
   codexRestored.delete(id);
   codexHistory.delete(id);
+  codexWaits.delete(id);
 }
 
 // A session is over, whether it was on the widget or hidden from it: noted, to
@@ -429,7 +431,7 @@ function flushSessions() {
   // (a cloud session is not kept here: what was last known of it is in the books of its service)
   const rows = (map) => [...map].filter(([, s]) => !s.cloud).map(([id, s]) => [id, sessionLib.serialize(s)]);
   try {
-    writeJson(STATE_PATH, { sessions: rows(sessions), hidden: rows(removed), dismissed: [...dismissed], ended });
+    writeJson(STATE_PATH, { sessions: rows(sessions), hidden: rows(removed), dismissed: [...dismissed], ended, codexWaits: codexWaitsNow() });
   } catch {}
 }
 
@@ -857,7 +859,44 @@ const hereCodex = (s) => s.provider === 'codex' && !s.cloud;
 // sessions first met in what was read as history: what ended then is not news
 const codexHistory = new Set();
 const codexRestored = new Map(); // session id -> { unreadAt, lastEvent } as it was remembered, while its history is read
+// thread id -> what was kept of a request for permission it had up when the
+// widget was last shut (lib/codex-sessions.js: waitKept), until it is found
+let codexWaits = new Map();
 let codexPushTimer = null;
+
+// The requests that are up now, to be kept over a restart: those kept from the
+// last one whose threads have not been found yet (once the locks have been
+// looked at, a thread not found is not open), and those of the threads being
+// followed that their sessions show as waiting. (One that Codex's own reviewer
+// is still looking at is not shown, and not kept.)
+function codexWaitsNow() {
+  const list = looked.codex ? [] : [...codexWaits];
+  for (const t of codexWatch.threads()) {
+    const s = sessions.get(t.session) || removed.get(t.session);
+    const who = s && codexLib.isAgent(t.f) ? s.agents.get(t.thread) : s;
+    const kept = who && who.wait ? codexLib.waitKept(t.f, who.wait.since) : null;
+    if (kept) list.push([t.thread, kept]);
+  }
+  return list;
+}
+
+// A thread has been found whose request was up when the widget was last shut.
+// Codex's hook does not say so again: if its history shows the request still
+// unanswered, it is waited for as it was, to be answered in Codex's own window.
+function codexAskedStill(t) {
+  const kept = codexWaits.get(t.thread);
+  if (!codexWaits.delete(t.thread)) return;
+  const still = codexLib.askedStill(t.f, kept);
+  if (!still) return;
+  const known = sessions.get(t.session) || removed.get(t.session);
+  const last = known ? known.lastEvent : 0;
+  livenessLog(`codex: ${t.thread.slice(0, 8)} is still asking leave for ${still[1].tool_name}, as it was when the widget was shut`);
+  applyCodex(t.session, still[0], still[1], Math.min(kept.since, Date.now()), null, true);
+  // (it has been waiting since it asked, and was last heard from when it was)
+  const s = sessions.get(t.session) || removed.get(t.session);
+  if (s) s.lastEvent = Math.max(s.lastEvent, last);
+  watchCodexWaits();
+}
 
 // (a file is read many lines at a time: the page is told once)
 function codexChanged() {
@@ -979,6 +1018,7 @@ function codexTook(t, out, rec, { replay }) {
 // A thread is being followed from here on.
 function codexFound(t) {
   livenessLog(`codex: following ${t.thread.slice(0, 8)}${codexLib.isAgent(t.f) ? ' (a subagent)' : ''}`);
+  codexAskedStill(t);
   if (!codexLib.isSession(t.f)) return;
   const s = sessions.get(t.thread) || removed.get(t.thread);
   if (!s) return;
@@ -1124,6 +1164,9 @@ function followCodex() {
   }
   codexStarted = on;
   if (on) {
+    // (one that was asking for leave when the widget was shut may have been
+    // asking ever since: it is looked at again however long ago that was)
+    codexWatch.expect([...codexWaits.keys(), ...theirs().filter((id) => (sessions.get(id) || removed.get(id)).state === 'permission')]);
     codexWatch.start();
     return;
   }

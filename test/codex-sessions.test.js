@@ -517,3 +517,85 @@ test('a remembered session whose history is read again is as it was left, unless
   // and one that was not remembered at all keeps what its history left it
   assert.equal(codex.markAfterHistory(ended, null), ended);
 });
+
+// A wait for permission is known only from the hook, which is not run again:
+// what is kept of it over a restart says whether it is still up once the
+// thread's history has been read again.
+function shutWhileAsked(calls, hook, then = []) {
+  const p = asking(calls, hook, null);
+  const kept = codex.waitsKept([['thread-1', codex.waitKept(p.f, T + 2 * SEC)]]).get('thread-1');
+  // the widget is shut, and started again: the session as it was saved, and the file read over
+  const q = player();
+  q.s = sessions.restore(JSON.parse(JSON.stringify(sessions.serialize(p.s))), T + 5 * MIN);
+  q.take(meta());
+  q.take(start(T));
+  calls.forEach((c, i) => q.take(call(T + SEC + i, ...c)));
+  then.forEach((rec) => q.take(rec));
+  return { q, kept };
+}
+
+test('a request still unanswered when the widget is started again is still waited for', () => {
+  const { q, kept } = shutWhileAsked([['a', 'Shell', 'npm publish', { full: 'npm publish --tag next' }], ['b', 'Shell', 'git status']], bash('npm publish'));
+  // (nothing of what it was for is kept: the file says that again)
+  assert.deepEqual(kept, { turn: 't1', calls: ['a'], open: ['a', 'b'], tool: 'Shell', since: T + 2 * SEC });
+  // read over, the history alone says only that it is at work
+  assert.equal(q.s.state, 'working');
+  const still = codex.askedStill(q.f, kept);
+  q.apply([still], kept.since);
+  assert.equal(q.s.state, 'permission');
+  const w = q.view().wait;
+  assert.deepEqual([w.kind, w.tool, w.subject, w.full, w.ask, w.more], ['permission', 'Shell', 'npm publish', 'npm publish --tag next', null, false]);
+  assert.equal(q.s.since, T + 2 * SEC);
+  // and it is over as it would have been: at that call's result, and no other's
+  q.take(result(T + 6 * MIN, 'b'));
+  assert.equal(q.s.state, 'permission');
+  q.take(result(T + 7 * MIN, 'a'));
+  assert.equal(q.s.state, 'working');
+  assert.equal(q.f.awaited, null);
+});
+
+test('one answered while the widget was shut is not put back', () => {
+  // the call has its result, and the turn has gone on to another
+  const ran = shutWhileAsked([['a', 'Shell', 'npm publish']], bash('npm publish'), [result(T + MIN, 'a'), call(T + 2 * MIN, 'c', 'Shell', 'npm run build')]);
+  assert.equal(codex.askedStill(ran.q.f, ran.kept), null);
+  assert.equal(ran.q.f.awaited, null);
+  // the turn has ended, or another has begun
+  const ended = shutWhileAsked([['a', 'Shell', 'npm publish']], bash('npm publish'), [end(T + MIN)]);
+  assert.equal(codex.askedStill(ended.q.f, ended.kept), null);
+  const next = shutWhileAsked([['a', 'Shell', 'npm publish']], bash('npm publish'), [start(T + MIN, 't2'), call(T + MIN, 'a', 'Shell', 'npm publish')]);
+  assert.equal(codex.askedStill(next.q.f, next.kept), null);
+  // and nothing was kept, or what was kept cannot be read
+  assert.equal(codex.askedStill(ran.q.f, undefined), null);
+  assert.equal(codex.waitKept(ran.q.f, T), null);
+  assert.deepEqual([...codex.waitsKept([['thread-1', { turn: 't1' }], ['thread-2', null], 'x', ['thread-3', { turn: 't1', calls: ['a', 7], open: [], tool: 'Shell', since: T }]])], [['thread-3', { turn: 't1', calls: ['a'], open: [], tool: 'Shell', since: T }]]);
+  assert.equal(codex.waitsKept(null).size, 0);
+});
+
+test('where it was not known which call was asked about, it is waited for while one that was open then still is', () => {
+  const calls = [['a', 'Shell', null, { full: 'tools.exec_command({cmd:`npm ${what}`})' }], ['b', 'Shell', 'git status']];
+  const { q, kept } = shutWhileAsked(calls, bash('npm publish'), [result(T + MIN, 'b')]);
+  assert.deepEqual([kept.calls, kept.open], [[], ['a', 'b']]);
+  q.apply([codex.askedStill(q.f, kept)], kept.since);
+  // (the one of them still open is what there is to read of it)
+  assert.deepEqual([q.s.state, q.view().wait.tool, q.view().wait.full, q.f.awaited.calls.size], ['permission', 'Shell', 'tools.exec_command({cmd:`npm ${what}`})', 0]);
+  q.take(result(T + 6 * MIN, 'a'));
+  assert.equal(q.s.state, 'working');
+  // with every one of them come back, it was answered
+  const done = shutWhileAsked(calls, bash('npm publish'), [result(T + MIN, 'b'), result(T + MIN, 'a'), call(T + 2 * MIN, 'c', 'Shell', 'npm test')]);
+  assert.equal(codex.askedStill(done.q.f, done.kept), null);
+});
+
+test("a subagent's request is put back as its own, and one that has yielded lets the turn's other calls be told", () => {
+  const f = codex.follower('thread-9');
+  const child = meta({ id: 'thread-9', session: 'thread-1', source: 'subagent', sub: { parent: 'thread-1', kind: 'spawn', role: 'explorer', name: 'Ada' } });
+  for (const rec of [child, start(T, 's1'), call(T + SEC, 'k1', 'Shell', 'npm publish')]) codex.take(f, rec);
+  codex.asked(f, bash('npm publish'));
+  codex.take(f, Object.assign(result(T + 30 * SEC, 'k1'), { running: true, cell: '1' }));
+  const kept = codex.waitKept(f, T + 2 * SEC);
+  const g = codex.follower('thread-9');
+  for (const rec of [child, start(T, 's1'), call(T + SEC, 'k1', 'Shell', 'npm publish'), Object.assign(result(T + 30 * SEC, 'k1'), { running: true, cell: '1' })]) codex.take(g, rec);
+  const [name, payload] = codex.askedStill(g, kept);
+  assert.deepEqual([name, payload.agent_id, payload.agent_type, payload.tool_name], ['PermissionRequest', 'thread-9', 'explorer', 'Shell']);
+  assert.equal(g.awaited.yielded, true);
+  assert.equal(codex.take(g, call(T + MIN, 'k2', 'Shell', 'git status')).events[0][0], 'PreToolUse');
+});

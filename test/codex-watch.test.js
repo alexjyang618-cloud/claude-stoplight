@@ -526,3 +526,24 @@ test('a thread being followed is followed again after a reset, however long it h
   await h.w.sync();
   assert.equal(h.w.thread(A), null);
 });
+
+test('a thread that is expected is followed however long it has been quiet', async () => {
+  const h = home();
+  const long = NOW - 30 * 86400000;
+  for (const id of [A, B]) {
+    h.write(id, meta(id, {}, long) + started(long) + called(long + 1000, 'c1', 'npm publish'));
+    h.lock(id);
+  }
+  // (as one is that was asking for leave when the widget was last shut)
+  h.w.expect([A.toUpperCase(), 7]);
+  await h.w.sync();
+  assert.deepEqual(h.take().filter((e) => e[0] === 'found'), [['found', A]]);
+  assert.equal(h.w.thread(A).f.turn, 't1');
+  assert.equal(h.w.thread(B), null);
+  // and only the once: closed, and opened again, it is a thread like any other
+  h.lock(A, false);
+  await h.w.sync();
+  h.lock(A);
+  await h.w.sync();
+  assert.equal(h.w.thread(A), null);
+});
