@@ -245,6 +245,19 @@ test('a prompt put away with Esc as soon as it came is over too, once the status
   assert.equal(registry.dialog(b, idle, T0 + MIN), null);
 });
 
+test('a wait answered from the panel is not begun again by a status written before the answer', () => {
+  const s = heard('working', T0 - MIN);
+  sessions.onEvent(s, 'PermissionRequest', { session_id: 'x', tool_name: 'Bash', tool_input: { command: 'npm publish' } }, T0, 'q1');
+  sessions.answered(s, 'q1', T0 + 5 * SEC);
+  // the list still has it as it was while the prompt was up
+  assert.equal(registry.dialog(s, waitingFor('permission prompt', T0 + 200), T0 + 5300), null);
+  assert.equal(s.state, 'working');
+  // what is asked after the answer is another
+  const fix = registry.dialog(s, waitingFor('input needed', T0 + 6 * SEC), T0 + 7 * SEC);
+  sessions.correct(s, fix, T0 + 7 * SEC);
+  assert.deepEqual([...state(s), s.wait.kind], ['permission', T0 + 6 * SEC, 'question']);
+});
+
 test('a status ends only the waits that began before it was written', () => {
   const ask = (s, at, ask, extra) => sessions.onEvent(s, 'PermissionRequest', Object.assign({ session_id: 'x', tool_name: 'Bash', tool_input: { command: ask } }, extra), at, ask).session;
   const agent = { agent_id: 'a1', agent_type: 'Explore' };
