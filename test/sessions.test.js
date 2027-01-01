@@ -496,6 +496,65 @@ test('requests made together are shown one after the other, the first first', ()
   assert.deepEqual([p.lamp(), S.openAsks(p.s)], ['working', []]);
 });
 
+test('a request that can only be answered in its own window stays up when another call asks after it', () => {
+  const fetch = { tool_name: 'WebFetch', tool_input: { url: 'https://two.example/' } };
+  for (const who of [{}, agent('a1')]) {
+    const by = (payload) => Object.assign({}, payload, who);
+    const p = play();
+    p.at(0, 'UserPromptSubmit');
+    // the first is too long to be read here, so it has no buttons; the second has them
+    p.s = asked(p.s, 1, by(bash('y'.repeat(5000))), 'q1');
+    p.s = asked(p.s, 1.1, by(bash('npm test')), 'q2');
+    assert.deepEqual([p.view().wait.ask, p.view().wait.more, S.openAsks(p.s)], [null, true, ['q2']]);
+    // the second is answered, and Claude is still waiting for the first
+    S.answered(p.s, 'q2', T0 + 5 * SEC);
+    assert.deepEqual([p.lamp(), p.view().wait.more, S.openAsks(p.s)], ['permission', true, []]);
+    p.at(9, 'PostToolUse', by(bash('y'.repeat(5000))));
+    assert.equal(p.lamp(), 'working');
+    // with none to be answered here, each is over at its own result, whichever comes first
+    p.at(20, 'PermissionRequest', by(bash('one')));
+    p.at(20.1, 'PermissionRequest', by(fetch));
+    p.at(25, 'PostToolUse', by(fetch));
+    assert.deepEqual([p.lamp(), p.view().wait.subject], ['permission', 'one']);
+    p.at(26, 'PostToolUse', by(bash('one')));
+    assert.equal(p.lamp(), 'working');
+    p.at(30, 'PermissionRequest', by(bash('one')));
+    p.at(30.1, 'PermissionRequest', by(bash('two')));
+    p.at(35, 'PostToolUse', by(bash('one')));
+    assert.deepEqual([p.lamp(), p.view().wait.subject], ['permission', 'two']);
+    p.at(36, 'PermissionDenied', by(bash('two')));
+    assert.equal(p.lamp(), 'working');
+  }
+});
+
+test('the same call asked about again is one request, and so is the one that follows a notice of it', () => {
+  const p = play();
+  p.at(0, 'UserPromptSubmit');
+  p.at(1, 'PermissionRequest', bash('npm publish'));
+  p.at(1.5, 'PermissionRequest', bash('npm publish'));
+  p.at(5, 'PostToolUse', bash('npm publish'));
+  assert.equal(p.lamp(), 'working');
+  // (two that do not say what they are about cannot be told apart)
+  p.at(10, 'PermissionRequest', { tool_name: 'mcp__shop__order' });
+  p.at(10.5, 'PermissionRequest', { tool_name: 'mcp__shop__order' });
+  p.at(15, 'PostToolUse', { tool_name: 'mcp__shop__order' });
+  assert.equal(p.lamp(), 'working');
+  p.at(20, 'PreToolUse', bash('npm publish'));
+  p.at(27, 'Notification', { notification_type: 'permission_prompt', message: 'Claude needs your permission' });
+  p.at(27.1, 'PermissionRequest', { tool_name: 'WebFetch', tool_input: { url: 'https://two.example/' } });
+  assert.equal(p.view().wait.tool, 'WebFetch');
+  p.at(30, 'PostToolUse', { tool_name: 'WebFetch', tool_input: { url: 'https://two.example/' } });
+  assert.equal(p.lamp(), 'working');
+  // Codex's are followed one at a time for each thread: there the last asked is the one
+  const shell = (tool_subject) => ({ tool_name: 'Shell', tool_subject, tool_input: { command: tool_subject } });
+  p.s = Object.assign(S.blank(T0), { provider: 'codex' });
+  p.at(40, 'UserPromptSubmit');
+  p.at(41, 'PermissionRequest', shell('one'));
+  p.at(41.1, 'PermissionRequest', shell('two'));
+  p.at(45, 'PostToolUse', { tool_name: 'Shell', tool_subject: 'two' });
+  assert.equal(p.lamp(), 'working');
+});
+
 test("a subagent's request and the session's own are answered each on its own", () => {
   const p = play();
   p.at(0, 'UserPromptSubmit');
