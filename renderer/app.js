@@ -98,18 +98,42 @@ function fmtUntil(t, now) {
   return m > 0 ? twoUnits(m) : 'now';
 }
 
+// A time or a day as the computer writes one. Finding out how it does takes
+// fifty times as long as writing by it, and an open panel with five limits on
+// it asks some twenty times a second. So each way of writing is kept once it
+// is found, for as long as the computer's language and time zone are what
+// they were, which is looked at again once a minute.
+const TIME = { hour: 'numeric', minute: '2-digit' }; // "14:20", "2:20 PM"
+const WEEKDAY = { weekday: 'short' }; // "Thu"
+const DAY = { day: 'numeric', month: 'short' }; // "12 Dec"
+const DAY_AND_TIME = { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }; // "Jan 14, 9:00 AM"
+const writers = new Map(); // one of those -> what writes by it
+let writersFor = { minute: -1, as: '' }; // when that was last looked at, and what it was
+
+function written(t, how) {
+  const minute = Math.floor(Date.now() / MIN);
+  if (minute !== writersFor.minute) {
+    const o = new Intl.DateTimeFormat([], TIME).resolvedOptions();
+    const as = [o.locale, o.timeZone, o.hourCycle, o.calendar, o.numberingSystem].join();
+    if (as !== writersFor.as) writers.clear();
+    writersFor = { minute, as };
+  }
+  if (!writers.has(how)) writers.set(how, new Intl.DateTimeFormat([], how));
+  return writers.get(how).format(t);
+}
+
+const sameDay = (a, b) => new Date(a).toDateString() === new Date(b).toDateString();
+
 // "14:20" today and "Thu" on another day: when a figure was read, in the
 // little room beside it
 function fmtAsOf(t, now) {
-  const d = new Date(t);
-  return d.toDateString() === new Date(now).toDateString() ? d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : d.toLocaleDateString([], { weekday: 'short' });
+  return written(t, sameDay(t, now) ? TIME : WEEKDAY);
 }
 
 // "14:20" today, "Thu 9:00" on another day, as the computer writes the time
 function fmtAt(t, now) {
-  const d = new Date(t);
-  const time = d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
-  return d.toDateString() === new Date(now).toDateString() ? time : `${d.toLocaleDateString([], { weekday: 'short' })} ${time}`;
+  const time = written(t, TIME);
+  return sameDay(t, now) ? time : `${written(t, WEEKDAY)} ${time}`;
 }
 
 // 62M, 453M, 2B: three figures at most, and a decimal only below ten
@@ -191,7 +215,7 @@ function fmtUsd(v) {
 
 // "12 Dec": a day, as the computer writes one
 function fmtDay(t) {
-  return new Date(t).toLocaleDateString([], { day: 'numeric', month: 'short' });
+  return written(t, DAY);
 }
 
 // The permission modes, by Claude Code's names for them (Codex's are put in
@@ -1081,7 +1105,7 @@ function dayChart(days) {
   const today = days[days.length - 1].at;
   const { peak, bars } = chart;
   const read = bars.find((d) => d.at === dayRead);
-  const weekday = (t) => new Date(t).toLocaleDateString([], { weekday: 'short' });
+  const weekday = (t) => written(t, WEEKDAY);
   // (a weekday says which day it was for a week, and no longer)
   const when = peak.at === today ? 'today' : bars.slice(-7).some((d) => d.at === peak.at) ? weekday(peak.at) : fmtDay(peak.at);
   const said = read ? `${read.at === today ? 'Today' : `${weekday(read.at)} ${fmtDay(read.at)}`} \u00b7 ${fmtTokens(read.tokens)}` : `Peak ${fmtTokens(peak.tokens)}, ${when}`;
@@ -1122,7 +1146,7 @@ function readDay(chart, x) {
 // When a limit resets: the time, with the weekday when that is not today; and
 // past a week off, when a weekday would no longer say which, with the date
 // ("Jan 14, 9:00 AM", as the computer writes them).
-const fmtReset = (t, now) => (t - now > 7 * 24 * 60 * MIN ? new Date(t).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : fmtAt(t, now));
+const fmtReset = (t, now) => (t - now > 7 * 24 * 60 * MIN ? written(t, DAY_AND_TIME) : fmtAt(t, now));
 
 // Over an agent's figures: of each limit what the panel does not say, what its
 // sessions have used, and the last days one by one.
