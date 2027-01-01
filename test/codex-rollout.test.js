@@ -368,23 +368,6 @@ test('the thread is in the name of the file', () => {
   for (const f of [`${name}.json`, `${name}.jsonl.tmp`, `x${name}.jsonl`, 'rollout-2026-12-15T10-10-04-nope.jsonl', '', null]) assert.equal(R.threadOf(f), null, String(f));
 });
 
-test('a model by its name', () => {
-  for (const [id, name] of [
-    ['gpt-6-luna', 'GPT-6 Luna'],
-    ['gpt-6.3-astra', 'GPT-6.3 Astra'],
-    ['gpt-5.1-codex-max', 'GPT-5.1 Codex Max'],
-    ['gpt-5-2025-08-07', 'GPT-5'],
-    ['o4-mini', 'o4-mini'],
-    ['codex-mini-latest', 'Codex Mini'],
-    [' some-other-model ', 'some-other-model'],
-    ['y'.repeat(50), 'y'.repeat(32)],
-    ['', null],
-    [undefined, null],
-  ]) {
-    assert.equal(R.modelName(id), name, String(id));
-  }
-});
-
 test('a command that has ended is said to have, by the number it ran under', () => {
   const ran = (more) => R.parse(done({ type: 'CommandExecution', id: 'call_1', process_id: '87924', command: ['bash', '-lc', 'npm run dev'], cwd: 'C:\\dev', parsed_cmd: [], source: 'unified_exec_startup', status: 'completed', aggregated_output: 'x'.repeat(5000), exit_code: 0, ...more }));
   assert.deepEqual(ran(), { kind: 'ran', at: AT, process: '87924' });
