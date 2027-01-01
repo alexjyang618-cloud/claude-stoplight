@@ -717,6 +717,13 @@ test('a session comes back from disk without what it was running', () => {
   assert.equal(S.restore({ nonsense: 1 }, T0), null);
 });
 
+test('what a session was waiting for is still that after a restart: a plan, a question or leave', () => {
+  const back = (tool_name) => S.restore(JSON.parse(JSON.stringify(S.serialize(asked(null, 0, { tool_name })))), T0 + MIN).wait.kind;
+  assert.deepEqual(['ExitPlanMode', 'AskUserQuestion', 'Bash'].map(back), ['plan', 'question', 'permission']);
+  // and one this version has no word for is taken for leave
+  assert.equal(S.restore({ state: 'permission', since: T0, lastEvent: T0, waitKind: 'other' }, T0).wait.kind, 'permission');
+});
+
 test('a subagent in the background is still at work after a restart, however quiet, and by no more than it takes to know it', () => {
   const p = play();
   p.at(0, 'UserPromptSubmit', { prompt: 'go' });
