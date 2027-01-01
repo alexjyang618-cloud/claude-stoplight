@@ -310,3 +310,15 @@ test("a Codex model's own limit, used up, holds nothing and is held by nothing",
   const full = bars.map((b) => (b.key === 'weekly' ? { ...b, percent: 100 } : b));
   assert.deepEqual(Pace.holders(full, NOW), [1, -1, -1, -1]);
 });
+
+test('every limit there is to choose for the ring is one that can be kept', () => {
+  const agents = [{ id: 'codex', name: 'Codex' }];
+  const list = Pace.choices({ agents, providers: [{ id: 'codex', bars: plan() }] });
+  assert.equal(list.length, 5);
+  for (const c of list) assert.ok(Pace.isChoice(c.value), c.value);
+  // and the one chosen is found, and kept on the list while it has no figure
+  const figures = plan().map((b) => ({ ...b, provider: 'codex' }));
+  assert.equal(Pace.chosen(figures, 'codex:gpt_spark:weekly').key, 'gpt_spark:weekly');
+  const lost = Pace.choices({ agents, providers: [], chosen: 'codex:gpt_spark:weekly' });
+  assert.deepEqual(lost[lost.length - 1], { value: 'codex:gpt_spark:weekly', label: 'Codex: gpt spark, Week (no figures now)' });
+});

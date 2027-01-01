@@ -165,7 +165,7 @@
   // "<agent>:<key>" ("claude:weekly").
   const AUTO = 'auto';
   const choiceOf = (agent, key) => `${agent}:${key}`;
-  const isChoice = (v) => typeof v === 'string' && (v === AUTO || /^[a-z]{1,20}:[\w.-]{1,40}$/.test(v));
+  const isChoice = (v) => typeof v === 'string' && (v === AUTO || /^[a-z]{1,20}:[\w.:-]{1,48}$/.test(v));
 
   // What there is to choose from, for the settings page: [{ value, label }],
   // the one that binds first and then every limit of every agent followed.
@@ -179,6 +179,14 @@
     { key: 'session', label: '5h' },
     { key: 'weekly', label: 'Week' },
   ];
+  const WINDOW_SAID = { session: '5h', daily: 'Day', weekly: 'Week', monthly: 'Month', annual: 'Year' };
+  // what a chosen limit that has no figure is called, from its key alone
+  function lostName(key) {
+    if (key === 'model') return 'Week, one model';
+    if (!isFurther(key)) return key;
+    const [limit, window] = key.split(':');
+    return `${limit.replace(/[_-]+/g, ' ')}, ${WINDOW_SAID[window] || window}`;
+  }
   function choices({ agents = [], providers = [], chosen = AUTO } = {}) {
     const out = [{ value: AUTO, label: 'The limit that binds first' }];
     for (const agent of agents) {
@@ -193,9 +201,10 @@
       for (const b of bars) out.push({ value: choiceOf(agent.id, b.key), label: `${agent.name}: ${limitName(b)}` });
     }
     if (isChoice(chosen) && !out.some((c) => c.value === chosen)) {
-      const [id, key] = chosen.split(':');
+      // (a further limit's key has a colon of its own: the agent ends at the first)
+      const id = chosen.slice(0, chosen.indexOf(':'));
       const agent = agents.find((a) => a.id === id);
-      out.push({ value: chosen, label: `${agent ? agent.name : id}: ${key === 'model' ? 'Week, one model' : key} (no figures now)` });
+      out.push({ value: chosen, label: `${agent ? agent.name : id}: ${lostName(chosen.slice(id.length + 1))} (no figures now)` });
     }
     return out;
   }
