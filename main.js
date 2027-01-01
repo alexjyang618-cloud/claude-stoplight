@@ -1428,7 +1428,7 @@ function cloudRows(agent, rows, { news }) {
   for (const r of rows) {
     const id = cloudLib.idOf(agent, r.id);
     listed.add(id);
-    if (dismissed.has(id) && cloudLib.wakes(r, dismissed.get(id))) {
+    if (dismissed.has(id) && cloudLib.wakes(r, dismissed.get(id), removed.get(id))) {
       const kept = removed.get(id);
       removed.delete(id);
       dismissed.delete(id);

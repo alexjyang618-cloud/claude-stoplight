@@ -272,6 +272,15 @@ test('a session taken off the widget comes back only for work begun or a questio
   assert.equal(K.wakes(K.row(rowOf({ state: 'waiting', at: NOW }), NOW), at), true);
   assert.equal(K.wakes(K.row(rowOf({ state: 'waiting', at: at - MIN }), NOW), at), false);
   assert.equal(K.wakes(K.row(rowOf({ state: 'finished', at: NOW }), NOW), at), false);
+  // one hidden while it worked is not back for going on working, but is when it asks something
+  const hidden = took(null, { state: 'working', at: at - MIN }).session;
+  assert.equal(K.wakes(K.row(rowOf({ state: 'working', at: NOW }), NOW), at, hidden), false);
+  assert.equal(K.wakes(K.row(rowOf({ state: 'waiting', at: NOW, since: NOW }), NOW), at, hidden), true);
+  // nor one hidden while it waited, for waiting still; a new question brings it back
+  const asking = took(null, { state: 'waiting', at: at - MIN, since: at - MIN }).session;
+  assert.equal(K.wakes(K.row(rowOf({ state: 'waiting', at: at - MIN, since: at - MIN }), NOW), at, asking), false);
+  assert.equal(K.wakes(K.row(rowOf({ state: 'waiting', at: NOW, since: NOW }), NOW), at, asking), true);
+  assert.equal(K.wakes(K.row(rowOf({ state: 'working', at: NOW }), NOW), at, asking), true);
   assert.equal(K.isCloud(K.idOf('claude', 'cse_a')), true);
   assert.equal(K.isCloud('0b1f6e52-aaaa-bbbb-cccc-000000000000'), false);
 });
