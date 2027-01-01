@@ -1045,7 +1045,7 @@ function codexTook(t, out, rec, { replay }) {
     // what a subagent was told to do is its task
     const a = out.asked ? s.agents.get(t.thread) : null;
     if (a && !a.what) {
-      a.what = out.asked.length > 200 ? `${out.asked.slice(0, 199)}\u2026` : out.asked;
+      a.what = sessionLib.clip(out.asked);
       codexChanged();
     }
     return;
