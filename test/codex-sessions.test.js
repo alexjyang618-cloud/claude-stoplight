@@ -665,6 +665,30 @@ test('a command allowed before the first look at the programs is still one that 
   assert.equal(codex.runsSince(late, [7, 12, 15], T + 11200, RUNNING), true);
 });
 
+test('a request that has stood a while is looked at less often, until there is something to see', () => {
+  const MIN = 60 * SEC;
+  const p = player();
+  p.take(meta());
+  p.take(start(T));
+  p.take(call(T + SEC, 'a', 'Shell', 'npm run build'));
+  codex.asked(p.f, bash('npm run build'), T, [7]);
+  const w = p.f.awaited;
+  assert.equal(codex.lookAgainIn([w], T + SEC), codex.LOOK_MS);
+  assert.equal(codex.lookAgainIn([w], T + 2 * MIN - 1), codex.LOOK_MS);
+  assert.equal(codex.lookAgainIn([w], T + 2 * MIN), codex.LOOK_LATER_MS);
+  assert.equal(codex.lookAgainIn([w], T + 9 * 60 * MIN), codex.LOOK_LATER_MS);
+  // another that has only just been asked about sets the pace for both
+  assert.equal(codex.lookAgainIn([w, { at: T + 5 * MIN, before: new Set([7]), since: null }], T + 5 * MIN), codex.LOOK_MS);
+  // a program that has just turned up is looked at again at once: it may be the answer
+  codex.runsSince(w, [7, 12], T + 10 * MIN, 1500);
+  assert.equal(codex.lookAgainIn([w], T + 10 * MIN), codex.LOOK_MS);
+  codex.runsSince(w, [7], T + 10 * MIN + 700, 1500);
+  assert.equal(codex.lookAgainIn([w], T + 10 * MIN + 700), codex.LOOK_LATER_MS);
+  // and while what was there when it came is not known, the sooner that is the better
+  w.before = null;
+  assert.equal(codex.lookAgainIn([w], T + 11 * MIN), codex.LOOK_MS);
+});
+
 test("a subagent whose work was over before its thread was found says nothing that is news", () => {
   const sub = { id: 'thread-9', session: 'thread-1', source: 'subagent', sub: { parent: 'thread-1', kind: 'spawn', role: 'explorer', name: 'Ada' } };
   const history = (...recs) => {

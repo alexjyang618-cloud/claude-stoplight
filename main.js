@@ -1392,40 +1392,51 @@ function codexWaiting() {
   return codexWatch.threads().filter((t) => t.f.awaited && ![...asks.values()].some((a) => a.codex && a.codex.t === t));
 }
 
+let codexWaitDue = 0; // when the next look is
 function watchCodexWaits() {
-  if (codexWaitTimer || !desk.available || !codexWaiting().length) return;
-  codexWaitTimer = setInterval(() => {
-    const waiting = codexWaiting();
-    if (!waiting.length) {
-      clearInterval(codexWaitTimer);
-      codexWaitTimer = null;
+  const waiting = desk.available ? codexWaiting() : [];
+  if (!waiting.length) return;
+  // (one that has just been asked about does not wait for a look put off for the others)
+  const now = Date.now();
+  const due = now + codexLib.lookAgainIn(waiting.map((t) => t.f.awaited), now);
+  if (codexWaitTimer && codexWaitDue <= due) return;
+  clearTimeout(codexWaitTimer);
+  codexWaitDue = due;
+  codexWaitTimer = setTimeout(() => {
+    codexWaitTimer = null;
+    try {
+      lookAtCodexWaits();
+    } finally {
+      watchCodexWaits();
+    }
+  }, due - now);
+}
+
+function lookAtCodexWaits() {
+  let procs = null;
+  for (const t of codexWaiting()) {
+    const id = t.session;
+    const s = sessions.get(id);
+    const w = t.f.awaited;
+    if (!s || !s.pid) continue;
+    if (!codexLib.worksAlone(t, codexWatch.threads(), (session) => (sessions.get(session) || {}).pid)) {
+      // (what was seen of its programs is let go of: one another thread
+      // started meanwhile would pass for its own once that thread is done)
+      w.before = null;
+      w.since = null;
+      continue;
+    }
+    try {
+      procs = procs || desk.processes();
+    } catch {
       return;
     }
-    let procs = null;
-    for (const t of waiting) {
-      const id = t.session;
-      const s = sessions.get(id);
-      const w = t.f.awaited;
-      if (!s || !s.pid) continue;
-      if (!codexLib.worksAlone(t, codexWatch.threads(), (session) => (sessions.get(session) || {}).pid)) {
-        // (what was seen of its programs is let go of: one another thread
-        // started meanwhile would pass for its own once that thread is done)
-        w.before = null;
-        w.since = null;
-        continue;
-      }
-      try {
-        procs = procs || desk.processes();
-      } catch {
-        return;
-      }
-      const now = Date.now();
-      if (!codexLib.runsSince(w, windowsLib.childrenOf(procs, s.pid), now, CODEX_RUNNING_MS)) continue;
-      const over = codexLib.answered(t.f);
-      livenessLog(`codex: ${id.slice(0, 8)} is running what it asked about`);
-      if (over) applyCodex(id, over[0], over[1], now, null, false);
-    }
-  }, 700);
+    const now = Date.now();
+    if (!codexLib.runsSince(w, windowsLib.childrenOf(procs, s.pid), now, CODEX_RUNNING_MS)) continue;
+    const over = codexLib.answered(t.f);
+    livenessLog(`codex: ${id.slice(0, 8)} is running what it asked about`);
+    if (over) applyCodex(id, over[0], over[1], now, null, false);
+  }
 }
 
 // ------------------------------------------------------------ cloud sessions
