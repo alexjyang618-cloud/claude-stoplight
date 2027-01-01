@@ -344,10 +344,16 @@ test('a finished cloud session is read with where it worked and what it said', (
     subject: null,
     said: 'The test passes now.',
     failure: null,
-    url: 'https://claude.ai/code/cse_0123456789abcdefghijklmn',
+    // (the page goes by the same letters under another prefix)
+    url: 'https://claude.ai/code/session_0123456789abcdefghijklmn',
     model: 'claude-opus-5-6',
     unread: true,
   });
+});
+
+test('a session is opened at the page Claude Code itself gives for it', () => {
+  assert.equal(C.pageOf('cse_01AbC'), 'https://claude.ai/code/session_01AbC');
+  assert.equal(C.pageOf('session_01AbC'), 'https://claude.ai/code/session_01AbC');
 });
 
 test('how a session stands is read from whichever way the service says it', () => {
