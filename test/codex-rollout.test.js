@@ -388,7 +388,12 @@ test('a model by its name', () => {
 test('an output that says the call is still going on is marked so', () => {
   // a program in code mode that has run longer than it was given, as Codex words it
   const yielded = R.parse(item('custom_tool_call_output', { call_id: 'call_1', output: [{ type: 'input_text', text: 'Script running with cell ID 1\nWall time 31.0 seconds\nOutput:\n' }] }));
-  assert.deepEqual(yielded, { kind: 'result', at: AT, call: 'call_1', running: true });
+  assert.deepEqual(yielded, { kind: 'result', at: AT, call: 'call_1', running: true, cell: '1' });
+  // (which cell, to tell what is waited on later from another)
+  const cell = (r) => r.cell;
+  assert.equal(cell(R.parse(item('custom_tool_call_output', { call_id: 'call_1', output: [{ type: 'input_text', text: 'Script running with cell ID g12:3\nWall time 31.0 seconds\nOutput:\n' }] }))), 'g12:3');
+  assert.equal(cell(call('wait', { cell_id: 'g12:3', yield_time_ms: 1000 })), 'g12:3');
+  assert.equal(cell(call('wait', {})), undefined);
   // and a command left running
   assert.equal(R.parse(item('function_call_output', { call_id: 'call_2', output: 'Process running with session ID 4\nWall time 10 seconds' })).running, true);
   assert.equal(R.parse(item('function_call_output', { call_id: 'call_3', output: 'Script completed\nWall time 2 seconds\nOutput:\nScript running with cell ID 9 was what it printed' })).running, false);

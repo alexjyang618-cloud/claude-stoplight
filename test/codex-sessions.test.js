@@ -220,14 +220,100 @@ test('only the calls still open are remembered, and a new turn forgets them', ()
   assert.equal(f.calls.size, 64);
   assert.equal(f.calls.has('c99'), true);
   codex.asked(f, { tool_name: 'Bash', tool_input: { command: 'echo 99' } });
-  assert.equal(f.awaited.call, 'c99');
+  assert.deepEqual([...f.awaited.calls], ['c99']);
   codex.take(f, start(T + MIN, 't2'));
   assert.equal(f.calls.size, 0);
   assert.equal(f.awaited, null);
   // asked with no call on record: any result is taken for its answer
   codex.asked(f, { tool_name: 'Bash', tool_input: { command: 'x' } });
-  assert.equal(f.awaited.call, null);
+  assert.equal(f.awaited.calls.size, 0);
   assert.equal(codex.take(f, result(T + MIN + SEC, 'unknown')).events.length, 1);
+});
+
+// A session in the middle of a turn, with these calls made together, and asked about one of them.
+function asking(calls, hook, ask = 'q1') {
+  const p = player();
+  p.take(meta());
+  p.take(start(T));
+  calls.forEach((c, i) => p.take(call(T + SEC + i, ...c)));
+  const got = codex.asked(p.f, hook);
+  p.s = sessions.onEvent(p.s, got.event[0], got.event[1], T + 2 * SEC, ask).session;
+  return p;
+}
+const bash = (command, description) => ({ tool_name: 'Bash', tool_input: description ? { command, description } : { command } });
+
+test('the result of another call made alongside is not the answer to what was asked', () => {
+  const p = asking([['a', 'Shell', 'npm publish'], ['b', 'Shell', 'git status']], bash('npm publish'));
+  p.take(result(T + 3 * SEC, 'b'));
+  assert.equal(p.s.state, 'permission');
+  assert.deepEqual(sessions.openAsks(p.s), ['q1']);
+  p.take(result(T + 9 * SEC, 'a'));
+  assert.equal(p.s.state, 'working');
+  assert.deepEqual(sessions.openAsks(p.s), []);
+});
+
+test('nor is a call that is written down while Codex asks in its own window', () => {
+  const p = asking([['a', 'Shell', 'npm publish']], bash('npm publish'), null);
+  // (made with the one asked about, and written down some seconds after it)
+  p.take(call(T + 8 * SEC, 'b', 'Shell', 'git status'));
+  p.take(result(T + 9 * SEC, 'b'));
+  assert.equal(p.s.state, 'permission');
+  p.take(result(T + 20 * SEC, 'a'));
+  assert.equal(p.s.state, 'working');
+});
+
+test('a request is found among the calls by its command, in whatever way the call has it', () => {
+  const full = (text) => ({ full: text });
+  // one of several in a program, its quotes written as the program writes them
+  const many = asking([['a', 'Shell', '2 calls', full('await tools.exec_command({cmd:"echo \\"hi\\""}); await tools.exec_command({cmd:"ls"})')], ['b', 'Shell', 'git status', full('git status')]], bash('echo "hi"'));
+  assert.deepEqual([...many.f.awaited.calls], ['a']);
+  // one that wants the network, which is asked under another name
+  const net = asking([['a', 'Shell', 'curl example.com', full('curl example.com')], ['b', 'Shell', 'git status', full('git status')]], bash('curl example.com', 'network-access example.com'));
+  assert.deepEqual([...net.f.awaited.calls], ['a']);
+  // a server's tool, by what it was given
+  const input = { title: 'x' };
+  const mcp = asking([['a', 'github: create_issue', 'x', full(JSON.stringify(input, null, 2))], ['b', 'github: create_issue', 'y', full('{\n  "title": "y"\n}')]], { tool_name: 'mcp__github__create_issue', tool_input: input });
+  assert.deepEqual([...mcp.f.awaited.calls], ['a']);
+  // a command that only begins as another does is not that other
+  const like = asking([['a', 'Shell', 'npm test -- --watch', full('npm test -- --watch')], ['b', 'Code', null, full('tools.exec_command({cmd})')]], bash('npm test'));
+  assert.equal(like.f.awaited.calls.size, 0);
+});
+
+test('a request that cannot be told from the calls alongside waits until none of them is open', () => {
+  const p = asking([['a', 'Shell', null, { full: 'tools.exec_command({cmd:`npm ${what}`})' }], ['b', 'Shell', 'git status']], bash('npm publish'));
+  p.take(result(T + 3 * SEC, 'b'));
+  assert.equal(p.s.state, 'permission');
+  p.take(result(T + 9 * SEC, 'a'));
+  assert.equal(p.s.state, 'working');
+  // and so does one of two calls for the very same thing
+  const twins = asking([['a', 'Shell', 'npm publish'], ['b', 'Shell', 'npm publish']], bash('npm publish'));
+  twins.take(result(T + 3 * SEC, 'a'));
+  assert.equal(twins.s.state, 'permission');
+  twins.take(result(T + 9 * SEC, 'b'));
+  assert.equal(twins.s.state, 'working');
+});
+
+test('asked before the file has the call, it is matched to the call once that is written', () => {
+  const p = asking([], bash('npm publish'));
+  p.take(call(T + 3 * SEC, 'b', 'Shell', 'git status'));
+  p.take(call(T + 3 * SEC, 'a', 'Shell', 'npm publish'));
+  p.take(result(T + 4 * SEC, 'b'));
+  assert.equal(p.s.state, 'permission');
+  p.take(result(T + 9 * SEC, 'a'));
+  assert.equal(p.s.state, 'working');
+});
+
+test('a program waited on is told from another by the cell it runs in', () => {
+  const p = asking([['a', 'Shell', 'npm publish'], ['b', 'Shell', 'npm run build']], bash('npm publish'));
+  p.take(Object.assign(result(T + 32 * SEC, 'a'), { running: true, cell: '1' }));
+  p.take(Object.assign(result(T + 32 * SEC, 'b'), { running: true, cell: '2' }));
+  p.take(call(T + 33 * SEC, 'w1', 'Wait', null, { cell: '2' }));
+  p.take(result(T + 40 * SEC, 'w1'));
+  assert.equal(p.s.state, 'permission');
+  p.take(call(T + 41 * SEC, 'w2', 'Wait', null, { cell: '1' }));
+  p.take(result(T + 50 * SEC, 'w2'));
+  assert.equal(p.s.state, 'working');
+  assert.equal(p.f.calls.size, 0);
 });
 
 test('a call that gives something back while its command waits to be allowed has not been answered', () => {
