@@ -438,6 +438,19 @@ test('the one light is changed for the lights at once, opening and shutting, so 
   assert.match(css, /\.light,\s*\.join \{/);
 });
 
+test('in a contrast theme the housing that has turned red keeps its red: it has no outline then, and nothing else to be seen by', () => {
+  const contrast = css.slice(css.indexOf('@media (forced-colors: active)'), css.indexOf('@media (prefers-reduced-motion: reduce)'));
+  assert.match(contrast, /\n\s*\.urgent #rest \{\s*forced-color-adjust: none;\s*\}/);
+  assert.match(css, /\.urgent #rest::after \{\s*content: none;\s*\}/);
+});
+
+test('the one light is held while the panel is open, where it is not seen, and does not breathe there', () => {
+  const held = /(?:^|\n)\.open #light-dot \{([^}]*)\}/.exec(css);
+  assert.match(held ? held[1] : '', /animation-play-state: paused;/);
+  // (after the rule that has it breathe, which would else have the last word)
+  assert.ok(held.index > css.indexOf('animation: breathe '));
+});
+
 test('the timer is the lesser gauge beside the dial, in a housing as round about it as about the lamp, and is drawn to those measurements', () => {
   const out = G.TIMER_R + G.TIMER_W / 2; // to its outer edge
   const dial = G.DIAL_REST_R + G.DIAL_W / 2;

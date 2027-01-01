@@ -94,18 +94,42 @@ function fmtUntil(t, now) {
   return m > 0 ? twoUnits(m) : 'now';
 }
 
+// A time or a day as the computer writes one. Finding out how it does takes
+// fifty times as long as writing by it, and an open panel with five limits on
+// it asks some twenty times a second. So each way of writing is kept once it
+// is found, for as long as the computer's language and time zone are what
+// they were, which is looked at again once a minute.
+const TIME = { hour: 'numeric', minute: '2-digit' }; // "14:20", "2:20 PM"
+const WEEKDAY = { weekday: 'short' }; // "Thu"
+const DAY = { day: 'numeric', month: 'short' }; // "12 Dec"
+const DAY_AND_TIME = { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }; // "Jan 14, 9:00 AM"
+const writers = new Map(); // one of those -> what writes by it
+let writersFor = { minute: -1, as: '' }; // when that was last looked at, and what it was
+
+function written(t, how) {
+  const minute = Math.floor(Date.now() / MIN);
+  if (minute !== writersFor.minute) {
+    const o = new Intl.DateTimeFormat([], TIME).resolvedOptions();
+    const as = [o.locale, o.timeZone, o.hourCycle, o.calendar, o.numberingSystem].join();
+    if (as !== writersFor.as) writers.clear();
+    writersFor = { minute, as };
+  }
+  if (!writers.has(how)) writers.set(how, new Intl.DateTimeFormat([], how));
+  return writers.get(how).format(t);
+}
+
+const sameDay = (a, b) => new Date(a).toDateString() === new Date(b).toDateString();
+
 // "14:20" today and "Thu" on another day: when a figure was read, in the
 // little room beside it
 function fmtAsOf(t, now) {
-  const d = new Date(t);
-  return d.toDateString() === new Date(now).toDateString() ? d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : d.toLocaleDateString([], { weekday: 'short' });
+  return written(t, sameDay(t, now) ? TIME : WEEKDAY);
 }
 
 // "14:20" today, "Thu 9:00" on another day, as the computer writes the time
 function fmtAt(t, now) {
-  const d = new Date(t);
-  const time = d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
-  return d.toDateString() === new Date(now).toDateString() ? time : `${d.toLocaleDateString([], { weekday: 'short' })} ${time}`;
+  const time = written(t, TIME);
+  return sameDay(t, now) ? time : `${written(t, WEEKDAY)} ${time}`;
 }
 
 // 62M, 453M, 2B: three figures at most, and a decimal only below ten
@@ -187,7 +211,7 @@ function fmtUsd(v) {
 
 // "12 Dec": a day, as the computer writes one
 function fmtDay(t) {
-  return new Date(t).toLocaleDateString([], { day: 'numeric', month: 'short' });
+  return written(t, DAY);
 }
 
 // The permission modes, by Claude Code's names for them (Codex's are put in
@@ -257,6 +281,28 @@ function setClass(e, cls) {
 }
 
 const classes = (...list) => list.filter(Boolean).join(' ');
+
+// Makes what is in `old` the same as `fresh`, nodes made anew to be in it, by
+// changing only what differs: a word, an attribute, a node that is no longer of
+// the same kind. What has not changed stays the node it was, and so does what
+// holds it: a plate that is being scrolled is never taken out of the page, its
+// scrollbar with it, for a figure on it that has changed.
+function remake(old, fresh) {
+  const was = [...old.childNodes];
+  fresh.forEach((node, i) => {
+    const at = was[i];
+    if (!at) old.append(node);
+    else if (at.isEqualNode(node)) return; // (as most of a plate is, from one second to the next)
+    else if (at.nodeName !== node.nodeName) at.replaceWith(node);
+    else if (at.nodeType !== Node.ELEMENT_NODE) at.data = node.data;
+    else {
+      for (const { name } of [...at.attributes]) if (!node.hasAttribute(name)) at.removeAttribute(name);
+      for (const { name, value } of node.attributes) setAttr(at, name, value);
+      remake(at, [...node.childNodes]);
+    }
+  });
+  for (const left of was.slice(fresh.length)) left.remove();
+}
 
 // What is measured in the page's own type (how wide a name is) is measured
 // again once the type has come: this counts up then.
@@ -402,21 +448,24 @@ function forecastSaid(r, now) {
 // The limit the lamp's ring shows, with whose it is: the one chosen in the
 // settings, while it has a figure; otherwise, of every agent's, the one that
 // binds first (pace.js: chosen, tightest). null when no figure is known.
-function tightestNow(now) {
-  const all = limitsNow(now);
+// (`all`, here and below: every agent's limits as limitsNow has them, from
+// whoever has worked them out for this moment already. render has, and each
+// redraw works them out once.)
+function tightestNow(now, all = limitsNow(now)) {
   return Pace.chosen(all, cfg.dial) || Pace.tightest(all.filter((r) => r.begun));
 }
 
 // The limit to say aloud beside the resting lamp: of every agent's, the most
 // pressing of those at red (pace.js: reddest), or null when none is. (Not a
 // figure too old to trust: on the panel that one is drawn dim, and not in red.)
-function reddestNow(now) {
-  return Pace.reddest(limitsNow(now).filter((r) => r.begun && !r.stale));
+function reddestNow(now, all = limitsNow(now)) {
+  return Pace.reddest(all.filter((r) => r.begun && !r.stale));
 }
 
-// every agent's limits in one list, each with whose it is
-function limitsNow(now) {
-  return usageNow(now).flatMap((p) => p.list.map((r) => Object.assign({ agent: p.name, provider: p.id }, r)));
+// every agent's limits in one list, each with whose it is (`figures`: the
+// agents with theirs, as usageNow has them, when that is worked out already)
+function limitsNow(now, figures = usageNow(now)) {
+  return figures.flatMap((p) => p.list.map((r) => Object.assign({ agent: p.name, provider: p.id }, r)));
 }
 
 // The agents that have figures, each with them: [{ id, name, plan, list }].
@@ -434,16 +483,19 @@ function usageHint() {
   return on.length ? 'Usage appears when Claude replies in a terminal' : '';
 }
 
-function renderUsage(now) {
-  const all = usageNow(now);
+function renderUsage(now, all = usageNow(now)) {
   setText(usageNone, usageHint());
   usageNone.hidden = all.length > 0 || !usageNone.textContent;
   limitsEl.hidden = !all.length;
   usageEl.hidden = !all.length && usageNone.hidden;
   // If the first agent has gone, leave the next one in place so it keeps
-  // the keyboard. Its heading now has the column heads.
+  // the keyboard. Its heading now has the column heads. (When the one that
+  // went had the keyboard itself, that is said to render, which gives it to
+  // what is next to where the figures were.)
+  let lost = false;
   for (const [id, v] of provs) {
     if (all.some((p) => p.id === id)) continue;
+    if (expanded && v.el.contains(document.activeElement)) lost = true;
     v.el.remove();
     provs.delete(id);
   }
@@ -500,6 +552,7 @@ function renderUsage(now) {
       g.row.setAttribute('aria-valuetext', said.filter(Boolean).join(', '));
     });
   });
+  return lost;
 }
 
 // ------------------------------------------------------------------ sessions
@@ -679,6 +732,9 @@ function renderList(now) {
       setText(r.count, '');
       setAttr(r.row, 'aria-label', `${s.label}, hidden until used again. Click to undo`);
       r.row.removeAttribute('aria-description');
+      // (hidden by the Delete key from one of its buttons, which go with it:
+      // the keyboard stays on the session, whose row is what takes it back)
+      if (r.acts.contains(document.activeElement) && document.activeElement.matches(':focus-visible')) r.row.focus({ preventScroll: true });
       r.ask.hidden = r.acts.hidden = true;
       r.up = null;
       if (listEl.children[i] !== r.row) listEl.insertBefore(r.row, listEl.children[i] || null);
@@ -1047,7 +1103,7 @@ function dayChart(days) {
   const today = days[days.length - 1].at;
   const { peak, bars } = chart;
   const read = bars.find((d) => d.at === dayRead);
-  const weekday = (t) => new Date(t).toLocaleDateString([], { weekday: 'short' });
+  const weekday = (t) => written(t, WEEKDAY);
   // (a weekday says which day it was for a week, and no longer)
   const when = peak.at === today ? 'today' : bars.slice(-7).some((d) => d.at === peak.at) ? weekday(peak.at) : fmtDay(peak.at);
   const said = read ? `${read.at === today ? 'Today' : `${weekday(read.at)} ${fmtDay(read.at)}`} \u00b7 ${fmtTokens(read.tokens)}` : `Peak ${fmtTokens(peak.tokens)}, ${when}`;
@@ -1088,12 +1144,12 @@ function readDay(chart, x) {
 // When a limit resets: the time, with the weekday when that is not today; and
 // past a week off, when a weekday would no longer say which, with the date
 // ("Jan 14, 9:00 AM", as the computer writes them).
-const fmtReset = (t, now) => (t - now > 7 * 24 * 60 * MIN ? new Date(t).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : fmtAt(t, now));
+const fmtReset = (t, now) => (t - now > 7 * 24 * 60 * MIN ? written(t, DAY_AND_TIME) : fmtAt(t, now));
 
 // Over an agent's figures: of each limit what the panel does not say, what its
 // sessions have used, and the last days one by one.
-function usagePlate(now, id) {
-  const p = usageNow(now).find((x) => x.id === id);
+function usagePlate(now, id, figures = usageNow(now)) {
+  const p = figures.find((x) => x.id === id);
   if (!p) return [];
   // its own tokens and sessions; with one agent followed, those are all there are
   const mine = (activity.ready && activity.providers && activity.providers[id]) || ((data.agents || []).length > 1 ? {} : activity);
@@ -1127,8 +1183,8 @@ function usagePlate(now, id) {
 
 // What the ring round the lamp's lights shows, in a line, since nothing on it
 // says so: "The ring on the lamp shows Claude's week, 71% used."
-function dialSaid(now) {
-  const r = tightestNow(now);
+function dialSaid(now, figures) {
+  const r = tightestNow(now, limitsNow(now, figures));
   return r ? `The ring on the lamp shows ${r.agent}\u2019s ${limitSpoken(r)}, ${r.percent}% used.` : '';
 }
 
@@ -1136,7 +1192,7 @@ function dialSaid(now) {
 // lamp is what the pointer is on; then the turns finished, how long they took,
 // how often the user was waited for; the week; and where the week's tokens
 // went.
-function todayPlate(now) {
+function todayPlate(now, figures) {
   const work = activity.work || { today: {}, week: {} };
   const rowsOf = (d, tokens) => {
     const list = [
@@ -1156,7 +1212,7 @@ function todayPlate(now) {
   // (a session in the user's own folder is called Home, and so is what was done there)
   const projects = ((activity.ready && activity.projects) || []).map((p) => ({ name: tildePath(p.cwd) === '~' ? 'Home' : p.name, tokens: p.tokens }));
   const sum = (list) => list.reduce((n, x) => n + x.tokens, 0);
-  const dial = dialSaid(now);
+  const dial = dialSaid(now, figures);
   return [
     part(head('Today', '', 'strong'), dial && el('div', 'note', dial), table('figures', rowsOf(work.today || {}, activity.ready && activity.today ? activity.today.tokens : null))),
     part(head('Last 7 days'), table('figures', rowsOf(work.week || {}, week ? week.tokens : null))),
@@ -1166,32 +1222,28 @@ function todayPlate(now) {
   ];
 }
 
-let plateKey = '';
-
 // Draws the plate and puts it in its place, and tells main where that is.
-function renderPlate(now) {
+// (`figures`: the usage as usageNow has it, when render has worked it out.)
+function renderPlate(now, figures) {
   const s = shown && shown.id ? data.sessions.find((x) => x.id === shown.id) : null;
   // (a session that has gone, or an agent whose figures have, has nothing to show)
   if (!shown || (shown.id && !(s && rows.has(s.id))) || (shown.usage && !provs.has(shown.usage))) {
     if (!shown || !gone.has(shown.id)) shown = null;
     plate.hidden = true;
-    plateKey = '';
     reportLive();
     return;
   }
-  const parts = (s ? sessionPlate(s, now) : shown.usage ? usagePlate(now, shown.usage) : todayPlate(now)).filter(Boolean);
-  const key = parts.map((p) => p.outerHTML).join('');
-  if (key !== plateKey) {
-    // (one being read keeps its place when only a figure in it has changed)
-    const was = plate.firstElementChild ? plate.firstElementChild.scrollTop : 0;
-    const section = el('section');
-    section.append(...parts);
-    plateKey = key;
-    plate.replaceChildren(section);
-    plate.hidden = false;
-    section.scrollTop = was;
-  }
+  const parts = (s ? sessionPlate(s, now) : shown.usage ? usagePlate(now, shown.usage, figures) : todayPlate(now, figures)).filter(Boolean);
+  // What is scrolled is the plate's one column, and that is kept: what is on
+  // it is changed where it stands (remake). So one being read keeps its place,
+  // and the scrollbar it is being dragged by, while a wait on it counts its
+  // seconds.
+  const section = plate.firstElementChild || plate.appendChild(el('section'));
+  const back = plate.hidden;
+  remake(section, parts);
   plate.hidden = !parts.length;
+  // (one that comes back begins at its beginning)
+  if (back) section.scrollTop = 0;
   if (parts.length) placePlate();
   reportLive();
 }
@@ -1610,7 +1662,10 @@ function endSplit() {
 const REACTIONS = { done: 'ping', flinch: 'flinch' };
 
 function oneShot(cls) {
-  if (!expanded) return;
+  // (Where nothing may move there is nothing to mark it with; and the class,
+  // with no animation to end and take it off, would stay on and play it
+  // whenever motion was next allowed, on a lamp long since shut.)
+  if (!expanded || stillness.matches) return;
   lampEl.classList.remove('ping', 'flinch');
   void lampEl.offsetWidth; // restart the animation if it is already running
   lampEl.classList.add(cls);
@@ -1624,9 +1679,15 @@ window.telltale.onReact(({ type }) => {
 
 // While an agent works its light breathes (style.css). The light at rest and
 // the lights it gives way to breathe as one, whenever each of them began, so
-// that the lamp opens and shuts without a start.
+// that the lamp opens and shuts without a start. (But not the light at rest
+// while the panel is open: it is not seen then, and is held as it was, and
+// given a start here it would breathe again. It is put in step as the panel
+// shuts.)
 function breatheTogether() {
-  for (const a of document.getAnimations()) if (a.animationName === 'breathe' && a.startTime !== 0) a.startTime = 0;
+  for (const a of document.getAnimations()) {
+    if (a.animationName !== 'breathe' || a.startTime === 0 || (expanded && a.effect.target === dotEl)) continue;
+    a.startTime = 0;
+  }
 }
 
 // A light that blinks once a wait is urgent.
@@ -1639,8 +1700,13 @@ function setBlink(on) {
   root.classList.remove('blink');
 }
 const stillness = window.matchMedia('(prefers-reduced-motion: reduce)');
-// (asked for while a light is blinking, it stops at once)
-stillness.addEventListener('change', () => render());
+// (asked for while a light is blinking, it stops at once; and so does a ring
+// going out from the lamp, or its lights' start, which is then over: it has no
+// end to take its class off, and is not to begin again when motion is allowed)
+stillness.addEventListener('change', () => {
+  lampEl.classList.remove('ping', 'flinch');
+  render();
+});
 
 // ----------------------------------------------------------------- the timer
 
@@ -1697,7 +1763,8 @@ function listHint() {
 
 let renderTimer = null;
 
-function render() {
+// (`tick`: it is the clock that asks, and nothing has come from main.)
+function render(tick) {
   const now = Date.now();
   const { since } = summary();
   const held = since === null ? 0 : Math.max(0, now - since);
@@ -1706,8 +1773,9 @@ function render() {
   // the limit the dial shows; and the one at red, if any is, which is said in
   // words at rest, and is not a time for the lamp to be faint
   const figures = usageNow(now);
-  const lim = tightestNow(now);
-  const red = reddestNow(now);
+  const limits = limitsNow(now, figures);
+  const lim = tightestNow(now, limits);
+  const red = reddestNow(now, limits);
   setClass(
     root,
     classes(
@@ -1743,16 +1811,33 @@ function render() {
   setAttr(footEl, 'aria-label', label);
   setText(listNone, listHint());
 
-  // The panel is kept current while it is shut, so it opens already right.
-  renderUsage(now);
-  renderList(now);
+  // The panel is kept current while it is shut, so it opens already right:
+  // whatever comes from main is drawn on it at once. Only time passing is not
+  // drawn on a panel that is shut, where nothing of it is seen: how long each
+  // session has stood as it does, how long until each limit resets. Those are
+  // put right in the same breath as it opens (setExpanded draws all of it),
+  // before any of it is in sight.
+  const panelToo = expanded || !tick;
+  if (panelToo) {
+    const lost = renderUsage(now, figures);
+    renderList(now);
+    // An agent's figures have gone, and the keyboard was on them: from now it
+    // is on what is next to where they were, as it is when a session goes.
+    // That is the other agent's figures; with none left, the session furthest
+    // from the lamp; and with no session either, the lamp.
+    if (lost) {
+      const heir = limitsEl.firstElementChild || listEl.lastElementChild || footEl;
+      heir.focus({ preventScroll: true });
+      if (listEl.contains(heir)) revealRow(heir);
+    }
+  }
   // something may have moved under a pointer that has not
   if (pointer) pointAt(pointer.x, pointer.y);
-  if (shown) renderPlate(now);
+  if (shown) renderPlate(now, figures);
   renderLights();
   renderDial(lim, figures.length > 0);
   breatheTogether();
-  watchSeen();
+  if (panelToo) watchSeen();
   reportLive();
 
   // Drawn again when something on it is next due to change: open, on the turn
@@ -1763,7 +1848,7 @@ function render() {
   if (expanded) next = 1000 - (held % 1000);
   else if (data.lamp === 'permission') next = held < MIN ? 1000 - (held % 1000) : MIN - (held % MIN);
   else if (figures.length) next = MIN;
-  if (next !== null) renderTimer = setTimeout(render, next + 10);
+  if (next !== null) renderTimer = setTimeout(() => render(true), next + 10);
 }
 
 window.telltale.onState((d) => {
@@ -1776,7 +1861,9 @@ window.telltale.onUsage((u) => {
 });
 window.telltale.onActivity((a) => {
   activity = a || { ready: false, windows: [] };
-  render();
+  // (Only the plates over an agent's usage and over the lamp say anything of
+  // it. One of those that is up is drawn again; nothing else has changed.)
+  if (shown && !shown.id) renderPlate(Date.now());
 });
 window.telltale.onConfig((c) => {
   cfg = Object.assign({}, cfg, c);

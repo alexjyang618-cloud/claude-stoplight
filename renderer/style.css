@@ -173,9 +173,6 @@ td {
   align-items: baseline;
   gap: 8px;
 }
-.dot.sq {
-  border-radius: 1.5px;
-}
 .pname {
   flex: none;
   color: var(--ink);
@@ -859,6 +856,13 @@ td {
   0%, 100% { transform: scale(1); }
   50% { transform: scale(var(--low, 0.636)); }
 }
+/* (Opened, the one light is not seen: it is held as it was, and only the
+   lights that are seen breathe. Held and not stopped, so that the lights it
+   divides into begin as large as it was at that moment; and shut, it goes on
+   in step with them: app.js, breatheTogether.) */
+.open #light-dot {
+  animation-play-state: paused;
+}
 /* waited on for five minutes, the housing is red: the dial is not drawn on
    it, and the light is the housing's own ink */
 .urgent:not(.open) #dial { opacity: 0; }
@@ -1201,6 +1205,13 @@ td {
   #timer rect {
     forced-color-adjust: none;
   }
+  /* (And the housing that has turned red: it has no outline then, and its
+     light is in its own ink, so with the theme's ground in place of the red
+     there was nothing of it but its words. It keeps its red, and the ink
+     that is written on that.) */
+  .urgent #rest {
+    forced-color-adjust: none;
+  }
   .prov.hot,
   #foot.hot,
   .row.hot {
@@ -1225,7 +1236,6 @@ td {
   #panel,
   #root.open #panel,
   #rest,
-  #lights,
   #word,
   #lamp,
   #light-dot,
