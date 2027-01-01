@@ -1480,7 +1480,10 @@ function cloudRows(agent, rows, { news }) {
     const out = cloudLib.take(known, r, { provider: agent, now, news: news && !hidden, modelName: contextLib.modelName });
     map.set(id, out.session);
     if (hidden || !out.changed) continue;
-    noteStats(before, out.session, now);
+    // (What an answer that is not news says of a session not met before is
+    // how it stood: a turn it shows as ended, ended before, and may have been
+    // counted before a restart. The rows shown at a start are such an answer.)
+    if (known || news) noteStats(before, out.session, now);
     if (out.react) react(out.react);
     changed = true;
   }
