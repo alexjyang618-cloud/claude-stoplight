@@ -140,6 +140,24 @@ test('after a failure Codex is left alone, longer each time', () => {
   assert.equal(usage.decide(state, { now: NOW + MIN, reason: 'hover', signedIn: true }).ask, false);
 });
 
+test('a restart is no way round the five minutes between two questions to Codex', () => {
+  const state = usage.createState();
+  usage.onAttempt(state, NOW);
+  const through = (now) => usage.restore(JSON.parse(JSON.stringify(usage.serialize(state))), now);
+  const startup = (now) => ({ now, reason: 'startup', signedIn: true });
+  // (the question was still out, or failed, when the widget quit)
+  assert.deepEqual(usage.decide(through(NOW + MIN), startup(NOW + MIN)), { ask: false, why: 'asked recently' });
+  assert.equal(usage.decide(through(NOW + 5 * MIN), startup(NOW + 5 * MIN)).ask, true);
+  // a clock put back between the two runs does not lose the attempt
+  const back = through(NOW - 30 * MIN);
+  assert.equal(back.lastAttemptAt, NOW - 30 * MIN);
+  assert.equal(usage.decide(back, startup(NOW - 30 * MIN)).ask, false);
+  assert.equal(usage.decide(back, startup(NOW - 25 * MIN)).ask, true);
+  // nor the wait a failure set
+  usage.onFailure(state, NOW);
+  assert.equal(usage.decide(through(NOW + 6 * MIN), startup(NOW + 6 * MIN)).why, 'backing off');
+});
+
 test('the books survive a restart, without what does not belong in them', () => {
   const state = usage.createState();
   usage.onAttempt(state, NOW);

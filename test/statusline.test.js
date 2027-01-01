@@ -174,3 +174,76 @@ test('a limit nearly used up is coloured and says when it resets; one that has r
   // with no reset time there is none to give
   assert.equal(sl.line({ bars: [{ key: 'session', label: '5h', percent: 90, resetsAt: null }], context: null, now, colour: false }), '5h 90%');
 });
+
+test('only a command of a shape Telltale writes is taken for its own', () => {
+  const plain = sl.plainCommand(47615);
+  const theirs = [
+    'node "C:/tools/telltale/statusline.js"',
+    'curl.exe -s http://127.0.0.1:47615/telltale/statusline',
+    'bash ~/claude-stoplight/statusline.sh',
+    'powershell -File "C:/Users/Alex Yang/bin/telltale-statusline.ps1"',
+    `${plain} ; node mine.js`,
+    'node report.js --route /telltale/statusline',
+  ];
+  for (const command of theirs) {
+    const settings = { statusLine: { type: 'command', command } };
+    assert.equal(sl.isOurs(settings.statusLine), false, command);
+    assert.equal(sl.isWrapper(settings.statusLine), false, command);
+    assert.equal(sl.plan(settings, ctx()).kind, 'wrap', command);
+    assert.equal(sl.remove(settings, null), false, command);
+    assert.equal(settings.statusLine.command, command);
+  }
+  // every shape it has written, under this name and the one before
+  const ours = [
+    plain,
+    sl.plainCommand(5000, true),
+    'curl.exe -s -o NUL -m 1 -X POST --data-binary "@-" http://127.0.0.1:47615/claude-stoplight/statusline ; exit 0',
+    'curl.exe -s -m 1 -X POST --data-binary "@-" http://127.0.0.1:47615/claude-stoplight/statusline/shown ; exit 0',
+    sl.wrapperCommand(DIR),
+    'powershell -NoProfile -ExecutionPolicy Bypass -File "C:/Users/Alex Yang/.claude-stoplight/clawd-statusline.ps1"',
+  ];
+  for (const command of ours) assert.equal(sl.isOurs({ type: 'command', command }), true, command);
+});
+
+test('a command that runs the wrapper among other things is left alone: behind the wrapper it would run itself', () => {
+  const command = `${sl.wrapperCommand(DIR)} | node colour.js`;
+  assert.equal(sl.plan({ statusLine: { type: 'command', command } }, ctx()).kind, 'skip');
+  assert.equal(sl.runsWrapper({ type: 'command', command }, DIR), true);
+  assert.equal(sl.runsWrapper({ type: 'command', command: 'node mine.js' }, DIR), false);
+});
+
+test('a wrapper with nothing on record to put back is not taken out, unless the wrapper itself is gone', () => {
+  const theirs = { type: 'command', command: 'node mine.js', padding: 2 };
+  const wrapped = sl.plan({ statusLine: theirs }, ctx()).statusLine;
+  const settings = { statusLine: wrapped };
+  assert.equal(sl.remove(settings, null), false);
+  assert.deepEqual(settings.statusLine, wrapped);
+  // with the script no longer there the entry runs nothing
+  assert.equal(sl.remove(settings, null, true), true);
+  assert.equal('statusLine' in settings, false);
+});
+
+test('the user\'s entry can be put back together from the wrapper\'s copy of their command', () => {
+  const theirs = { type: 'command', command: 'cd "$HOME"\nnode mine.js', padding: 2 };
+  const wrapped = sl.plan({ statusLine: theirs }, ctx()).statusLine;
+  const copy = sl.wrapperFiles(theirs, 47615).find((f) => f.name === sl.FILES.originalSh);
+  assert.deepEqual(sl.fromCopy(wrapped, sl.encode(copy).toString('utf8')), theirs);
+  assert.equal(sl.wrapperPath(wrapped), 'C:/Users/Alex Yang/.telltale/telltale-statusline.ps1');
+  // nothing to go by, or nothing of the user's in it
+  assert.equal(sl.fromCopy(wrapped, ''), null);
+  assert.equal(sl.fromCopy(wrapped, null), null);
+  assert.equal(sl.fromCopy(wrapped, `${sl.wrapperCommand(DIR)}\n`), null);
+  assert.equal(sl.fromCopy(theirs, 'node other.js\n'), null);
+});
+
+test('a wrapper tried with a port the widget has since left is built and tried again', () => {
+  const after = (more) => sl.afterTrial(Object.assign({ worked: true, wanted: true, tried: 47615, port: 47615 }, more));
+  assert.equal(after(), 'install');
+  assert.equal(after({ worked: false }), 'keep');
+  // whether it seemed to work or not: what was tried is not what would run
+  assert.equal(after({ port: 5000 }), 'again');
+  assert.equal(after({ port: 5000, worked: false }), 'again');
+  // turned off, or the hooks taken out, meanwhile
+  assert.equal(after({ wanted: false }), 'drop');
+  assert.equal(after({ wanted: false, port: 5000 }), 'drop');
+});

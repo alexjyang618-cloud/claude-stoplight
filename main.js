@@ -287,11 +287,14 @@ function agentPresent(agent) {
 const agentOn = (agent) => config[agent] !== false && agentPresent(agent);
 const agentsOn = () => AGENTS.filter(agentOn);
 
+// Says whether it was written, for what must not go ahead otherwise.
 function saveConfig() {
   try {
     writeJson(CONFIG_PATH, config);
+    return true;
   } catch (err) {
     livenessLog(`the settings could not be saved (${err.message})`);
+    return false;
   }
 }
 
@@ -481,11 +484,17 @@ function pushState() {
 // What the icon by the clock says under the pointer: the state, and each
 // agent's usage (lib/tip.js).
 let tipShown = '';
+let tipTimer = null; // for the reset that will change it with nothing else happening
 
 function showTip(lamp, usage = usageNow()) {
   if (!tray) return;
+  const now = Date.now();
   const note = snoozed() ? `Notifications snoozed until ${clockTime(config.snoozeUntil)}` : '';
-  const tip = tipLib.text({ name: NAME, state: LAMP_LABELS[lamp], sessions: sessions.size, providers: usage.providers, note });
+  const tip = tipLib.text({ name: NAME, state: LAMP_LABELS[lamp], sessions: sessions.size, providers: usage.providers, note, now });
+  clearTimeout(tipTimer);
+  const next = tipLib.nextChange(usage.providers, now);
+  // (a timer cannot be set further off than 24.8 days: a week is far enough)
+  if (next) tipTimer = setTimeout(() => showTip(sessionLib.lamp(sessions.values())), Math.min(next - now + 1000, 7 * 24 * 60 * 60 * 1000));
   if (tip === tipShown) return;
   tipShown = tip;
   tray.setToolTip(tip);
@@ -2415,8 +2424,15 @@ function switchAgent(agent) {
   if (on) refreshUsage('startup');
 }
 
+// The limits there are to choose the lamp's ring from, and the list the
+// settings page was last given.
+const dialChoices = (usage) => Pace.choices({ agents: agentsOn().map((id) => ({ id, name: AGENT_NAMES[id] })), providers: usage.providers, chosen: config.dial });
+let dialChoicesGiven = '';
+
 // What the settings page shows.
 function settingsForPage() {
+  const offered = dialChoices(usageNow());
+  dialChoicesGiven = JSON.stringify(offered);
   return {
     // each agent: whether it is on this computer, and whether it is followed
     agents: AGENTS.map((agent) => ({ id: agent, name: PROGRAM_NAMES[agent], present: agentPresent(agent), on: config[agent] !== false })),
@@ -2437,7 +2453,7 @@ function settingsForPage() {
     hideFullscreen: !!config.hideFullscreen,
     // which limit the lamp's ring shows, and what there is to choose from
     dial: Pace.isChoice(config.dial) ? config.dial : Pace.AUTO,
-    dialChoices: Pace.choices({ agents: AGENTS.filter(agentOn).map((id) => ({ id, name: AGENT_NAMES[id] })), providers: usageNow().providers, chosen: config.dial }),
+    dialChoices: offered,
     theme: config.theme,
     notify: !!config.notify,
     notifyAfterSec: config.notifyAfterSec,
@@ -2465,6 +2481,12 @@ function settingsForPage() {
 
 function refreshSettingsPage() {
   if (settingsWin && !settingsWin.isDestroyed()) settingsWin.webContents.send('settings', settingsForPage());
+}
+
+// New figures may bring a limit the open page does not offer yet (or take one
+// away). Only then is it told: figures arrive often.
+function offerNewLimits(usage) {
+  if (settingsWin && !settingsWin.isDestroyed() && JSON.stringify(dialChoices(usage)) !== dialChoicesGiven) refreshSettingsPage();
 }
 
 // The buttons on the settings page. Each resolves to { note }: a sentence for
@@ -2684,7 +2706,7 @@ function checkLimits() {
   clearTimeout(limitsTimer);
   limitsTimer = null;
   const now = Date.now();
-  const { list, next, changed } = limitsLib.check(limitReadings(), limitsMemory, now);
+  const { list, next, changed } = limitsLib.check(limitReadings(), limitsMemory, now, agentsOn());
   if (changed) saveUsage();
   // (what comes up while notifications are held off, or turned off, is not
   // saved up for later: by then it is old news)
@@ -2833,6 +2855,13 @@ function saveUsage() {
   usageSaveTimer = setTimeout(flushUsage, 500);
 }
 
+// For what a restart must not get round (that something has just been asked):
+// written before it is acted on, not a moment later.
+function saveUsageNow() {
+  saveUsage();
+  flushUsage();
+}
+
 function flushUsage() {
   if (!usageSaveTimer) return;
   clearTimeout(usageSaveTimer);
@@ -2876,6 +2905,7 @@ function pushUsage() {
   if (win && !win.isDestroyed()) win.webContents.send('usage', usage);
   showTip(sessionLib.lamp(sessions.values()), usage);
   checkLimits();
+  offerNewLimits(usage);
 }
 
 // (a file read as history may say the same many times over)
@@ -2907,6 +2937,7 @@ function refreshCodexUsage(reason) {
   const decision = codexUsageLib.decide(codexUsage, { now, reason: reason === 'stop' ? 'timer' : reason, signedIn: fs.existsSync(CODEX_AUTH), active });
   if (!decision.ask) return;
   codexUsageLib.onAttempt(codexUsage, now);
+  saveUsageNow();
   // Codex as it is on PATH; failing that, the one a session is open in
   let found = codexApp.find(process.env, process.platform);
   if (!found) {
@@ -3040,7 +3071,7 @@ function renewSignIn(reason) {
   }
   renewing = true;
   usageLib.onRenewStart(usageState, started);
-  saveUsage();
+  saveUsageNow();
   renewal.run(found, { cwd: RENEW_DIR, env: process.env }).then((how) => {
     renewing = false;
     const now = Date.now();
@@ -3091,6 +3122,7 @@ function refreshClaudeUsage(reason) {
   if (!decision.fetch) return;
   usageBusy = true;
   usageLib.onAttempt(usageState, now);
+  saveUsageNow();
   const failed = (what, failure) => {
     const wait = usageLib.onFailure(usageState, Date.now(), failure);
     livenessLog(`usage: ${what}; next try in ${Math.round(wait / 60000)} min`);
@@ -3142,6 +3174,26 @@ let statusLineSettled = Promise.resolve(); // the install in flight, for a scrip
 
 function savedStatusLine() {
   return statusline.isCommand(config.statusLineOriginal) ? config.statusLineOriginal : null;
+}
+
+// What the wrapper behind `entry` (settings.json's statusLine) is wrapping: as
+// the widget's settings record it, or failing that as the wrapper's own copy
+// has it.
+function wrappedStatusLine(entry) {
+  const saved = savedStatusLine();
+  const script = statusline.wrapperPath(entry);
+  if (saved || !script) return saved;
+  try {
+    return statusline.fromCopy(entry, fs.readFileSync(path.join(path.dirname(script), statusline.FILES.originalSh), 'utf8'));
+  } catch {
+    return null;
+  }
+}
+
+// The wrapper is settings.json's status line and the script is not there.
+function wrapperGone(entry) {
+  const script = statusline.wrapperPath(entry);
+  return Boolean(script) && !fs.existsSync(script);
 }
 
 function writeWrapperFiles(original) {
@@ -3243,27 +3295,38 @@ async function installStatusLine() {
   // the commands are Windows ones, and so is everything they are run through
   if (statusLineBusy || process.platform !== 'win32') return;
   statusLineBusy = true;
+  let retry = false;
   try {
     const read = () => (fs.existsSync(CLAUDE_SETTINGS) ? readJson(CLAUDE_SETTINGS) : {});
-    const ctx = () => ({ port: config.port, dir: DATA_DIR, saved: savedStatusLine(), show: config.statusLineShow });
+    const ctx = (now) => ({ port: config.port, dir: DATA_DIR, saved: wrappedStatusLine(now.statusLine), show: config.statusLineShow });
     const settings = read();
     if (settings === null) return; // unparseable: installHooks has already said so
-    const plan = statusline.plan(settings, ctx());
+    const plan = statusline.plan(settings, ctx(settings));
+    // (files that settings.json already runs are not taken from under it)
+    const dropFiles = () => {
+      if (!statusline.isWrapper(settings.statusLine)) removeWrapperFiles();
+    };
     if (plan.kind === 'skip') return;
     if (plan.kind === 'wrap') {
       // ours already, but what it wraps is not on record: nothing to rebuild it from
       if (!plan.original) return;
+      const tried = config.port;
       writeWrapperFiles(plan.original);
       if (plan.current) return;
-      if (!(await tryWrapper())) {
-        removeWrapperFiles();
-        config.statusLineState = 'kept';
-        saveConfig();
+      const worked = await tryWrapper();
+      // the port may have changed, or the status line been turned off or the
+      // hooks taken out, while the wrapper was being tried
+      const next = statusline.afterTrial({ worked, wanted: statusLineWanted(), tried, port: config.port });
+      if (next === 'again') {
+        retry = true;
         return;
       }
-      // turned off, or the hooks taken out, while the wrapper was being tried
-      if (!statusLineWanted()) {
-        removeWrapperFiles();
+      if (next !== 'install') {
+        dropFiles();
+        if (next === 'keep') {
+          config.statusLineState = 'kept';
+          saveConfig();
+        }
         return;
       }
     } else if (plan.current) {
@@ -3272,13 +3335,20 @@ async function installStatusLine() {
     // settings.json may have been rewritten while the wrapper was being tried
     const fresh = read();
     if (fresh === null) return;
-    const again = statusline.plan(fresh, ctx());
+    const again = statusline.plan(fresh, ctx(fresh));
     if (again.kind !== plan.kind || JSON.stringify(again.original) !== JSON.stringify(plan.original)) return;
-    if (fs.existsSync(CLAUDE_SETTINGS)) backup(CLAUDE_SETTINGS);
+    const had = { statusLineOriginal: config.statusLineOriginal, statusLineState: config.statusLineState };
     if (plan.kind === 'wrap') config.statusLineOriginal = plan.original;
     else delete config.statusLineOriginal;
     config.statusLineState = plan.kind;
-    saveConfig();
+    // theirs is not replaced before a record of it is on disk
+    if (!saveConfig() && plan.kind === 'wrap') {
+      Object.assign(config, had);
+      dropFiles();
+      livenessLog('status line: not installed, the command it would replace could not be saved');
+      return;
+    }
+    if (fs.existsSync(CLAUDE_SETTINGS)) backup(CLAUDE_SETTINGS);
     fresh.statusLine = again.statusLine;
     writeJson(CLAUDE_SETTINGS, fresh);
     livenessLog(`status line: installed (${plan.kind})`);
@@ -3288,6 +3358,9 @@ async function installStatusLine() {
     statusLineBusy = false;
     // asked to remove it while this was under way
     if (!statusLineWanted() && statusLineInstalled()) removeStatusLine();
+    // (a call made while this one was busy returned at once: this is its turn.
+    // Here, since the returns above go no further than this block.)
+    if (retry) await installStatusLine();
     refreshSettingsPage(); // (it says how the status line stands)
   }
 }
@@ -3295,8 +3368,9 @@ async function installStatusLine() {
 // Take ours out again, putting back the status line it wrapped. The saved
 // original and the wrapper's files are the only way back to the user's own
 // status line, so they are let go of only once settings.json no longer points
-// at the wrapper. If it cannot be read or written now, everything stays as it
-// is and the next launch tries again. Returns true when ours is out.
+// at the wrapper. If it cannot be read or written now, or there is no record of
+// what to put back, everything stays as it is and the next launch tries again.
+// Returns true when ours is out.
 function removeStatusLine() {
   // an install in flight finishes first, then takes itself out (see its end)
   if (statusLineBusy) return false;
@@ -3306,10 +3380,13 @@ function removeStatusLine() {
       livenessLog('status line: not removed, settings.json could not be read');
       return false;
     }
-    if (statusline.remove(settings, savedStatusLine())) {
+    if (statusline.remove(settings, wrappedStatusLine(settings.statusLine), wrapperGone(settings.statusLine))) {
       backup(CLAUDE_SETTINGS);
       writeJson(CLAUDE_SETTINGS, settings);
       livenessLog('status line: removed');
+    } else if (statusline.isOurs(settings.statusLine)) {
+      livenessLog('status line: not removed, there is no record of the command the wrapper would put back');
+      return false;
     }
   } catch (err) {
     livenessLog(`status line: removal failed (${err && err.message})`);
@@ -3318,7 +3395,8 @@ function removeStatusLine() {
   delete config.statusLineOriginal;
   config.statusLineState = 'off';
   saveConfig();
-  removeWrapperFiles();
+  // (a command of the user's own that runs the wrapper still needs its files)
+  if (!statusline.runsWrapper((readJson(CLAUDE_SETTINGS) || {}).statusLine, DATA_DIR)) removeWrapperFiles();
   return true;
 }
 
@@ -3670,9 +3748,9 @@ function toggleHooks(interactive) {
     // the status line is put back to how it was first; with the hooks gone,
     // nothing would take it out later
     if (statusLineInstalled() && !removeStatusLine()) {
-      const why = `The status line command could not be removed from ${CLAUDE_SETTINGS}, so the hooks were left in place too. Check that the file is valid JSON and try again.`;
+      const why = `The status line command could not be removed from ${CLAUDE_SETTINGS}, so the hooks were left in place too. Check that the file is valid JSON and try again. If it is, there is no record of the status line command ${NAME} wrapped: put your own back as "statusLine" in that file, then try again.`;
       if (interactive) dialog.showErrorBox(NAME, why);
-      return 'They could not be removed: settings.json could not be read.';
+      return 'They could not be removed: the status line could not be put back.';
     }
     removeHooks(interactive);
     return hooksInstalled() ? 'They could not be removed.' : 'Removed. Claude Code no longer reports to the widget.';
@@ -4094,6 +4172,7 @@ if (!app.requestSingleInstanceLock()) {
       syncSessions();
       if (codexStarted) codexWatch.sync();
       checkLimits();
+      showTip(sessionLib.lamp(sessions.values()));
       refreshUsage('timer');
     });
 

@@ -117,7 +117,7 @@ An agent with no figures yet is not listed.
 
 **Codex's figures** are those of its `/status`: the windows the plan has, known by their length (5-hour and weekly on most plans, monthly on some), and any further limits the service names.
 
-**When a limit is nearly used up, Telltale says so**: a notification at 80% and at 95% of any of them, naming the agent, with what is left and when it resets, each once per window. And when a window you had nearly used up (90% or more) resets, another, which is when you can get back to work. **Settings → Notifications → Notify about plan usage** turns these off.
+**When a limit is nearly used up, Telltale says so**: a notification at 80% and at 95% of any of them, naming the agent when both have figures, with what is left and when it resets, each once per window. (A spend limit given no reset time is warned of once, and again only after it has been back under 80%.) And when a window you had nearly used up (90% or more) resets, another, which is when you can get back to work. An agent you have turned off sends neither. **Settings → Notifications → Notify about plan usage** turns these off.
 
 **The icon by the clock says it too**: rest the pointer on the tray icon for the state and each agent's figures in a line, without opening anything.
 
@@ -182,11 +182,17 @@ The widget listens, tracks each session's state, and draws the lamp. At rest it 
 
 - Only a terminal session has a status line. A session in the Claude desktop app runs the hooks, so the lamp follows it, but its replies bring no usage figures.
 - If you already have a status line of your own, it is kept. Claude Code is pointed at a small PowerShell script in `%USERPROFILE%\.telltale\` instead, which forwards the data to the widget without waiting for it and then runs your command with the same input, through the same shell Claude Code would have used, passing its output and exit code straight through. Before `settings.json` is changed the widget tries the wrapper on stand-in data; if your status line does not run cleanly through it, yours is left exactly as it was.
-- Turning off **Settings → Plan usage → Read Claude's usage from its status line**, or removing the hooks, takes the command out again and puts back the entry it wrapped, exactly.
+- Turning off **Settings → Plan usage → Read Claude's usage from its status line**, or removing the hooks, takes the command out again and puts back the entry it wrapped, exactly. Your entry is written down before `settings.json` is changed, and if it cannot be, nothing is changed. Should that record be lost later, your command is read back from the copy beside the wrapper; with neither, the wrapper is left where it is rather than taken out, and the log says so.
 
-**The usage service** (`api.anthropic.com/api/oauth/usage`, read with the Claude Code sign-in token from `.credentials.json`), for the top model's weekly figure, which the status line does not carry, and for the other two before any session has replied. That service is undocumented and refuses anything that asks it often, so the widget asks rarely: when a turn ends or the panel is opened and its own figure is more than a quarter of an hour old, never more than once in five minutes, and never with a token that has expired. After a refusal it waits as long as the service asks, or ten minutes, doubling each time up to an hour.
+**The usage service** (`api.anthropic.com/api/oauth/usage`, read with the Claude Code sign-in token from `.credentials.json`), for the top model's weekly figure, which the status line does not carry, and for the other two when the status line has not brought them. That service is undocumented and refuses anything that asks it often, so the widget asks rarely, and only at these times:
 
-**Claude Code's own saved answer.** Claude Code keeps the usage service's last answer to it in its config file (`cachedUsageUtilization` in `.claude.json`). The widget reads that when it is newer than what it holds: no token, no request.
+- When it starts (or Claude Code is turned on in Settings), and when the pointer comes onto the widget or the panel is opened: if the 5-hour or weekly figure is more than five minutes old, or the service's last answer more than a quarter of an hour old.
+- When a turn ends: if that answer is more than a quarter of an hour old.
+- Every ten minutes, and on waking from sleep, while a Claude Code session is on the widget: if the 5-hour or weekly figure, or that answer, is more than twenty minutes old.
+
+Never twice within five minutes, whatever prompts it and however often the widget is restarted, and never with a token that has expired. After a refusal, or an answer with no figures in it, it waits ten minutes, doubling each time up to an hour, or as long as the service asks if that is longer (up to a day). A sign-in the service turns down (401 or 403) is tried again after half an hour. A dropped connection or a timeout costs no more than the five minutes. A wait survives a restart; a new sign-in token ends it, though the five minutes still apply.
+
+**Claude Code's own saved answer.** Claude Code keeps the usage service's last answer to it in its config file (`cachedUsageUtilization` in `.claude.json`). At each of the times above (and every ten minutes whether or not anything is running), once the last answer the widget holds is more than five minutes old, it reads that file too and takes whatever there is newer than its own: no token, no request.
 
 **If you work only in the Claude app**, the first two sources dry up: the app's sessions run no status line, and the sign-in token is renewed only when Claude Code itself makes a request from a terminal session. So when the token has expired and a figure is wanted, the widget has Claude Code renew it, by running what you would type at a terminal:
 
@@ -204,7 +210,7 @@ claude -p /usage --setting-sources local --strict-mcp-config --no-session-persis
 
 **Its session files.** With every reply, Codex writes down the limits the service has just told it. While Codex is in use the figures are current for the reading.
 
-**Codex itself**, when what the files say has grown old. Codex has a small server built in for the programs that drive it (`codex app-server`), and it answers the question in under a second with Codex's own sign-in, which Telltale never sees: `%USERPROFILE%\.codex\auth.json` is looked for, to know whether Codex is signed in, and never read. It is asked when the panel is opened and the figures are more than five minutes old, or every twenty minutes while Codex sessions are running, and never more than once in five minutes. After a failure it is left alone for ten minutes, doubling up to an hour.
+**Codex itself**, when what the files say has grown old. Codex has a small server built in for the programs that drive it (`codex app-server`), and it answers the question in under a second with Codex's own sign-in, which Telltale never sees: `%USERPROFILE%\.codex\auth.json` is looked for, to know whether Codex is signed in, and never read. It is asked when the widget starts or the panel is opened and the figures are more than five minutes old. While a Codex session is on the widget it is also asked unprompted once they are more than twenty minutes old, which is looked at every ten minutes and when a Claude turn ends (so usually every twenty to thirty minutes). It is never asked twice within five minutes, however often the widget is restarted. After a failure (Codex not answering, or not being found) it is left alone for ten minutes, doubling up to an hour, and a restart does not shorten that either.
 
 ### When a figure cannot be refreshed
 

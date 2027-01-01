@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { MOST, text } = require('../lib/tip');
+const { MOST, text, nextChange } = require('../lib/tip');
 
 const bar = (label, percent) => ({ label, percent });
 const claude = { name: 'Claude', bars: [bar('5h', 42), bar('Week', 61.4), bar('Fable', 20)] };
@@ -37,4 +37,24 @@ test('it is never longer than Windows shows: the later figures go first, and the
   assert.ok(long.length <= MOST, long);
   assert.ok(!long.includes('snoozed'));
   assert.equal(long, 'Telltale: Stopped on an error (12 sessions)\nClaude: 5h 100%, Week 100%\nCodex: 5h 100%, Week 100%');
+});
+
+test('a window that has reset since it was read is nothing used, as on the panel', () => {
+  const now = Date.UTC(2026, 11, 30, 12, 0, 0);
+  const week = { label: 'Week', percent: 96, resetsAt: now + 60000 };
+  const providers = [{ name: 'Claude', bars: [{ label: '5h', percent: 42, resetsAt: null }, week] }];
+  const at = (t) => text({ name: 'Telltale', state: 'Ready', providers, now: t });
+  assert.equal(at(now), 'Telltale: Ready\nClaude: 5h 42%, Week 96%');
+  assert.equal(at(now + 60000), 'Telltale: Ready\nClaude: 5h 42%, Week 0%');
+});
+
+test('the next time the words change by the clock alone is the next reset', () => {
+  const now = Date.UTC(2026, 11, 30, 12, 0, 0);
+  const providers = [
+    { name: 'Claude', bars: [{ resetsAt: now - 1 }, { resetsAt: now + 5000 }, { resetsAt: null }] },
+    { name: 'Codex', bars: [{ resetsAt: now + 3000 }] },
+  ];
+  assert.equal(nextChange(providers, now), now + 3000);
+  assert.equal(nextChange(providers, now + 10000), null);
+  assert.equal(nextChange([], now), null);
 });
