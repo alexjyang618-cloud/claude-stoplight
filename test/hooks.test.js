@@ -162,6 +162,47 @@ test("Claude Code's hooks and Codex's are told apart from the user's, each in th
   assert.deepStrictEqual(both.hooks, {});
 });
 
+test("a command of the user's that only mentions the widget's script or route is theirs", () => {
+  const ours = hooks.command('Stop', { port: 47615 });
+  const mentions = [
+    'node scripts/copy-fixture.js fixtures/telltale-codex-hook.cmd',
+    'grep telltale/event C:/logs/hooks.log',
+    'findstr claude-stoplight/event settings.json',
+    'curl.exe -s http://127.0.0.1:47615/telltale/codex/PermissionRequest',
+    'cmd.exe /d /c "C:\\tools\\wrap.cmd" "C:\\Users\\Al\\.telltale\\telltale-codex-hook.cmd" Stop',
+    'cmd.exe /d /c "C:\\Users\\Al\\not-telltale-codex-hook.cmd" Stop',
+    // one of the widget's own lines, made into something more
+    `${ours} && node notify.js`,
+    `node first.js; ${ours}`,
+    ours.replace('127.0.0.1', 'my.server'),
+    ours.replace('-o NUL', '-o reply.json'),
+  ];
+  for (const command of mentions) {
+    const group = { hooks: [theirs(command)] };
+    assert.strictEqual(hooks.isOurs(group), false, command);
+    const settings = hooks.install({ hooks: { Stop: [{ hooks: [theirs(command), theirs(ours)] }] } }, kit);
+    assert.deepStrictEqual(settings.hooks.Stop[0], group, command);
+    hooks.remove(settings);
+    assert.deepStrictEqual(settings.hooks, { Stop: [group] }, command);
+  }
+});
+
+test('every line the widget writes, or wrote under its old name, is known for its own', () => {
+  const lines = [];
+  for (const port of [1024, 47615, 65535]) {
+    for (const answer of [true, false]) for (const { event } of hooks.EVENTS) lines.push(hooks.command(event, { port, answer }));
+    for (const system of ['C:\\WINDOWS\\System32', '']) {
+      for (const script of ['C:\\Users\\Ana María\\.telltale\\telltale-codex-hook.cmd', 'D:\\telltale-codex-hook.cmd', 'C:\\a&b\\telltale-codex-hook.cmd']) {
+        lines.push(hooks.codexCommand('PermissionRequest', { script, port, system }));
+      }
+    }
+  }
+  // as Clawd wrote them, through 2.0
+  lines.push('curl.exe -s -o NUL -m 1 -X POST --data-binary "@-" http://127.0.0.1:47615/claude-stoplight/event/Stop ; exit 0');
+  lines.push('curl.exe -s -f --connect-timeout 1 -m 3600 -X POST --data-binary "@-" http://127.0.0.1:47615/claude-stoplight/event/PermissionRequest/ask ; exit 0');
+  for (const line of lines) assert.strictEqual(hooks.isOurs({ hooks: [theirs(line)] }), true, line);
+});
+
 test('no folder name can end the hook\'s line early or start another command', () => {
   const at = (dir) => hooks.codexCommand('PermissionRequest', { script: `${dir}\\telltale-codex-hook.cmd`, port: 47615 });
   // names that are only names: the script is run, by its quoted path
