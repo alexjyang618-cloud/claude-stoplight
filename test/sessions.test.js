@@ -661,18 +661,60 @@ test('a session comes back from disk without what it was running', () => {
   assert.ok(!JSON.stringify(saved).includes('secret'));
   const back = S.restore(saved, T0 + MIN);
   assert.deepEqual([back.state, back.main, back.wait.kind, back.since, back.cwd], ['permission', 'working', 'permission', T0 + SEC, 'C:\\dev\\api-server']);
-  // stopped with subagents out: working until they are heard from, or not
-  p.at(5, 'PostToolUse', { tool_name: 'Bash' });
-  p.at(6, 'SubagentStart', agent('a1'));
-  p.at(7, 'Stop', running('a1'));
-  const again = S.restore(JSON.parse(JSON.stringify(S.serialize(p.s))), T0 + MIN);
-  assert.equal(again.state, 'working');
-  S.onTime(again, S.nextTime(again), false);
-  assert.equal(again.state, 'ready');
+
   // a file from before the two were kept apart
   const old = S.restore({ state: 'working', since: T0, lastEvent: T0, waitKind: null }, T0 + SEC);
   assert.deepEqual([old.state, old.main, old.wakeBy], ['working', 'working', null]);
   assert.equal(S.restore({ nonsense: 1 }, T0), null);
+});
+
+test('a subagent in the background is still at work after a restart, however quiet, and by no more than it takes to know it', () => {
+  const p = play();
+  p.at(0, 'UserPromptSubmit', { prompt: 'go' });
+  p.at(1, 'SubagentStart', agent('a1'));
+  p.at(2, 'Stop', running('a1'));
+  p.at(60, 'PreToolUse', agent('a1', bash('sleep 300 && echo secret')));
+  const saved = JSON.parse(JSON.stringify(S.serialize(p.s)));
+  assert.deepEqual(saved.agents, [{ id: 'a1', type: 'Explore', since: T0 + SEC, heard: T0 + MIN }]); // not its task, nor its command
+  const again = () => S.restore(JSON.parse(JSON.stringify(saved)), T0 + 2 * MIN);
+  const back = again();
+  assert.deepEqual([back.state, S.nextTime(back), S.view('x', back, 'x').agents.map((a) => [a.id, a.type, a.since])], ['working', null, [['a1', 'Explore', T0 + SEC]]]);
+  // its command takes five minutes, and nobody hears a thing
+  assert.equal(S.onTime(back, T0 + 6 * MIN, false), null);
+  // it ends as any does
+  p.s = back;
+  p.at(400, 'SubagentStop', agent('a1'));
+  assert.equal(S.nextTime(p.s), T0 + 400 * SEC + S.WAKE_MS);
+  // and if it never says so, it is dropped as any is, and its turn is not said to have taken that long
+  const quiet = again();
+  assert.ok(S.onTime(quiet, T0 + MIN + S.AGENT_QUIET_MS, false));
+  assert.deepEqual([quiet.state, quiet.turnMs, Boolean(quiet.unreadAt)], ['ready', null, true]);
+  // (heard to have ended, it is)
+  p.s = again();
+  p.at(300, 'Stop', running());
+  assert.equal(p.view().turnMs, 300 * SEC);
+  // one that had been quiet for that long already is not taken back: the
+  // session works until it is heard from, or is woken, or not
+  const late = S.restore(saved, T0 + MIN + S.AGENT_QUIET_MS);
+  assert.deepEqual([late.state, late.agents.size], ['working', 0]);
+  S.onTime(late, S.nextTime(late), false);
+  assert.equal(late.state, 'ready');
+});
+
+test('only subagents that outlive a turn are kept, and only those that make sense are brought back', () => {
+  const p = play();
+  p.at(0, 'UserPromptSubmit');
+  p.at(1, 'SubagentStart', agent('fore'));
+  assert.deepEqual(S.serialize(p.s).agents, []); // the turn itself is what is at work
+  p.at(2, 'Stop', running('back'));
+  const saved = S.serialize(p.s);
+  // (a Codex session's are found again by their own files)
+  assert.deepEqual([saved.agents.map((a) => a.id), S.serialize(Object.assign({}, p.s, { provider: 'codex' })).agents], [['back'], []]);
+  const odd = [null, 7, { id: '' }, { id: 'x', heard: 'now' }, { id: 'y', heard: T0 + 9 * MIN }, { id: 'z', heard: T0 }];
+  const back = S.restore(Object.assign({}, saved, { agents: odd }), T0 + MIN);
+  assert.deepEqual([...back.agents.values()].map((a) => [a.id, a.type, a.since, a.heard]), [['y', 'agent', T0 + MIN, T0 + MIN], ['z', 'agent', T0, T0]]);
+  // a file from before they were kept has none
+  assert.deepEqual([S.restore(Object.assign({}, saved, { agents: undefined }), T0 + MIN).wakeBy, S.restore(Object.assign({}, saved, { agents: 'x' }), T0 + MIN).agents.size], [T0 + MIN + S.WAKE_MS, 0]);
 });
 
 // ------------------------------------------------- allowed from now on
