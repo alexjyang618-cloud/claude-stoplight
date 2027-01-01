@@ -657,3 +657,15 @@ test("a fork that carries a thread's replies leaves them to that thread's folder
   put(two, 'archived_sessions/rollout-2026-11-29T10-00-00-th-d.jsonl', [meta('th-d', { cwd: 'C:\\dev\\beta' }), ...old]);
   assert.deepEqual(sum(await readCodex(two)).projects.map((p) => [p.name, p.tokens]), [['alpha', 50]]);
 });
+
+test('a reply dated later than now is counted only once that time has come', async (t) => {
+  const root = scratch(t);
+  put(root, 'projects/C--dev-alpha/a.jsonl', [reply('now', HOUR, [1, 0, 0, 0]), reply('later', -2 * DAY, [1000, 0, 0, 0], 'sess-b', { cwd: 'C:\\dev\\alpha' })]);
+  const state = await read(root);
+  const s = sum(state);
+  assert.deepEqual(s.today, { tokens: 1, sessions: 1 });
+  assert.deepEqual(s.windows.map((w) => [w.tokens, w.sessions]), [[1, 1], [1, 1], [1, 1]]);
+  assert.deepEqual([s.models[0].tokens, s.projects[0].tokens], [1, 1]);
+  // it stays on the books, for when the clock has got there
+  assert.equal(activity.summary(state, NOW + 2 * DAY, { dayStart: utcDay }).today.tokens, 1000);
+});
