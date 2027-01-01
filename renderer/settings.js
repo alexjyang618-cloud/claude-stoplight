@@ -126,6 +126,9 @@ function show(s, back) {
   settings = s;
   $('size').min = s.sizeMin;
   $('size').max = s.sizeMax;
+  // (it goes by fives, and a slider shows nothing between its steps: a size
+  // given in the settings file that is none of them is shown by ones)
+  if (!busy('size')) $('size').step = s.sizePct % 5 ? 1 : 5;
   for (const [id, key] of Object.entries(FIELDS)) {
     if ($(id).type === 'checkbox') $(id).checked = Boolean(s[key]);
     else if (!busy(id) || (back && $(id).value === String(written[id]))) write(id);
