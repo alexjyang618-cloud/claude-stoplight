@@ -511,3 +511,47 @@ test('a spend limit is a month\'s, and is kept as long', () => {
   assert.deepEqual(usage.snapshot(s, T0 + usage.SPEND_KEEP_MS + MIN).bars, []);
   assert.deepEqual(usage.restore(JSON.parse(JSON.stringify(usage.serialize(s))), T0 + usage.SPEND_KEEP_MS + MIN).readings, {});
 });
+
+test('within one window a status line does not take a figure back down, however lately its session was heard from', () => {
+  const HOUR = 60 * MIN;
+  const resets = (T0 + 2 * HOUR) / 1000;
+  const say = (percent, at = resets) => usage.fromStatusLine({ rate_limits: { five_hour: { used_percentage: percent, resets_at: at } } }, 0);
+  const s = usage.createState();
+  const bar = () => usage.snapshot(s, T0 + 3 * MIN).bars[0];
+  const heard = (now) => ({ now, fresh: true, activeAt: now });
+  usage.applyStatusLine(s, say(65), heard(T0));
+  usage.applyStatusLine(s, say(95), heard(T0 + MIN));
+  // the first session's status line runs again, with what it was told before
+  assert.equal(usage.applyStatusLine(s, say(65, resets + 60), heard(T0 + 2 * MIN)), false);
+  assert.deepEqual([bar().percent, bar().asOf], [95, T0 + MIN]);
+  // the same figure again is as new as the session that says it
+  assert.equal(usage.applyStatusLine(s, say(95), heard(T0 + 2 * MIN)), true);
+  assert.equal(bar().asOf, T0 + 2 * MIN);
+  // a spend limit that has been raised reads lower with no less spent, and is
+  // believed; one with less spent is older
+  const spend = (percent, used) => usage.fromStatusLine({ rate_limits: { spend_limit: { used_percentage: percent, used_usd: used, resets_at: resets } } }, 0);
+  const t = usage.createState();
+  usage.applyStatusLine(t, spend(100, 500), heard(T0));
+  assert.equal(usage.applyStatusLine(t, spend(50, 500), heard(T0 + MIN)), true);
+  assert.equal(usage.applyStatusLine(t, spend(40, 400), heard(T0 + 2 * MIN)), false);
+  assert.equal(t.readings.spend.percent, 50);
+  // another window (a reset, or another account's) starts where it starts
+  assert.equal(usage.applyStatusLine(s, say(4, resets + 3 * 60 * 60), heard(T0 + 3 * MIN)), true);
+  assert.equal(bar().percent, 4);
+  // and the service's own answer has the last word either way
+  usage.onSuccess(s, T0 + 3 * MIN, usage.fromApi({ five_hour: { utilization: 2, resets_at: new Date((resets + 3 * 60 * 60) * 1000).toISOString() } }, T0 + 3 * MIN));
+  assert.equal(bar().percent, 2);
+});
+
+test('an older saved answer does not bring back a model limit a newer one dropped', () => {
+  const model = { kind: 'weekly_scoped', percent: 100, scope: { model: { display_name: 'Fable' } } };
+  const s = fresh(T0);
+  usage.onSuccess(s, T0 + 10 * MIN, usage.fromApi({ five_hour: { utilization: 5 } }, T0 + 10 * MIN));
+  const older = usage.fromCache({ cachedUsageUtilization: { fetchedAtMs: T0 + MIN, utilization: { limits: [model] } } }, T0 + 11 * MIN);
+  usage.applyCached(s, older);
+  assert.equal(s.readings.model, undefined);
+  // one saved since that answer is believed
+  const newer = usage.fromCache({ cachedUsageUtilization: { fetchedAtMs: T0 + 12 * MIN, utilization: { limits: [model] } } }, T0 + 13 * MIN);
+  assert.equal(usage.applyCached(s, newer), true);
+  assert.equal(s.readings.model.percent, 100);
+});
