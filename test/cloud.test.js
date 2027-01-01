@@ -276,6 +276,21 @@ test('a session taken off the widget comes back only for work begun or a questio
   assert.equal(K.isCloud('0b1f6e52-aaaa-bbbb-cccc-000000000000'), false);
 });
 
+test('where the service has no word for finished, one seen at work and then idle has finished', () => {
+  const { session: s } = took(null, {}, { now: NOW - 10 * MIN });
+  s.turnStart = NOW - 10 * MIN;
+  const r = took(s, { state: 'idle', over: true, at: NOW - MIN });
+  assert.equal(r.react, 'done');
+  assert.equal(s.unreadAt, NOW);
+  assert.equal(s.turnMs, 9 * MIN);
+  // and it is not finished over again at every look after
+  s.unreadAt = null;
+  assert.equal(took(s, { state: 'idle', over: true, at: NOW - MIN }).changed, false);
+  assert.equal(s.unreadAt, null);
+  // one first met idle has nothing to show for itself
+  assert.equal(took(null, { state: 'idle', over: true, at: NOW - MIN }, { news: false }).session.unreadAt, null);
+});
+
 // ------------------------------------------------------ Claude's own answer
 
 const claudeRow = (more) =>
