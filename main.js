@@ -3338,8 +3338,17 @@ function refreshCodexUsage(reason) {
     saveUsage();
     return;
   }
+  // (the folder Codex is run in. Where it cannot be made Codex is not run, which
+  // is a failure like another: waited out, and no reason never to ask again)
+  try {
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+  } catch (err) {
+    const wait = codexUsageLib.onFailure(codexUsage, now);
+    livenessLog(`codex usage: the folder to run Codex in could not be made (${(err && err.code) || err}); next try in ${Math.round(wait / 60000)} min`);
+    saveUsage();
+    return;
+  }
   codexAsking = true;
-  fs.mkdirSync(DATA_DIR, { recursive: true });
   codexApp.ask(found, { spawn, env: process.env, cwd: DATA_DIR, version: app.getVersion() }).then((r) => {
     codexAsking = false;
     const at = Date.now();
