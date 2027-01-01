@@ -2765,7 +2765,9 @@ function switchAgent(agent) {
       if (statusLineInstalled()) removeStatusLine();
       removeHooks(false);
       for (const [id, s] of [...sessions]) if (s.provider !== 'codex') sessions.delete(id);
-      for (const ask of [...asks.keys()]) if (!asks.get(ask).codex) letGo(ask);
+      // (as they stood: letting go of the first lets go of every other whose
+      // session has gone with it, and those are no longer there to be asked of)
+      for (const [ask, held] of [...asks]) if (!held.codex) letGo(ask);
     }
     followCloud();
   } else {
