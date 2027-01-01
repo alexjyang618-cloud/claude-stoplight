@@ -1903,16 +1903,17 @@ let bootTime = null; // when the computer was started (lib/registry.js: bootedAt
 function syncSessions() {
   watchSessionsDir(); // (does nothing while the watch holds)
   try {
-    reconcileSessions();
-    if (refreshNames()) reconcileSessions();
+    // (with Claude Code not followed, its list is not looked at. Read once for
+    // both passes: the second is the first again, with the names it asked for)
+    const reg = agentOn('claude') ? readSessionRegistry() : { byId: new Map(), byPid: new Map() };
+    reconcileSessions(reg);
+    if (refreshNames()) reconcileSessions(reg);
   } catch (err) {
     livenessLog(`sync failed: ${err && err.message}`);
   }
 }
 
-function reconcileSessions() {
-  // (with Claude Code not followed, its list is not looked at)
-  const reg = agentOn('claude') ? readSessionRegistry() : { byId: new Map(), byPid: new Map() };
+function reconcileSessions(reg) {
   const now = Date.now();
   registryCache = { at: now, reg };
   // (as it was first worked out, whatever the clock has been put forward to since)
