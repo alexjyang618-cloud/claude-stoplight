@@ -66,7 +66,25 @@ test('a window that was not nearly used up resets without a word', () => {
   limits.check(by(reading('session', 85, 40 * MIN)), memory, NOW);
   const r = limits.check({}, memory, NOW + 41 * MIN);
   assert.deepStrictEqual(r.list, []);
-  assert.strictEqual(memory.session.told, 0);
+  assert.strictEqual(r.changed, true);
+  // (and nothing is kept of a window that is over: the next figure starts afresh)
+  assert.deepStrictEqual(memory, {});
+});
+
+test('nothing is kept of a window that is over, so a limit that is never read again leaves nothing behind', () => {
+  const memory = limits.createMemory();
+  const spark = (percent, resetsIn, at) => [{ key: 'spark:weekly', id: 'codex:spark:weekly', label: 'Spark', percent, resetsAt: NOW + resetsIn, asOf: at }];
+  limits.check(spark(96, HOUR, NOW), memory, NOW);
+  assert.deepStrictEqual(limits.check([], memory, NOW + HOUR + MIN).list.map((a) => a.kind), ['reset']);
+  assert.deepStrictEqual(memory, {});
+  // read again in a later window, it is warned of as anything first seen is
+  assert.deepStrictEqual(limits.check(spark(82, 9 * HOUR, NOW + 2 * HOUR), memory, NOW + 2 * HOUR).list.map((a) => a.kind), ['near']);
+  assert.strictEqual(memory['codex:spark:weekly'].told, 80);
+  // what older versions kept of such windows is not brought back, and what still says something is
+  assert.deepStrictEqual(limits.restore({ old: { name: 'old limit', window: null, peak: 0, told: 0 }, spend: { name: 'spend limit', window: null, peak: 85, told: 80 }, weekly: { name: 'weekly limit', window: NOW + HOUR, peak: 0, told: 0 } }), {
+    spend: { name: 'spend limit', window: null, peak: 85, told: 80 },
+    weekly: { name: 'weekly limit', window: NOW + HOUR, peak: 0, told: 0 },
+  });
 });
 
 test('a reset found out about hours late (the computer was asleep) is not news', () => {
