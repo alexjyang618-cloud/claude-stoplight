@@ -329,6 +329,48 @@ test('a thread that goes on in a later file while it is open is found there, wit
   assert.equal(g.w.thread(A).f.turn, 'new');
 });
 
+test('one thread is found and read by itself, whatever the reading of the others is held up by', async () => {
+  const h = home();
+  for (const id of [A, B]) {
+    h.write(id, meta(id) + started(NOW));
+    h.lock(id);
+  }
+  await h.w.sync();
+  h.take();
+  h.write(A, called(NOW + 1000, 'c1', 'npm publish'));
+  // B's file is not to be had for as long as this test likes
+  const stat = fs.promises.stat;
+  let letIn;
+  const shut = new Promise((resolve) => (letIn = resolve));
+  fs.promises.stat = async (file, ...rest) => {
+    if (file === h.file(B)) await shut;
+    return stat(file, ...rest);
+  };
+  try {
+    const all = h.w.poll();
+    const t = await h.w.find(A);
+    assert.equal(t.thread, A);
+    assert.deepEqual([...t.f.calls.keys()], ['c1']);
+    // and so is one not come to yet, while a look at the locks waits for the other
+    h.w.clear();
+    const looking = h.w.sync();
+    assert.equal((await h.w.find(A)).f.turn, 't1');
+    letIn();
+    await Promise.all([all, looking]);
+  } finally {
+    letIn();
+    fs.promises.stat = stat;
+  }
+  // come to by both at once, it is still told of once
+  assert.equal(h.take().filter((e) => e[0] === 'found' && e[1] === A).length, 1);
+  assert.equal(h.w.threads().length, 2);
+  // one that is not open is not found
+  assert.equal(await h.w.find(C), null);
+  h.lock(A, false);
+  h.w.clear();
+  assert.equal(await h.w.find(A), null);
+});
+
 test('a thread closed and opened again at once is followed in the file it then has', async () => {
   const h = home();
   h.write(A, meta(A) + started(NOW - 5000, 'old'));

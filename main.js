@@ -594,10 +594,10 @@ function canAsk(payload) {
 }
 
 // Keep a hook's request open until there is an answer to give it. `codex`: the
-// thread it is of, when it is Codex's: { t, hwnd }.
+// thread it is of, when it is Codex's: { t, hwnd, until }.
 function holdAsk(res, payload, codex = null) {
   const ask = `q${(askCount += 1)}`;
-  const timer = setTimeout(() => letGo(ask), codex ? CODEX_HOLD_MS : payload.agent_id ? ASK_HOLD_AGENT_MS : ASK_HOLD_MS);
+  const timer = setTimeout(() => letGo(ask), codex ? Math.max(0, codex.until - Date.now()) : payload.agent_id ? ASK_HOLD_AGENT_MS : ASK_HOLD_MS);
   asks.set(ask, { res, timer, codex });
   res.on('close', () => {
     if (!asks.has(ask)) return;
@@ -1029,12 +1029,19 @@ function followCodex() {
 // the panel: the user is being asked (not a reviewer of Codex's own, and not a
 // script), answering from the panel is wanted, and they are not at the
 // session's window, where the prompt would otherwise be waiting for them.
+//
+// Its user is shown nothing anywhere until then, so the time it may be held
+// runs from when it came, the reading of its file included; that file alone is
+// read; and a request that is known not to be for the panel waits for no
+// reading at all.
 async function codexHook(event, payload, res) {
+  const came = Date.now();
   const nothing = () => {
     if (res.writableEnded) return;
     res.statusCode = 204;
     res.end();
   };
+  const late = setTimeout(nothing, CODEX_HOLD_MS);
   try {
     const id = payload && typeof payload.session_id === 'string' ? payload.session_id.toLowerCase() : null;
     if (event !== 'PermissionRequest' || !id || !agentOn('codex')) return nothing();
@@ -1046,20 +1053,18 @@ async function codexHook(event, payload, res) {
     }
     const thread = typeof payload.agent_id === 'string' && payload.agent_id ? payload.agent_id.toLowerCase() : id;
     if (thread === id) codexWatch.know(id, payload.transcript_path);
-    let t = codexWatch.thread(thread);
-    if (!t) {
-      codexWatch.expect(thread);
-      await codexWatch.sync();
-    }
+    const known = codexWatch.thread(thread);
+    if (!config.answer || (known && !codexOffer(known, payload))) nothing();
     // the call it is about is the last thing in the file: read up to it
-    await codexWatch.poll();
-    t = codexWatch.thread(thread);
+    const t = await codexWatch.find(thread);
     if (!t) {
       livenessLog(`codex: a request from ${thread.slice(0, 8)}, which is not being followed`);
       return nothing();
     }
-    const got = codexLib.asked(t.f, payload);
-    if (got.skip) return nothing();
+    // (a subagent's is shown with its session, which may not have been come to yet)
+    if (!codexWatch.thread(t.session)) await codexWatch.find(t.session);
+    const got = codexLib.asked(t.f, payload, came);
+    if (got.skip || got.over) return nothing();
     const session = t.session;
     const now = Date.now();
     if (got.review) {
@@ -1076,9 +1081,8 @@ async function codexHook(event, payload, res) {
       watchCodexWaits();
       return;
     }
-    const s = sessions.get(session);
-    const hwnd = config.answer && !res.writableEnded && !res.destroyed ? codexWindowAway(s) : 0;
-    const ask = hwnd ? holdAsk(res, payload, { t, hwnd }) : null;
+    const hwnd = res.writableEnded || res.destroyed ? 0 : codexOffer(t, payload);
+    const ask = hwnd ? holdAsk(res, payload, { t, hwnd, until: came + CODEX_HOLD_MS }) : null;
     livenessLog(`codex: ${session.slice(0, 8)} asks leave for ${got.event[1].tool_name}${ask ? `, held for the panel as ${ask}` : ', answered in its own window'}`);
     applyCodex(session, got.event[0], got.event[1], now, ask, false);
     if (ask) sweepAsks(); // in case nothing came of it
@@ -1089,7 +1093,15 @@ async function codexHook(event, payload, res) {
   } catch (err) {
     livenessLog(`codex: the hook's request could not be taken (${err && err.message})`);
     nothing();
+  } finally {
+    clearTimeout(late);
   }
+}
+
+// The window to hold a request of this thread's for the panel against, or 0
+// when it is not to be held, as far as is known now.
+function codexOffer(t, payload) {
+  return config.answer && codexLib.canOffer(t.f, payload) ? codexWindowAway(sessions.get(t.session)) : 0;
 }
 
 // The window a session is in, when there is one and the user is not at it; 0

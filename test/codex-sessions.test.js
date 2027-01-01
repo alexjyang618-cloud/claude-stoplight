@@ -312,6 +312,52 @@ test('asked before the file has the call, it is matched to the call once that is
   assert.equal(p.s.state, 'working');
 });
 
+test('only a request the user could answer from the panel is one to offer there', () => {
+  const p = asking([['a', 'Shell', 'npm publish']], bash('npm publish'));
+  assert.equal(codex.canOffer(p.f, bash('npm publish')), true);
+  // one too long to be read whole has no buttons, and would only keep Codex from asking
+  assert.equal(codex.canOffer(p.f, bash(`echo ${'x'.repeat(20000)}`)), false);
+  assert.equal(codex.canOffer(p.f, { tool_name: 'Bash', tool_input: 'nonsense' }), false);
+  // nor one that a reviewer of Codex's own is asked about, or nobody
+  p.take({ kind: 'turn', at: T, turn: 't1', model: null, cwd: null, reviewer: 'auto_review', policy: 'on-request', effort: null });
+  assert.equal(codex.canOffer(p.f, bash('npm publish')), false);
+  const script = codex.follower('thread-2');
+  codex.take(script, meta({ id: 'thread-2', session: 'thread-2', source: 'exec' }));
+  assert.equal(codex.canOffer(script, bash('npm publish')), false);
+});
+
+test('a request answered while its file was still being read is not shown as waiting', () => {
+  const came = T + 2 * SEC;
+  const reading = () => {
+    const p = player();
+    p.take(meta());
+    p.take(start(T));
+    return p;
+  };
+  // it has run since the request came
+  const p = reading();
+  p.take(call(T + SEC, 'a', 'Shell', 'npm publish'));
+  p.take(result(came + 3 * SEC, 'a'));
+  assert.deepEqual(codex.asked(p.f, bash('npm publish'), came), { over: true });
+  assert.equal(p.f.awaited, null);
+  // the same command run before is not it, and nor is another run since
+  const q = reading();
+  q.take(call(T, 'a', 'Shell', 'npm publish'));
+  q.take(result(T + SEC, 'a'));
+  q.take(call(T + SEC, 'b', 'Shell', 'git status'));
+  q.take(result(came + SEC, 'b'));
+  assert.equal(codex.asked(q.f, bash('npm publish'), came).event[0], 'PermissionRequest');
+  // nor is one of two alike, with the other still open
+  const two = reading();
+  for (const id of ['a', 'b']) two.take(call(T + SEC, id, 'Shell', 'npm publish'));
+  two.take(result(came + SEC, 'a'));
+  assert.equal(codex.asked(two.f, bash('npm publish'), came).event[0], 'PermissionRequest');
+  // and its turn may have ended
+  const r = reading();
+  r.take(end(came + SEC));
+  assert.deepEqual(codex.asked(r.f, Object.assign({ turn_id: 't1' }, bash('npm publish')), came), { over: true });
+});
+
 test('a program waited on is told from another by the cell it runs in', () => {
   const p = asking([['a', 'Shell', 'npm publish'], ['b', 'Shell', 'npm run build']], bash('npm publish'));
   p.take(Object.assign(result(T + 32 * SEC, 'a'), { running: true, cell: '1' }));
