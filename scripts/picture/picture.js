@@ -10,7 +10,8 @@
 //     [--root <checkout>]   (another checkout's renderer/, a worktree's say)
 //
 // The fixtures are in fixtures.js beside this file: calm, busy, working, done,
-// stale, empty, solo; their sessions are named s-<label>. --hot is what the
+// stale, empty, solo, cloud; their sessions are named s-<label> (a cloud
+// one cloud:<agent>:<label>). --hot is what the
 // pointer is on, which brings out its plate. --eval runs once the fixture is in
 // and the panel is open: the page's callbacks are in __cb (__cb.usage({...}),
 // __cb.state({...})), and pointAt is switched off, so setHot does its work. The

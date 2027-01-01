@@ -58,6 +58,7 @@ function session(now, o) {
       branch: null,
       tokens: null,
       replies: null,
+      cloud: null,
     },
     o
   );
@@ -277,6 +278,71 @@ function empty(now) {
   };
 }
 
+// Sessions that run in the cloud among ones on this computer: one of Claude
+// Code's at work, one of Codex's waiting on the user, and one of Claude
+// Code's that has finished and not been looked at.
+function cloud(now) {
+  const base = calm(now);
+  const remote = (o) => session(now, Object.assign({ cwd: null }, o, { id: `cloud:${o.provider || 'claude'}:${o.label}` }));
+  base.state.lamp = 'permission';
+  base.state.sessions = [
+    remote({
+      label: 'Fix the flaky auth test',
+      provider: 'codex',
+      state: 'permission',
+      rank: 0,
+      since: now - 3 * MIN - 20 * 1000,
+      wait: { kind: 'question', tool: null, subject: 'Should the test wait for the token to be renewed, or stub the clock instead?', agent: null, ask: null, full: null, always: null, more: false },
+      context: { model: 'GPT-6.3 Astra', percent: null, tokens: null, size: null },
+      cloud: { repo: 'sam/api-server', branch: 'codex/flaky-auth' },
+    }),
+    session(now, {
+      label: 'claude-stoplight',
+      state: 'working',
+      rank: 2,
+      since: now - 2 * MIN - 5 * 1000,
+      tool: 'Edit',
+      subject: 'renderer/app.js',
+      toolSince: now - 8000,
+      asked: 'Show cloud sessions on the panel.',
+      context: { model: 'Fable 5.2', tokens: 240000, percent: 24 },
+      branch: 'work/3.3.0',
+    }),
+    remote({
+      label: 'Add a dark mode toggle',
+      state: 'working',
+      rank: 2,
+      since: now - 7 * MIN,
+      subject: 'Running the tests',
+      context: { model: 'Opus 5.6', percent: null, tokens: null, size: null },
+      cloud: { repo: 'sam/docs-site', branch: 'claude/dark-mode' },
+    }),
+    remote({
+      label: 'Upgrade the build to Node 24',
+      state: 'ready',
+      rank: 3,
+      since: now - 14 * MIN,
+      unread: true,
+      said: 'The build is on Node 24 and the tests pass. One warning from the bundler is left, which was there before.',
+      turnMs: 6 * MIN + 30 * 1000,
+      context: { model: 'Sonnet 5.6', percent: null, tokens: null, size: null },
+      cloud: { repo: 'sam/infra', branch: 'claude/node-24' },
+    }),
+    session(now, {
+      label: 'Home',
+      cwd: 'C:\\Users\\sam',
+      state: 'ready',
+      rank: 4,
+      since: now - 40 * MIN,
+      asked: 'What is listening on port 47615?',
+      said: 'Telltale itself.',
+      context: { model: 'Fable 5.2', tokens: 121000, percent: 12 },
+      tokens: 1.2e6,
+    }),
+  ];
+  return base;
+}
+
 // Only Claude Code is followed, and its plan has one more limit than most.
 function solo(now) {
   const base = calm(now);
@@ -288,4 +354,4 @@ function solo(now) {
   return base;
 }
 
-module.exports = { calm, busy, working, done, stale, empty, solo };
+module.exports = { calm, busy, working, done, stale, empty, solo, cloud };
