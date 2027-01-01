@@ -302,6 +302,29 @@ test('another call of the same tool is not the answer', () => {
   assert.equal(p.lamp(), 'working');
 });
 
+test('two files of the same name in different folders are told apart, however each is written', () => {
+  const edit = (file_path) => ({ tool_name: 'Edit', tool_input: { file_path, old_string: 'a', new_string: 'b' } });
+  const p = play();
+  p.at(0, 'UserPromptSubmit');
+  p.s = asked(p.s, 1, edit('C:\\dev\\app\\src\\index.js'), 'q1');
+  p.s = asked(p.s, 1.1, edit('C:\\dev\\app\\test\\index.js'), 'q2');
+  S.answered(p.s, 'q1', T0 + 5 * SEC);
+  assert.equal(p.at(6, 'PostToolUse', edit('C:\\dev\\app\\src\\index.js')), null); // the one allowed has run
+  assert.deepEqual([p.lamp(), S.openAsks(p.s)], ['permission', ['q2']]);
+  // the same file by a longer path, with the other slashes, in another case
+  p.at(9, 'PostToolUse', edit('c:/Dev/app/test/index.js'));
+  assert.deepEqual([p.lamp(), S.openAsks(p.s)], ['working', []]);
+  for (const [before, after] of [['test/index.js', 'C:\\dev\\app\\test\\index.js'], ['.\\index.js', '/home/me/app/index.js'], ['C:\\dev\\app\\index.js', 'app/index.js']]) {
+    p.s = asked(p.s, 20, edit(before), 'q3');
+    p.at(21, 'PostToolUse', edit(after));
+    assert.deepEqual([before, S.openAsks(p.s)], [before, []]);
+  }
+  // (a name that only ends the same is another file)
+  p.s = asked(p.s, 30, edit('index.js'), 'q4');
+  assert.equal(p.at(31, 'PostToolUse', edit('C:\\dev\\app\\my-index.js')), null);
+  assert.deepEqual(S.openAsks(p.s), ['q4']);
+});
+
 test('two long commands that begin alike are still told apart', () => {
   const p = play();
   const start = `cd /c/dev && ${'x'.repeat(300)}`;
