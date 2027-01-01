@@ -293,6 +293,40 @@ test('a thread that goes on in a later file is followed there: when it is opened
   assert.deepEqual(g.take(), [['took', B, 'end', false, 'Stop']]);
 });
 
+test('a look at the locks that fails says nothing of who has ended', async () => {
+  const h = home();
+  h.write(A, meta(A) + started(NOW));
+  h.lock(A);
+  await h.w.sync();
+  h.take();
+  const readdir = fs.promises.readdir;
+  const locks = path.join(h.dir, 'thread-writer-locks');
+  const failing = async (code) => {
+    fs.promises.readdir = async (dir, ...rest) => {
+      if (dir === locks) throw Object.assign(new Error('no'), { code });
+      return readdir(dir, ...rest);
+    };
+    try {
+      await h.w.sync();
+    } finally {
+      fs.promises.readdir = readdir;
+    }
+  };
+  await failing('EBUSY');
+  assert.deepEqual(h.take(), []);
+  assert.equal(h.w.thread(A).f.turn, 't1');
+  // and the next one that succeeds does
+  h.lock(A, false);
+  await h.w.sync();
+  assert.deepEqual(h.take(), [['gone', A]]);
+  // a folder that is not there is a Codex with nothing open
+  h.lock(A);
+  await h.w.sync();
+  h.take();
+  await failing('ENOENT');
+  assert.deepEqual(h.take(), [['gone', A]]);
+});
+
 test('a held lock with no file to follow is looked for again, less and less often', async () => {
   const h = home();
   h.lock(A);
