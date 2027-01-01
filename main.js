@@ -2900,8 +2900,8 @@ function settingsForPage() {
   const here = agentsHere();
   agentsHereGiven = JSON.stringify(here);
   return {
-    // each agent: whether it is on this computer, and whether it is followed
-    agents: AGENTS.map((agent) => ({ id: agent, name: PROGRAM_NAMES[agent], present: here[agent], on: config[agent] !== false })),
+    // each agent: whether it is on this computer; and whether it is followed
+    agents: AGENTS.map((agent) => ({ id: agent, present: here[agent] })),
     claude: config.claude !== false,
     codex: config.codex !== false,
     // Codex's hook: there or not, and whether its user has agreed to it
@@ -2912,7 +2912,6 @@ function settingsForPage() {
     claudeCloud: config.claudeCloud !== false,
     codexCloud: config.codexCloud === true,
     codexSignedIn: here.signedIn,
-    name: NAME,
     port: config.port,
     portNote,
     saveNote,
