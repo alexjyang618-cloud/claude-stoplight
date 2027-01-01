@@ -1040,12 +1040,7 @@ async function codexHook(event, payload, res) {
   try {
     const id = payload && typeof payload.session_id === 'string' ? payload.session_id.toLowerCase() : null;
     if (event !== 'PermissionRequest' || !id || !agentOn('codex')) return nothing();
-    // (it has run, so its user has agreed to it: lib/codex-trust.js cannot always tell)
-    if (!config.codexHeardAt) {
-      config.codexHeardAt = Date.now();
-      saveConfig();
-      refreshSettingsPage();
-    }
+    noteCodexHeard();
     const thread = typeof payload.agent_id === 'string' && payload.agent_id ? payload.agent_id.toLowerCase() : id;
     if (thread === id) codexWatch.know(id, payload.transcript_path);
     let t = codexWatch.thread(thread);
@@ -1804,6 +1799,16 @@ const readText = (file) => {
   }
 };
 
+// A call from the hook has come in: it has run, so its user has agreed to it,
+// which lib/codex-trust.js cannot always tell from the config.
+function noteCodexHeard() {
+  const heard = codexTrust.witness({ text: readText(CODEX_CONFIG), file: CODEX_HOOKS, places: hooksLib.places(readJson(CODEX_HOOKS)) });
+  if (heard === config.codexHeard) return;
+  config.codexHeard = heard;
+  saveConfig();
+  refreshSettingsPage();
+}
+
 // Codex runs a hook only once its user has agreed to it, and what they agreed
 // to is that hook as it then stood. Whether they have is in Codex's config
 // (lib/codex-trust.js): 'none' (no hook of ours is there), 'untrusted',
@@ -1811,13 +1816,12 @@ const readText = (file) => {
 function codexTrustNow() {
   const places = hooksLib.places(readJson(CODEX_HOOKS));
   if (!places.length) return 'none';
-  const how = codexTrust.status({ text: readText(CODEX_CONFIG), file: CODEX_HOOKS, places, stale: config.codexStale });
-  // (it has run since it was last changed, which says the same)
-  return how === 'untrusted' && config.codexHeardAt ? 'trusted' : how;
+  return codexTrust.status({ text: readText(CODEX_CONFIG), file: CODEX_HOOKS, places, stale: config.codexStale, heard: config.codexHeard });
 }
 
 function installCodexHook(interactive, quiet) {
   let settings = { hooks: {} };
+  let outdated = null; // the approvals of a hook of ours that is about to change
   const say = (message) => {
     if (quiet) return;
     livenessLog(`codex: ${message}`);
@@ -1833,10 +1837,7 @@ function installCodexHook(interactive, quiet) {
     // holds: it is remembered as out of date, so that it is not taken for
     // agreement to the new one.
     if (hooksLib.installed(settings) && !hooksLib.complete(settings, codexKit())) {
-      const had = codexTrust.hashes({ text: readText(CODEX_CONFIG), file: CODEX_HOOKS, places: hooksLib.places(settings) });
-      config.codexStale = [...new Set([...config.codexStale, ...had])].slice(-20);
-      config.codexHeardAt = 0;
-      saveConfig();
+      outdated = codexTrust.hashes({ text: readText(CODEX_CONFIG), file: CODEX_HOOKS, places: hooksLib.places(settings) });
     }
   }
   const existed = fs.existsSync(CODEX_HOOKS);
@@ -1854,6 +1855,12 @@ function installCodexHook(interactive, quiet) {
     return false;
   }
   livenessLog('codex: the hook is installed');
+  // (only now that it has changed: a write that failed leaves the old one, and
+  // its approval, good)
+  if (outdated) {
+    config.codexStale = [...new Set([...config.codexStale, ...outdated])].slice(-20);
+    config.codexHeard = '';
+  }
   hooksLib.settle(config, 'codex');
   saveConfig();
   if (interactive) {
@@ -1882,6 +1889,7 @@ function removeCodexHook(interactive) {
     dialog.showErrorBox(NAME, `${CODEX_HOOKS} could not be changed, so it was left as it was: ${err.message}`);
     return;
   }
+  config.codexHeard = '';
   hooksLib.settle(config, 'codex');
   saveConfig();
   try {

@@ -144,3 +144,26 @@ test('the approvals on record are listed once each, for remembering', () => {
   assert.deepEqual(trust.hashes({ text: null, file: FILE, places }), []);
   assert.deepEqual(trust.hashes({ text, file: FILE }), []);
 });
+
+test('a hook that has been heard from is taken as approved while it stands and reads as it did then', () => {
+  // Codex ran it, though nothing this reads says it was approved
+  const heard = trust.witness({ text: '', file: FILE, places: [PLACE] });
+  assert.equal(at('', { heard }), 'trusted');
+  assert.equal(at('model = "gpt"', { heard }), 'trusted');
+  // moved to another place, as by putting it back after someone else's
+  assert.equal(at('', { heard, places: [{ event: 'PermissionRequest', group: 1, hook: 0 }] }), 'untrusted');
+  // never heard
+  assert.equal(at('', { heard: '' }), 'untrusted');
+  assert.equal(at('', { heard: undefined }), 'untrusted');
+});
+
+test('an approval withdrawn or changed since the hook was heard from is not covered by that', () => {
+  const text = `[hooks.state.'${KEY}']\ntrusted_hash = "sha256:aa"`;
+  const heard = trust.witness({ text, file: FILE, places: [PLACE] });
+  assert.equal(at('', { heard }), 'untrusted');
+  assert.equal(at(text.replace('sha256:aa', 'sha256:bb'), { heard, stale: ['sha256:bb'] }), 'untrusted');
+  // (still on record as it was: it ran with this, whatever is thought of it)
+  assert.equal(at(text, { heard, stale: ['sha256:aa'] }), 'trusted');
+  // and turned off stays turned off
+  assert.equal(at(`${text}\nenabled = false`, { heard }), 'disabled');
+});
