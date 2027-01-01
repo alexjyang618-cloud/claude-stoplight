@@ -4505,9 +4505,11 @@ function setUpAgents() {
   }
   // Hooks that are in and not as they should be: a change (of the port, say)
   // that could not be written when it was made. They are put right when they
-  // can be, and until then they go on calling where they did.
-  if (agentOn('claude') && config.setupDone && hooksInstalled() && !hooksComplete() && owed('claude again')) {
-    if (paced('claude again', () => installHooks(false, true))()) {
+  // can be, and until then they go on calling where they did. (Each file is
+  // read once, and only when there is a try to be made.)
+  if (agentOn('claude') && config.setupDone && owed('claude again')) {
+    const settings = readJson(CLAUDE_SETTINGS);
+    if (hooksLib.installed(settings) && !hooksLib.complete(settings, claudeKit()) && paced('claude again', () => installHooks(false, true))()) {
       livenessLog('hooks: put right');
       if (config.statusLine) installStatusLine();
       refreshSettingsPage();
