@@ -3489,8 +3489,9 @@ async function checkForUpdatesQuietly() {
 
 function installUpdate() {
   if (!updater || !updateReady) return;
-  // (it closes the windows itself, before the app says it is quitting)
-  quitting = true;
+  // (nothing is said here of quitting. The updater quits by app.quit(), which
+  // says so, in before-quit, ahead of closing any window; and one that cannot
+  // run the installer does not quit at all)
   updater.quitAndInstall();
 }
 
