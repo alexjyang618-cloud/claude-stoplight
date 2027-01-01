@@ -859,6 +859,13 @@ td {
   0%, 100% { transform: scale(1); }
   50% { transform: scale(var(--low, 0.636)); }
 }
+/* (Opened, the one light is not seen: it is held as it was, and only the
+   lights that are seen breathe. Held and not stopped, so that the lights it
+   divides into begin as large as it was at that moment; and shut, it goes on
+   in step with them: app.js, breatheTogether.) */
+.open #light-dot {
+  animation-play-state: paused;
+}
 /* waited on for five minutes, the housing is red: the dial is not drawn on
    it, and the light is the housing's own ink */
 .urgent:not(.open) #dial { opacity: 0; }

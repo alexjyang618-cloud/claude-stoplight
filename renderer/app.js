@@ -1651,9 +1651,15 @@ window.telltale.onReact(({ type }) => {
 
 // While an agent works its light breathes (style.css). The light at rest and
 // the lights it gives way to breathe as one, whenever each of them began, so
-// that the lamp opens and shuts without a start.
+// that the lamp opens and shuts without a start. (But not the light at rest
+// while the panel is open: it is not seen then, and is held as it was, and
+// given a start here it would breathe again. It is put in step as the panel
+// shuts.)
 function breatheTogether() {
-  for (const a of document.getAnimations()) if (a.animationName === 'breathe' && a.startTime !== 0) a.startTime = 0;
+  for (const a of document.getAnimations()) {
+    if (a.animationName !== 'breathe' || a.startTime === 0 || (expanded && a.effect.target === dotEl)) continue;
+    a.startTime = 0;
+  }
 }
 
 // A light that blinks once a wait is urgent.
