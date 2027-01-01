@@ -233,3 +233,36 @@ test("Windows' own programs are named in full where that needs no quoting", () =
   assert.strictEqual(hooks.complete(settings, hooks.codex(Object.assign({ system: 'C:\\WINDOWS\\System32' }, opts))), true);
   assert.strictEqual(hooks.complete(settings, hooks.codex(opts)), false);
 });
+
+test('a first setup that failed is not recorded as done, and is tried again without being said twice', () => {
+  const config = {};
+  const tried = new Set();
+  const asked = [];
+  const install = (works) => (quiet) => {
+    asked.push(quiet);
+    return works;
+  };
+  assert.deepStrictEqual(hooks.firstSetup(config, 'claude', tried, install(false)), { ok: false, again: false });
+  assert.deepStrictEqual(hooks.firstSetup(config, 'claude', tried, install(false)), { ok: false, again: true });
+  assert.strictEqual(config.setupDone, undefined);
+  // the other agent has not been tried: its first failure is said
+  assert.deepStrictEqual(hooks.firstSetup(config, 'codex', tried, install(false)), { ok: false, again: false });
+  assert.deepStrictEqual(hooks.firstSetup(config, 'claude', tried, install(true)), { ok: true, again: true });
+  assert.strictEqual(config.setupDone, true);
+  assert.strictEqual(config.codexSetupDone, undefined);
+  assert.deepStrictEqual(asked, [false, true, false, true]);
+});
+
+test('once an agent has had its hooks they are not put back, until it is set up afresh', () => {
+  const config = {};
+  const tried = new Set();
+  const never = () => assert.fail('not to be installed again');
+  // put in by hand, or taken out: either way the user has had their say
+  hooks.settle(config, 'codex');
+  assert.strictEqual(config.codexSetupDone, true);
+  assert.strictEqual(hooks.firstSetup(config, 'codex', tried, never), null);
+  // turned off and on again in the settings
+  tried.add('codex');
+  hooks.unsettle(config, tried, 'codex');
+  assert.deepStrictEqual(hooks.firstSetup(config, 'codex', tried, () => true), { ok: true, again: false });
+});
