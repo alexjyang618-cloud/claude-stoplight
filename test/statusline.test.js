@@ -175,6 +175,20 @@ test('a limit nearly used up is coloured and says when it resets; one that has r
   assert.equal(sl.line({ bars: [{ key: 'session', label: '5h', percent: 90, resetsAt: null }], context: null, now, colour: false }), '5h 90%');
 });
 
+test('a figure that has not been read for a while says how old it is, and is not coloured as if it were news', () => {
+  const now = Date.UTC(2026, 11, 30, 12, 0, 0);
+  const week = (more) => [Object.assign({ key: 'weekly', label: 'Week', percent: 92, resetsAt: now + 26 * 3600e3, asOf: now - 125 * 60e3 }, more)];
+  assert.equal(sl.line({ bars: week(), context: null, now }), 'Week 92% (2h 5m ago)');
+  assert.equal(sl.line({ bars: week({ percent: 40 }), context: 37, now }), 'Week 40% (2h 5m ago) \u00b7 context 37%');
+  // one that is young enough is as it was
+  assert.equal(sl.line({ bars: week({ asOf: now - 29 * 60e3 }), context: null, now, colour: false }), 'Week 92% (resets in 1d 2h)');
+  // used up, it stays so until it resets; and where nobody has said when that is, it is a figure like any other
+  assert.equal(sl.line({ bars: week({ percent: 100 }), context: null, now }), '\x1b[31mWeek 100% (resets in 1d 2h)\x1b[0m');
+  assert.equal(sl.line({ bars: week({ percent: 100, resetsAt: null }), context: null, now }), 'Week 100% (2h 5m ago)');
+  // reset since it was read, it is nothing, however old
+  assert.equal(sl.line({ bars: week({ resetsAt: now - 1 }), context: null, now }), 'Week 0%');
+});
+
 test('only a command of a shape Telltale writes is taken for its own', () => {
   const plain = sl.plainCommand(47615);
   const theirs = [
