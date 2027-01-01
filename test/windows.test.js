@@ -1,5 +1,8 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
 const W = require('../lib/windows');
 const { openConsole } = require('../lib/console-window');
 
@@ -85,7 +88,20 @@ test('on Windows, a real console window is found from the process in it', { skip
   assert.ok(all.has(process.pid), 'this process is in the list');
   assert.match(all.get(process.pid).name, /^node/);
   const title = `telltale-test-${process.pid}`;
-  const console = await openConsole(title);
+  // a temporary folder of its own, to see that nothing is left behind in it
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'telltale-windows-'));
+  const had = { TEMP: process.env.TEMP, TMP: process.env.TMP };
+  Object.assign(process.env, { TEMP: temp, TMP: temp });
+  let console;
+  try {
+    console = await openConsole(title);
+    assert.deepEqual(fs.readdirSync(temp).filter((name) => name.startsWith('telltale-console-')), []);
+  } finally {
+    Object.assign(process.env, had);
+    try {
+      fs.rmSync(temp, { recursive: true, force: true });
+    } catch {} // (the console may have something of its own open in it)
+  }
   try {
     const list = desk.processes();
     assert.ok(list.has(console.pid), 'the program in it is in the list');
