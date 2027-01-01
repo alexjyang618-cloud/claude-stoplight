@@ -194,6 +194,64 @@ test('turned off while a request is out, nothing of its answer is kept', async (
   assert.deepEqual(slow.told, [{ ids: [], news: false }]);
 });
 
+test('turned off and on again while a request is out, its answer is still nobody\'s, and the list is asked for afresh once the minute is up', async (t) => {
+  let release;
+  const held = new Promise((resolve) => (release = resolve));
+  const h = harness();
+  const inner = h.fetch;
+  h.watch.stop();
+  let wait = true;
+  const slow = harness({ fetch: async (...args) => (wait && (await held), inner(...args)) });
+  t.after(() => slow.watch.stop());
+  h.answer.body = { data: [{ id: 'a' }] };
+  const going = slow.watch.start();
+  await new Promise((resolve) => setImmediate(resolve));
+  slow.watch.stop();
+  slow.watch.forget();
+  const again = slow.watch.start();
+  release();
+  await Promise.all([going, again]);
+  assert.equal(h.calls.length, 1);
+  assert.equal(slow.watch.state().rows.length, 0);
+  assert.equal(slow.watch.state().lastOkAt, 0);
+  assert.equal(slow.saves.at(-1).rows.length, 0);
+  assert.deepEqual(slow.told, [{ ids: [], news: false }, { ids: [], news: false }]);
+  // the time between two requests stands, and then it is asked for what it is to show
+  assert.equal(slow.watch.due(), START + cloud.FLOOR_MS);
+  wait = false;
+  slow.t += cloud.FLOOR_MS;
+  await slow.watch.look('timer');
+  assert.equal(h.calls.length, 2);
+  assert.deepEqual(slow.told.at(-1), { ids: ['a:working'], news: false });
+});
+
+test('a refusal is waited out though it came for a request nobody wanted any more', async (t) => {
+  for (const back of [false, true]) {
+    let release;
+    const held = new Promise((resolve) => (release = resolve));
+    const h = harness();
+    const inner = h.fetch;
+    h.watch.stop();
+    const slow = harness({ fetch: async (...args) => (await held, inner(...args)) });
+    t.after(() => slow.watch.stop());
+    h.answer = { status: 429, headers: { 'retry-after': '1800' }, body: 'slow down' };
+    const going = slow.watch.start();
+    await new Promise((resolve) => setImmediate(resolve));
+    slow.watch.stop();
+    slow.watch.forget();
+    if (back) slow.watch.start();
+    release();
+    await going;
+    assert.equal(slow.watch.state().retryAt, START + 30 * MIN);
+    assert.equal(slow.saves.at(-1).retryAt, START + 30 * MIN);
+    // and turned on again, nothing is asked before the wait is over
+    if (!back) await slow.watch.start();
+    slow.t += 29 * MIN;
+    await slow.watch.look('open');
+    assert.equal(h.calls.length, 1);
+  }
+});
+
 test('turned off and on again, the list is asked for afresh once the minute is up', async (t) => {
   const h = harness();
   t.after(() => h.watch.stop());
