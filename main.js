@@ -2560,14 +2560,18 @@ function sendConfigToWidget() {
 }
 
 // The size setting changed: the lamp stays where it is (docked edges stay
-// docked) and the window is resized around it.
+// docked) and the window is resized around it. Where the lamp belongs on a
+// display that is not there now, that is not written over with where it is
+// meanwhile: the display may come back (as in replaceWindow).
 function applyWidgetSize() {
   if (!win || win.isDestroyed()) return;
   const p = place(config.lamp, config.dock);
   corner = p.corner;
-  config.lamp = lampAt(p.pos, corner);
-  config.corner = corner;
-  saveConfig();
+  if (savedLib.onDisplay(config.lamp, screen.getAllDisplays().map((d) => d.bounds))) {
+    config.lamp = lampAt(p.pos, corner);
+    config.corner = corner;
+    saveConfig();
+  }
   moveWindow(p.pos);
 }
 
