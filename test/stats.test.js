@@ -52,6 +52,32 @@ test('a wait is counted when it is over, with how long it was', () => {
   assert.strictEqual(today.waitMs, 2 * MIN);
 });
 
+test('each request is a wait of its own, and the time two of them were up together is counted once', () => {
+  const ask = (command, id) => ({ tool_name: 'Bash', tool_input: { command }, agent_id: id, agent_type: 'Explore' });
+  // who is answered first makes no difference
+  for (const [first, second] of [['q2', 'q1'], ['q1', 'q2']]) {
+    const state = stats.createState();
+    const s = play(state, [[at(30, 9), 'UserPromptSubmit', { prompt: 'go' }]]);
+    sessions.onEvent(s, 'PermissionRequest', ask('one', 'a1'), at(30, 9, 1), 'q1');
+    sessions.onEvent(s, 'PermissionRequest', ask('two', 'a2'), at(30, 9, 2), 'q2');
+    for (const [id, when, waits] of [[first, at(30, 9, 4), 1], [second, at(30, 9, 11), 2]]) {
+      const before = stats.mark(s);
+      sessions.answered(s, id, when);
+      assert.strictEqual(stats.note(state, before, s, when), true);
+      assert.strictEqual(stats.summary(state, when).today.waits, waits);
+    }
+    assert.strictEqual(stats.summary(state, at(30, 10)).today.waitMs, 10 * MIN);
+  }
+  // and a session that goes takes all it was waiting for with it
+  const state = stats.createState();
+  const s = play(state, [[at(30, 9), 'UserPromptSubmit', { prompt: 'go' }]]);
+  sessions.onEvent(s, 'PermissionRequest', ask('one', 'a1'), at(30, 9, 1), 'q1');
+  sessions.onEvent(s, 'PermissionRequest', ask('two', 'a1'), at(30, 9, 2), 'q2');
+  stats.note(state, stats.mark(s), null, at(30, 9, 5));
+  const today = stats.summary(state, at(30, 10)).today;
+  assert.deepStrictEqual([today.waits, today.waitMs], [2, 4 * MIN]);
+});
+
 test('nothing is counted for a change that is neither', () => {
   const state = stats.createState();
   const s = sessions.blank(at(30, 9));
