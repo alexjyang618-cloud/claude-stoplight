@@ -3849,6 +3849,9 @@ ipcMain.handle('settings:save', (_e, s) => saveSettings(s && typeof s === 'objec
 const setupTried = new Set();
 
 function setUpAgents() {
+  // (looked up afresh: an answer kept from just before one was installed would
+  // leave it another whole minute, and the README says within one)
+  presence.clear();
   const claude = agentOn('claude') && hooksLib.firstSetup(config, 'claude', setupTried, (quiet) => installHooks(false, quiet));
   if (claude && (claude.ok || !claude.again)) {
     if (config.statusLine && hooksInstalled()) statusLineSettled = installStatusLine();
