@@ -2374,8 +2374,15 @@ function switchAgent(agent) {
   if (on) refreshUsage('startup');
 }
 
+// The limits there are to choose the lamp's ring from, and the list the
+// settings page was last given.
+const dialChoices = (usage) => Pace.choices({ agents: agentsOn().map((id) => ({ id, name: AGENT_NAMES[id] })), providers: usage.providers, chosen: config.dial });
+let dialChoicesGiven = '';
+
 // What the settings page shows.
 function settingsForPage() {
+  const offered = dialChoices(usageNow());
+  dialChoicesGiven = JSON.stringify(offered);
   return {
     // each agent: whether it is on this computer, and whether it is followed
     agents: AGENTS.map((agent) => ({ id: agent, name: PROGRAM_NAMES[agent], present: agentPresent(agent), on: config[agent] !== false })),
@@ -2395,7 +2402,7 @@ function settingsForPage() {
     hideFullscreen: !!config.hideFullscreen,
     // which limit the lamp's ring shows, and what there is to choose from
     dial: Pace.isChoice(config.dial) ? config.dial : Pace.AUTO,
-    dialChoices: Pace.choices({ agents: AGENTS.filter(agentOn).map((id) => ({ id, name: AGENT_NAMES[id] })), providers: usageNow().providers, chosen: config.dial }),
+    dialChoices: offered,
     theme: config.theme,
     notify: !!config.notify,
     notifyAfterSec: config.notifyAfterSec,
@@ -2423,6 +2430,12 @@ function settingsForPage() {
 
 function refreshSettingsPage() {
   if (settingsWin && !settingsWin.isDestroyed()) settingsWin.webContents.send('settings', settingsForPage());
+}
+
+// New figures may bring a limit the open page does not offer yet (or take one
+// away). Only then is it told: figures arrive often.
+function offerNewLimits(usage) {
+  if (settingsWin && !settingsWin.isDestroyed() && JSON.stringify(dialChoices(usage)) !== dialChoicesGiven) refreshSettingsPage();
 }
 
 // The buttons on the settings page. Each resolves to { note }: a sentence for
@@ -2839,6 +2852,7 @@ function pushUsage() {
   if (win && !win.isDestroyed()) win.webContents.send('usage', usage);
   showTip(sessionLib.lamp(sessions.values()), usage);
   checkLimits();
+  offerNewLimits(usage);
 }
 
 // (a file read as history may say the same many times over)
