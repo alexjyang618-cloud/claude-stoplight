@@ -10,6 +10,7 @@ const NOW = Date.parse('2026-12-30T12:00:00Z');
 const A = '01a27ae5-b097-77c3-a984-549bb0ce2cd2';
 const B = '01a2cb01-dba0-7270-a274-39577580c04e';
 const C = '01a2cb01-dba0-7270-a274-000000000003';
+const D = '01a2cb02-dba0-7270-a274-000000000004'; // (begun after B, as its id says)
 
 const iso = (ms) => new Date(ms).toISOString();
 const line = (at, type, payload) => `${JSON.stringify({ timestamp: iso(at), type, payload })}\n`;
@@ -168,6 +169,33 @@ test("a subagent's thread is followed for its parent, and Codex's own helpers ar
   assert.deepEqual(h.w.agents(A), []);
 });
 
+const spawned = (parent, more) => Object.assign({ source: { subagent: { thread_spawn: { parent_thread_id: parent } } }, thread_source: 'subagent' }, more);
+
+test("a subagent's own subagent belongs to the session at the top, and holds its turn open", async () => {
+  const h = home();
+  h.write(A, meta(A) + started(NOW));
+  h.write(B, meta(B, spawned(A, { session_id: A })) + started(NOW + 1000, 's1') + complete(NOW + 2000, 's1'));
+  h.write(D, meta(D, spawned(B, { session_id: A })) + started(NOW + 1500, 'l1'));
+  for (const id of [A, B, D]) h.lock(id);
+  await h.w.sync();
+  assert.deepEqual(h.w.threads().map((t) => [t.thread, t.session]), [[A, A], [B, A], [D, A]]);
+  assert.deepEqual(h.w.agents(A).map((t) => t.thread), [D]);
+  assert.deepEqual(h.w.agents(B), []);
+
+  // a file that names only its parent: the top is found by way of that one,
+  // and is not forgotten when it has closed
+  const g = home();
+  g.write(A, meta(A) + started(NOW));
+  g.write(B, meta(B, spawned(A, { session_id: undefined })) + started(NOW + 1000, 's1'));
+  g.write(D, meta(D, spawned(B, { session_id: undefined })) + started(NOW + 1500, 'l1'));
+  for (const id of [A, B, D]) g.lock(id);
+  await g.w.sync();
+  assert.equal(g.w.thread(D).session, A);
+  g.lock(B, false);
+  await g.w.sync();
+  assert.deepEqual(g.w.agents(A).map((t) => t.thread), [D]);
+});
+
 test('a thread whose file is not there yet is found at a later look, and one written anew is read again', async () => {
   const h = home();
   h.lock(A);
@@ -196,6 +224,25 @@ test('a thread whose file is not there yet is found at a later look, and one wri
   h.w.know(B, inside);
   await h.w.sync();
   assert.equal(h.w.thread(B).file, inside);
+});
+
+test('what a thread left running is its own only since it was opened', async () => {
+  const text = meta(A) + started(NOW - 60000) + called(NOW - 50000, 'c1', 'npm run dev') + output(NOW - 40000, 'c1', 'Process running with session ID 4') + complete(NOW - 30000);
+  for (const [opened, running] of [
+    [NOW - 90000, ['npm run dev']],
+    [NOW - 10000, []],
+  ]) {
+    const h = home();
+    h.write(A, text);
+    h.lock(A);
+    fs.utimesSync(path.join(h.dir, 'thread-writer-locks', `${A}.lock`), opened / 1000, opened / 1000);
+    await h.w.sync();
+    assert.deepEqual([...h.w.thread(A).f.running.values()], running);
+    // (and read anew, as it was)
+    fs.writeFileSync(h.file(A), text.slice(0, text.lastIndexOf('{')));
+    await h.w.poll();
+    assert.deepEqual([...h.w.thread(A).f.running.values()], running);
+  }
 });
 
 test('a real lock is told from a file that merely exists', { skip: process.platform !== 'win32' }, () => {
@@ -265,6 +312,151 @@ test('a thread that goes on in a later file is followed there: when it is opened
   assert.deepEqual(g.take(), [['took', B, 'end', false, 'Stop']]);
 });
 
+test('a thread that goes on in a later file while it is open is found there, with nothing to say so', async () => {
+  const h = home();
+  h.write(A, meta(A) + started(NOW - 60000, 'old'));
+  h.lock(A);
+  await h.w.sync();
+  h.take();
+  // the last of the old file, not read yet, and then the new one, in the next day's folder
+  h.write(A, complete(NOW - 1000, 'old'));
+  h.write(A, meta(A) + started(NOW, 'new'), '31');
+  h.now += 25000;
+  await h.w.sync();
+  assert.equal(h.w.thread(A).file, h.file(A, '31'));
+  assert.equal(h.w.thread(A).f.turn, 'new');
+  assert.deepEqual(h.take(), [
+    ['took', A, 'end', false, 'Stop'],
+    ['took', A, 'start', true, 'UserPromptSubmit'],
+    ['found', A],
+  ]);
+  h.write(A, complete(NOW + 1000, 'new'), '31');
+  await h.w.poll();
+  assert.deepEqual(h.take(), [['took', A, 'end', false, 'Stop']]);
+
+  // one that has only been made, with nothing in it yet, is left until it says whose it is
+  const g = home();
+  g.write(A, meta(A) + started(NOW, 'old'));
+  g.lock(A);
+  await g.w.sync();
+  g.write(A, '', '31');
+  await g.w.sync();
+  assert.equal(g.w.thread(A).file, g.file(A));
+  assert.equal(g.w.thread(A).f.turn, 'old');
+  g.write(A, meta(A) + started(NOW, 'new'), '31');
+  await g.w.sync();
+  assert.equal(g.w.thread(A).f.turn, 'new');
+});
+
+test('one thread is found and read by itself, whatever the reading of the others is held up by', async () => {
+  const h = home();
+  for (const id of [A, B]) {
+    h.write(id, meta(id) + started(NOW));
+    h.lock(id);
+  }
+  await h.w.sync();
+  h.take();
+  h.write(A, called(NOW + 1000, 'c1', 'npm publish'));
+  // B's file is not to be had for as long as this test likes
+  const stat = fs.promises.stat;
+  let letIn;
+  const shut = new Promise((resolve) => (letIn = resolve));
+  fs.promises.stat = async (file, ...rest) => {
+    if (file === h.file(B)) await shut;
+    return stat(file, ...rest);
+  };
+  try {
+    const all = h.w.poll();
+    const t = await h.w.find(A);
+    assert.equal(t.thread, A);
+    assert.deepEqual([...t.f.calls.keys()], ['c1']);
+    // and so is one not come to yet, while a look at the locks waits for the other
+    h.w.clear();
+    const looking = h.w.sync();
+    assert.equal((await h.w.find(A)).f.turn, 't1');
+    letIn();
+    await Promise.all([all, looking]);
+  } finally {
+    letIn();
+    fs.promises.stat = stat;
+  }
+  // come to by both at once, it is still told of once
+  assert.equal(h.take().filter((e) => e[0] === 'found' && e[1] === A).length, 1);
+  assert.equal(h.w.threads().length, 2);
+  // one that is not open is not found
+  assert.equal(await h.w.find(C), null);
+  h.lock(A, false);
+  h.w.clear();
+  assert.equal(await h.w.find(A), null);
+});
+
+test('a thread closed and opened again at once is followed in the file it then has', async () => {
+  const h = home();
+  h.write(A, meta(A) + started(NOW - 5000, 'old'));
+  h.lock(A);
+  await h.w.sync();
+  h.lock(A, false);
+  await h.w.sync();
+  h.write(A, meta(A) + started(NOW, 'new'), '31');
+  h.now += 900;
+  h.lock(A);
+  await h.w.sync();
+  assert.equal(h.w.thread(A).file, h.file(A, '31'));
+});
+
+test('only the newest folders are gone through for a later file', async () => {
+  const h = home();
+  const put = (day, id) => {
+    const dir = path.join(h.dir, 'sessions', ...day.split('-'));
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, `rollout-${day}T10-00-00-${id}.jsonl`), '');
+  };
+  put('2026-12-29', A);
+  put('2026-12-31', B);
+  put('2027-01-01', C);
+  const root = path.join(h.dir, 'sessions');
+  assert.deepEqual([...(await watch.indexOf(root)).keys()].sort(), [A, B, C].sort());
+  // (over midnight and over the new year, the day before is still among them)
+  const newest = await watch.indexOf(root, 1);
+  assert.deepEqual([...newest.keys()], [C]);
+  put('2026-12-30', D);
+  assert.deepEqual([...(await watch.indexOf(root, 2)).keys()].sort(), [B, C, D].sort());
+});
+
+test('a look at the locks that fails says nothing of who has ended', async () => {
+  const h = home();
+  h.write(A, meta(A) + started(NOW));
+  h.lock(A);
+  await h.w.sync();
+  h.take();
+  const readdir = fs.promises.readdir;
+  const locks = path.join(h.dir, 'thread-writer-locks');
+  const failing = async (code) => {
+    fs.promises.readdir = async (dir, ...rest) => {
+      if (dir === locks) throw Object.assign(new Error('no'), { code });
+      return readdir(dir, ...rest);
+    };
+    try {
+      await h.w.sync();
+    } finally {
+      fs.promises.readdir = readdir;
+    }
+  };
+  await failing('EBUSY');
+  assert.deepEqual(h.take(), []);
+  assert.equal(h.w.thread(A).f.turn, 't1');
+  // and the next one that succeeds does
+  h.lock(A, false);
+  await h.w.sync();
+  assert.deepEqual(h.take(), [['gone', A]]);
+  // a folder that is not there is a Codex with nothing open
+  h.lock(A);
+  await h.w.sync();
+  h.take();
+  await failing('ENOENT');
+  assert.deepEqual(h.take(), [['gone', A]]);
+});
+
 test('a held lock with no file to follow is looked for again, less and less often', async () => {
   const h = home();
   h.lock(A);
@@ -310,5 +502,27 @@ test('told to let go of everything in the middle of a look, it tells nothing mor
   h.w.clear();
   await looking;
   assert.deepEqual(h.take().filter((e) => e[0] !== 'looked'), []);
+  assert.equal(h.w.thread(A), null);
+});
+
+test('a thread being followed is followed again after a reset, however long it has been quiet', async () => {
+  const h = home();
+  h.write(A, meta(A) + started(NOW - 60000) + complete(NOW - 50000));
+  h.touch(A, NOW - 50000);
+  h.lock(A);
+  await h.w.sync();
+  assert.ok(h.w.thread(A));
+  h.take();
+  h.now = NOW + 7 * 60 * 60 * 1000;
+  h.w.clear();
+  await h.w.sync();
+  assert.ok(h.w.thread(A));
+  assert.deepEqual(h.take().at(-1), ['found', A]);
+  // one closed meanwhile is a thread like any other when it is next opened
+  h.w.clear();
+  h.lock(A, false);
+  await h.w.sync();
+  h.lock(A);
+  await h.w.sync();
   assert.equal(h.w.thread(A), null);
 });

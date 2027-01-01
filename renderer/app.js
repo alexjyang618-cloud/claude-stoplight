@@ -1,6 +1,7 @@
 const G = window.WidgetGeometry; // the widget's measurements, shared with main.js
 const Pace = window.WidgetPace; // how a usage figure stands against an even pace
 const Chart = window.WidgetChart; // the arithmetic of what the plates draw
+const Page = window.WidgetPage; // what the page works out apart from drawing
 
 const URGENT_MS = 5 * 60 * 1000; // red this long, the housing turns red too
 // A background command says nothing until it ends. One that has been running
@@ -27,9 +28,13 @@ const NOTE_MS = 4000;
 const ARM_MS = 600;
 const SETTLE_MS = 450;
 const FULL_PERCENT = 80; // a context this full is said on the session's row
-const SEEN_MS = 800; // a finished turn in view this long has been seen
 const TOGGLE_GUARD_MS = 400; // see onToggle
 const BLINK_MS = 700;
+
+// How long it is since something happened in the page is counted by this, and
+// not by the clock, which may be put back: a button would then wait for it to
+// catch up. (Date.now is for the times main sends.)
+const ticks = () => performance.now();
 
 const $ = (id) => document.getElementById(id);
 const root = $('root');
@@ -60,7 +65,7 @@ let data = { lamp: 'off', sessions: [], agents: [] };
 let usage = { providers: [] };
 // recent activity: { ready, windows: [{ key, tokens, sessions, ... }], providers: { <agent>: the same of its own } }
 let activity = { ready: false, windows: [] };
-let cfg = { scale: 1, dimIdle: false, clickThroughIdle: false, corner: 'br', dial: 'auto' };
+let cfg = { scale: 1, dimIdle: false, clickThroughIdle: false, corner: 'br', dial: 'auto', home: '' };
 
 // ------------------------------------------------------------------- wording
 
@@ -114,12 +119,8 @@ function fmtTokens(n) {
   return `${v >= 9.95 ? Math.round(v) : Math.round(v * 10) / 10}${unit}`;
 }
 
-// A folder as it is said: the user's own folder is written ~, so a path on
-// show says no more about them than it must. (C:\Users\name\dev\x is ~\dev\x.)
-function tildePath(cwd) {
-  const m = /^([A-Za-z]:[\\/]Users[\\/][^\\/]+|\/(?:home|Users)\/[^/]+)(?=$|[\\/])/.exec(String(cwd || ''));
-  return m ? `~${String(cwd).slice(m[0].length)}` : String(cwd || '');
-}
+// A folder as it is said, the user's own written ~ (renderer/page.js)
+const tildePath = (cwd) => Page.tildePath(cwd, cfg.home);
 
 // a command is broken between its words, not in the middle of --a-flag
 const unbroken = (text) => text.replace(/-/g, '-\u2060');
@@ -146,6 +147,8 @@ function words(s) {
     if (s.wait.kind === 'question') return { doing: `Question${who}`, ask: s.wait.subject };
     return { doing: `${s.wait.tool ? `Allow ${s.wait.tool}?` : 'Needs your permission'}${who}`, ask: s.wait.subject };
   }
+  // one in the cloud has no call or prompt to show (renderer/page.js)
+  if (s.cloud) return { doing: Page.cloudAbout(s) };
   // (in the middle of a turn, or asked for between two)
   if (s.compacting) return { doing: 'Compacting the conversation' };
   // (one line of it, and nothing when it is not known: the plate has the rest)
@@ -172,7 +175,9 @@ function words(s) {
 function stateSaid(s, now) {
   const ms = Math.max(0, now - s.since);
   if (s.wait || s.state === 'permission') return `Needs you ${fmtClock(ms)}`;
-  if (s.state === 'working' || s.compacting) return `Working ${fmtClock(ms)}`;
+  if (s.state === 'working') return `Working ${fmtClock(ms)}`;
+  // (asked for between two turns, it is counted by itself: the session has been ready for longer)
+  if (s.compacting) return `Working ${fmtClock(Math.max(0, now - s.compactingSince))}`;
   const word = s.failure ? 'Stopped' : s.unread ? 'Finished' : 'Ready';
   if (ms < MIN) return `${word} just now`;
   return word === 'Ready' ? `Ready ${fmtDur(ms)}` : `${word} ${fmtDur(ms)} ago`;
@@ -203,15 +208,6 @@ function summary() {
   if (data.lamp === 'working') return { since: first(of('working')) };
   if (data.lamp === 'ready') return { since: last(data.sessions) };
   return { since: null };
-}
-
-// A limit as it is named in a sentence, where the panel's column of names is
-// not there to say what "5 hours" are: "5-hour limit", "week", and one
-// model's by the model, "Fable week".
-function limitSpoken(lim) {
-  if (lim.key === 'model') return `${lim.label} week`;
-  if (lim.key === 'session' && lim.label === '5h') return '5-hour limit';
-  return lower(lim.name);
 }
 
 // And as it is named beside the lamp: with whose it is first, when two agents
@@ -302,24 +298,26 @@ function makeProv(id) {
 }
 
 function makeLimit() {
-  const g = { row: el('div', 'limit'), label: el('span', 'label'), track: el('span', 'track'), fill: el('span', 'fill'), tick: el('span', 'tick'), val: el('span', 'val'), pace: el('span', 'pace'), rest: el('span', 'rest') };
+  const g = { row: el('div', 'limit'), label: el('span', 'label'), of: el('span', 'of'), window: el('span', 'window'), track: el('span', 'track'), fill: el('span', 'fill'), tick: el('span', 'tick'), val: el('span', 'val'), pace: el('span', 'pace'), rest: el('span', 'rest') };
   g.row.setAttribute('role', 'meter');
   g.row.setAttribute('aria-valuemin', '0');
   g.row.setAttribute('aria-valuemax', '100');
   g.track.setAttribute('aria-hidden', 'true');
   g.track.append(g.fill, g.tick);
+  g.label.append(g.of, g.window);
   g.row.append(g.label, g.track, g.val, g.pace, g.rest);
   return g;
 }
 
 // what a limit is called (pace.js, which the settings' list of them shares)
-const { limitName } = Pace;
+const { limitName, limitSpoken } = Pace;
 
 // Each figure of one agent as it stands now, for the panel, the plate and the
 // lamp's ring.
 function readings(bars, now) {
   // which of them wait for another that is reached (pace.js: holders)
   const by = Pace.holders(bars, now);
+  const names = Pace.limitNames(bars);
   return (bars || []).map((b, i) => {
     // (by its name, as it is said in the middle of a sentence: "week")
     const held = by[i] >= 0 ? lower(limitName(bars[by[i]])) : '';
@@ -331,7 +329,10 @@ function readings(bars, now) {
     return {
       key: b.key,
       label: b.label,
-      name: limitName(b),
+      name: names[i],
+      // (a further limit's name may be followed by its window, which the
+      // panel's column keeps in sight when the name is cut short)
+      window: names[i] === limitName(b) ? '' : names[i].slice(limitName(b).length),
       title: b.title || limitName(b), // (in full, where there is room for it)
       percent,
       resetsAt: rolled ? null : b.resetsAt,
@@ -463,7 +464,8 @@ function renderUsage(now) {
       const g = v.limits[j];
       const w = forecast(r, now);
       setClass(g.row, classes('limit', r.stale && 'stale', !r.begun && 'inactive', r.held && 'held', r.percent >= 100 && !r.held && 'reached'));
-      setText(g.label, r.name);
+      setText(g.of, r.name.slice(0, r.name.length - r.window.length));
+      setText(g.window, r.window);
       setText(g.val, `${r.percent}%`);
       setText(g.pace, w.text);
       setClass(g.pace, classes('pace', w.cls));
@@ -512,7 +514,7 @@ function setAttr(e, name, value) {
 // which would be right over them (style.css; the Delete key still hides it).
 function makeRow(id) {
   const r = { row: el('div', 'row'), dot: el('span', 'dot'), name: el('span', 'name'), mid: el('span', 'mid'), doing: el('span', 'doing'), count: el('span', 'count'), end: el('span', 'end'), time: el('span', 'time'), drop: el('span', 'drop', 'Hide'), ask: el('span', 'ask') };
-  r.made = Date.now(); // (its "Hide" has been in sight no longer than it has: see hotRow)
+  r.made = ticks(); // (its "Hide" has been in sight no longer than it has: see hotRow)
   r.row.dataset.id = id;
   r.row.tabIndex = 0;
   r.row.setAttribute('role', 'button');
@@ -527,7 +529,7 @@ function makeRow(id) {
   r.end.append(r.time, r.drop);
   r.row.append(r.dot, r.name, r.mid, r.end, r.ask, r.acts);
   r.row.addEventListener('click', (e) => {
-    const now = Date.now();
+    const now = ticks();
     if (now < quietUntil) return;
     if (e.target === r.yes || e.target === r.no || e.target === r.ever) {
       // `up` is the request the buttons were drawn for, and since when
@@ -555,11 +557,10 @@ let quietUntil = 0; // see SETTLE_MS
 
 // The panel opens out of the lamp, and until it has, its buttons are still
 // partly covered: one is in sight from when the panel is fully open, and no
-// sooner. This is the earliest that a button drawn or moved at `now` counts as
-// in sight from (see ARM_MS). (Where nothing may move, the panel is open at
-// once.)
+// sooner. This is the earliest that a button drawn or moved now counts as in
+// sight from (see ARM_MS). (Where nothing may move, the panel is open at once.)
 let openAt = 0; // when the panel last was, or will be, fully open
-const armFrom = (now) => Math.max(now, openAt);
+const armFrom = () => Math.max(ticks(), openAt);
 
 // Which session is under the pointer or the keyboard, and since when. Its
 // "Hide" takes a click only once that is ARM_MS: on its way out of the lamp's
@@ -573,7 +574,7 @@ let hotRow = { id: null, since: 0 };
 new MutationObserver(() => {
   const row = listEl.querySelector('.row.hot');
   const id = row ? row.dataset.id : null;
-  if (id !== hotRow.id) hotRow = { id, since: Date.now() };
+  if (id !== hotRow.id) hotRow = { id, since: ticks() };
 }).observe(listEl, { attributes: true, attributeFilter: ['class'], subtree: true });
 
 // Sessions taken off while the panel is open: id -> its name. Each leaves its
@@ -586,7 +587,7 @@ window.telltale.onRemoved(({ id, label }) => {
 // Something to say on a session's row for a few seconds.
 const notes = new Map(); // session id -> { text, until }
 window.telltale.onNote(({ id, text }) => {
-  notes.set(id, { text, until: Date.now() + NOTE_MS });
+  notes.set(id, { text, until: ticks() + NOTE_MS });
   render();
 });
 
@@ -619,12 +620,12 @@ function nameWidth(name, heavy) {
 }
 
 function renderList(now) {
-  const byId = new Map(data.sessions.map((s) => [s.id, s]));
+  const byId = new Map(Page.rowOrder(data.sessions, seenHere).map((s) => [s.id, s]));
   for (const [id, label] of gone) {
     if (byId.has(id)) gone.delete(id); // put to use again
     else byId.set(id, { id, label, gone: true });
   }
-  for (const [id, note] of notes) if (now >= note.until) notes.delete(id);
+  for (const [id, note] of notes) if (ticks() >= note.until) notes.delete(id);
   // Most urgent first, but not while the pointer or the keyboard is on the
   // list: a session must not change places as it is about to be clicked. A new
   // one goes to the far end till then.
@@ -683,11 +684,13 @@ function renderList(now) {
     // one that is waiting on the user has what it asks under it
     setClass(r.row, classes('row', `is-${state}`, s.wait && 'asks', s.unread && 'unread', isHot(id) && 'hot'));
     setAttr(r.row, 'aria-description', 'Delete hides it from the list');
-    setClass(r.dot, classes('dot', isSquare(s.provider) && 'sq'));
-    // (whose it is, which is the mark's shape, in words: with one agent followed there is nothing to tell apart)
-    if ((data.agents || []).length > 1) {
+    setClass(r.dot, classes('dot', isSquare(s.provider) && 'sq', s.cloud && 'cloud'));
+    // (whose it is and where, which is the mark's shape and whether it is hollow, in words:
+    // with one agent followed there is nothing to tell apart by shape)
+    const whose = Page.whoseSpoken(agentName(s.provider), s, (data.agents || []).length > 1);
+    if (whose) {
       r.dot.setAttribute('role', 'img');
-      r.dot.setAttribute('aria-label', agentName(s.provider));
+      r.dot.setAttribute('aria-label', whose);
     } else {
       r.dot.removeAttribute('role');
       r.dot.removeAttribute('aria-label');
@@ -700,13 +703,13 @@ function renderList(now) {
     // In words, all of it, always: under the pointer or the keyboard the end of
     // the row gives way to "Hide", and what it said must not go with it.
     const stands = r.time.textContent;
-    setAttr(r.row, 'aria-label', [s.label, `${stands.charAt(0).toLowerCase()}${stands.slice(1)}`, r.doing.textContent, w.ask, r.count.textContent].filter(Boolean).join(', '));
+    setAttr(r.row, 'aria-label', [s.label, Page.cloudSpoken(s, r.doing.textContent), `${stands.charAt(0).toLowerCase()}${stands.slice(1)}`, r.doing.textContent, w.ask, r.count.textContent].filter(Boolean).join(', '));
     r.ask.hidden = !ask;
     setText(r.ask, ask);
     // it can be answered here, if all of it can be read here
     const open = s.wait && s.wait.ask && !s.wait.more ? s.wait.ask : null;
     if (!open || !expanded) r.up = null;
-    else if (!r.up || r.up.ask !== open) r.up = { ask: open, since: armFrom(now) };
+    else if (!r.up || r.up.ask !== open) r.up = { ask: open, since: armFrom() };
     // (answered from the keyboard, the keyboard stays on the session)
     // (only from the keyboard: after a click the pointer has it, and it moves on)
     if (!open && r.acts.contains(document.activeElement) && document.activeElement.matches(':focus-visible')) r.row.focus({ preventScroll: true });
@@ -724,7 +727,7 @@ function renderList(now) {
   fitList();
   if (heir) {
     heir.focus({ preventScroll: true });
-    if (listEl.contains(heir)) heir.scrollIntoView({ block: 'nearest' });
+    if (listEl.contains(heir)) revealRow(heir);
   }
   // A button that has moved since it was last drawn (a session before it has
   // gone, or changed its size) is one the pointer did not go to: it has to be
@@ -733,7 +736,7 @@ function renderList(now) {
     if (!r.up) continue;
     const box = r.yes.getBoundingClientRect();
     const at = `${Math.round(box.left)},${Math.round(box.top)}`;
-    if (r.up.at !== undefined && r.up.at !== at) r.up.since = armFrom(now);
+    if (r.up.at !== undefined && r.up.at !== at) r.up.since = armFrom();
     r.up.at = at;
   }
   // shut, it goes back to the lamp's end, so it always opens on the most urgent
@@ -762,6 +765,19 @@ function fitList() {
   }
   const most = all <= room ? '' : `${Math.max(G.CELL, fits)}px`;
   if (listEl.style.maxHeight !== most) listEl.style.maxHeight = most;
+  // (in a top corner the far end is the bottom, and may want a little space
+  // after it to be a place the list can rest: page.js, endSpace. In a bottom
+  // corner it is the top of the list, where a row begins as it is.)
+  const space = most && !up ? `${Page.endSpace(laidRows(), Math.max(G.CELL, fits))}px` : '';
+  if (listEl.style.paddingBottom !== space) listEl.style.paddingBottom = space;
+}
+
+const laidRows = () => [...listEl.children].map((row) => ({ top: row.offsetTop, height: row.offsetHeight }));
+
+// A row that has the keyboard is brought into sight, whole.
+function revealRow(row) {
+  const to = Page.reveal(laidRows(), [...listEl.children].indexOf(row), listEl.scrollTop, listEl.clientHeight);
+  if (to !== null) listEl.scrollTop = to;
 }
 
 // Where in the list the panel is, when there is more of it than shows. Drawn
@@ -777,38 +793,45 @@ function drawThumb() {
   thumbEl.style.height = `${(part / all) * (part - 4)}px`;
 }
 
-// Finished turns are marked until they have been in view for a moment. One
-// scrolled out of sight has not been seen, however long the panel was open.
-const inView = new Map(); // session id -> since when
+// Finished turns are marked until they have been in view for a moment, which is
+// said as soon as it is so (renderer/page.js: look). One scrolled out of sight
+// before then has not been seen, however long the panel was open.
+const inView = new Map(); // session id -> since when, and whether it has been said
+const seenHere = new Map(); // said since the panel opened: id -> how it stood (page.js: rowOrder)
 
-function watchSeen(now) {
+function watchSeen() {
   const box = listEl.getBoundingClientRect();
   // (one that has left the list, hidden say, is not in view: should it come
   // back, it is seen from then, and not from before it went)
   for (const id of inView.keys()) if (!data.sessions.some((s) => s.id === id)) inView.delete(id);
+  const shown = new Set();
   for (const s of data.sessions) {
     const r = rows.get(s.id);
     const at = expanded && s.unread && r ? r.row.getBoundingClientRect() : null;
-    const shown = at && at.height > 0 && at.top >= box.top - 2 && at.bottom <= box.bottom + 2;
-    if (!shown) inView.delete(s.id);
-    else if (!inView.has(s.id)) inView.set(s.id, now);
+    if (at && at.height > 0 && at.top >= box.top - 2 && at.bottom <= box.bottom + 2) shown.add(s.id);
   }
+  sayseen(Page.look(inView, shown, ticks()));
+}
+
+function sayseen(ids) {
+  if (!ids.length) return;
+  for (const s of data.sessions) if (ids.includes(s.id)) seenHere.set(s.id, { rank: s.rank, since: s.since });
+  window.telltale.seen(ids);
 }
 listEl.addEventListener('scroll', () => {
-  const now = Date.now();
-  watchSeen(now);
+  watchSeen();
   drawThumb();
   // another session is under the pointer now, and the buttons have moved with theirs
-  for (const r of rows.values()) if (r.up) Object.assign(r.up, { since: armFrom(now), at: undefined });
+  for (const r of rows.values()) if (r.up) Object.assign(r.up, { since: armFrom(), at: undefined });
   if (pointer) pointAt(pointer.x, pointer.y, true);
-  if (shown) renderPlate(now);
+  if (shown) renderPlate(Date.now());
 });
 
+// The panel is shutting: nothing is in view any more, and what had been long
+// enough is said.
 function reportSeen() {
-  const now = Date.now();
-  const ids = [...inView].filter(([, since]) => now - since >= SEEN_MS).map(([id]) => id);
-  inView.clear();
-  if (ids.length) window.telltale.seen(ids);
+  sayseen(Page.look(inView, new Set(), ticks()));
+  seenHere.clear();
 }
 
 // ----------------------------------------------------------------- the plate
@@ -940,9 +963,12 @@ function sessionPlate(s, now) {
       // (its name and its branch are what tell it from the next: both are
       // read to their end, on a second line when one is not enough)
       head(s.label, stateSaid(s, now), 'strong wraps'),
-      el('div', 'note one', [agentName(s.provider), c && c.model].filter(Boolean).join(' \u00b7 ')),
+      el('div', 'note one', [Page.whoseSaid(agentName(s.provider), s), c && c.model].filter(Boolean).join(' \u00b7 ')),
       s.cwd && el('div', 'note two', folderLine(s.cwd)),
-      s.branch && el('div', 'note two', `Branch ${s.branch}`)
+      s.branch && el('div', 'note two', `Branch ${s.branch}`),
+      // one in the cloud works on a repository and a branch there, and in no folder here
+      s.cloud && s.cloud.repo && el('div', 'note two', s.cloud.repo.replace(/\//g, '/\u200b')),
+      s.cloud && s.cloud.branch && el('div', 'note two', `Branch ${s.cloud.branch}`)
     ),
   ];
   if (s.wait) {
@@ -955,9 +981,11 @@ function sessionPlate(s, now) {
     list.push(
       part(
         head(words(s).doing),
+        // (there are no buttons for one in the cloud: where to answer it comes first)
+        s.cloud && el('div', 'note', Page.cloudOpens(s)),
         // (why a request has no buttons comes first: the rest may run to pages)
         s.wait.more && el('div', 'note', 'Too long to show in full. Answer it in its own window.'),
-        !s.wait.ask && !s.wait.more && s.wait.kind === 'permission' && s.provider === 'codex' && el('div', 'note', 'Codex is asking in its own window.'),
+        !s.cloud && !s.wait.ask && !s.wait.more && s.wait.kind === 'permission' && s.provider === 'codex' && el('div', 'note', 'Codex is asking in its own window.'),
         full && el('div', 'whole', unbroken(full))
       )
     );
@@ -965,12 +993,14 @@ function sessionPlate(s, now) {
   // what it was asked, and how it answered: what tells one session from the
   // next (and one that is asking was asked something too)
   if (s.asked) list.push(part(head('You asked'), el('div', 'full', s.asked)));
-  if (!s.wait && s.said && s.state === 'ready' && !s.failure) list.push(part(head(`${agentName(s.provider)} said`, s.turnMs >= MIN ? `after ${fmtDur(s.turnMs)}` : ''), el('div', 'full', s.said)));
+  // (one in the cloud that stopped may still have said what it came to)
+  if (!s.wait && s.said && s.state === 'ready' && (!s.failure || s.cloud)) list.push(part(head(`${agentName(s.provider)} said`, s.turnMs >= MIN ? `after ${fmtDur(s.turnMs)}` : ''), el('div', 'full', s.said)));
   // Why it stopped, as a sentence. (That it did, and when, is at the top.)
-  if (!s.wait && s.failure) list.push(part(el('div', 'full', `${upper(String(s.failure))}${/[.!?]$/.test(s.failure) ? '' : '.'}`)));
-  // the call it is on, in full, and how long that has taken
-  if (!s.wait && s.state === 'working' && !s.compacting && s.tool && !(s.stopped && s.agents.length)) {
-    list.push(part(head('Running now', s.toolSince ? fmtDur(now - s.toolSince) : ''), el('div', 'full long', unbroken(call(s.tool, s.subject)))));
+  // (in the cloud no reason is given, only that it stopped, which the top has)
+  if (!s.wait && s.failure && !(s.cloud && s.failure === 'stopped')) list.push(part(el('div', 'full', `${upper(String(s.failure))}${/[.!?]$/.test(s.failure) ? '' : '.'}`)));
+  // the call it is on, in full, and how long that has taken (one that has ended is not running)
+  if (!s.wait && s.state === 'working' && !s.compacting && s.tool && s.toolSince && !(s.stopped && s.agents.length)) {
+    list.push(part(head('Running now', fmtDur(now - s.toolSince)), el('div', 'whole', unbroken(call(s.tool, s.full || s.subject)))));
   }
   if (s.agents.length) {
     const most = 5;
@@ -991,6 +1021,7 @@ function sessionPlate(s, now) {
   if (Number.isFinite(s.cost) && s.cost > 0) about.push(['Cost', fmtUsd(s.cost)]);
   if (s.added || s.removed) about.push(['Lines', `+${s.added || 0} \u2212${s.removed || 0}`]);
   if (about.length) list.push(part(table('about', about)));
+  if (s.cloud && !s.wait) list.push(part(el('div', 'note', Page.cloudOpens(s))));
   return list;
 }
 
@@ -1194,7 +1225,7 @@ function pointAt(x, y, settled) {
   pointer = { x, y };
   clearTimeout(aimTimer);
   // (its way is followed all the time, so that it is known the moment it matters)
-  const heading = onItsWay(x, y, Date.now());
+  const heading = onItsWay(x, y, ticks());
   const at = document.elementFromPoint(x, y);
   // Reading the plate: it stays. (On its way there the pointer crossed the gap
   // between the two, which is nothing, and that began to shut it.)
@@ -1276,7 +1307,7 @@ document.addEventListener('keydown', (e) => {
     const to = at < 0 ? listEl.firstElementChild || footEl : all[at + (e.key === 'ArrowUp' ? -1 : 1)];
     if (!to) return;
     to.focus({ preventScroll: true });
-    if (listEl.contains(to)) to.scrollIntoView({ block: 'nearest' });
+    if (listEl.contains(to)) revealRow(to);
   }
 });
 
@@ -1288,7 +1319,7 @@ let hovering = false;
 let openTimer = null;
 let closeTimer = null;
 let held = false; // a menu is up over the panel: it stays as it is meanwhile
-let blurredAt = 0; // when a pinned panel last shut for losing the keyboard
+let blurredAt = -Infinity; // when a pinned panel last shut for losing the keyboard
 
 // The lamp's end is where the day's plate is asked for. But the panel opens
 // with the pointer already there, and the plate must not jump out at it then:
@@ -1326,7 +1357,7 @@ function setExpanded(next, pin) {
       if (document.activeElement) document.activeElement.blur();
     }
     expanded = next;
-    if (expanded) openAt = Date.now() + (stillness.matches ? 0 : G.OPEN_MS);
+    if (expanded) openAt = ticks() + (stillness.matches ? 0 : G.OPEN_MS);
     panel.inert = !expanded; // shut, its rows are out of the keyboard's reach too
     // (opened from the tray, the pointer is somewhere else: off the foot already)
     footArmed = expanded && !hovering;
@@ -1361,7 +1392,7 @@ if (window.telltale.onShut) window.telltale.onShut(() => setExpanded(false));
 window.telltale.onToggle(() => {
   // A click on the tray icon takes the keyboard off an open panel first, which
   // shuts it: that click was to shut it, not to open it again.
-  if (pinned || Date.now() - blurredAt < TOGGLE_GUARD_MS) {
+  if (pinned || ticks() - blurredAt < TOGGLE_GUARD_MS) {
     setExpanded(false);
     return;
   }
@@ -1376,7 +1407,7 @@ function lostKeyboard() {
   if (!pinned || held) return;
   if (hovering) pinned = false;
   else {
-    blurredAt = Date.now();
+    blurredAt = ticks();
     setExpanded(false);
   }
   reportLive();
@@ -1424,12 +1455,11 @@ function renderDial(lim, any) {
   setAttr(dialEl, 'class', !arc ? '' : lim.stale ? 'stale' : lim.tone);
 }
 
-// what a session's light says: needing the user, stopped, at work, or ready
-const lightOf = (s) => (s.wait ? 'permission' : s.failure && s.unread ? 'failed' : s.state);
+const { lightOf } = Page; // what a session's light says
 
 function renderLights() {
   const list = data.sessions.slice(0, G.LIGHTS_MAX);
-  const key = list.map((s) => `${isSquare(s.provider) ? 's' : 'r'}:${lightOf(s)}`).join();
+  const key = list.map((s) => `${isSquare(s.provider) ? 's' : 'r'}${s.cloud ? 'c' : ''}:${lightOf(s)}`).join();
   if (key === lightsKey) return;
   lightsKey = key;
   const places = G.lights(list.length);
@@ -1438,9 +1468,14 @@ function renderLights() {
       const { x, y, r } = places[i];
       // a square as heavy to the eye as the round light it stands beside
       const half = isSquare(s.provider) ? r * 0.9 : r;
+      // one in the cloud is drawn hollow, as its mark is: its line lies inside
+      // where the light's edge would be, so it is no larger than the rest
+      const line = s.cloud ? G.hollow(r) : 0;
+      const side = half - line / 2;
       const e = document.createElementNS(SVG, 'rect');
-      for (const [name, value] of Object.entries({ x: x - half, y: y - half, width: 2 * half, height: 2 * half, rx: isSquare(s.provider) ? r * 0.34 : half })) e.setAttribute(name, value.toFixed(2));
-      e.setAttribute('class', `light is-${lightOf(s)}`);
+      for (const [name, value] of Object.entries({ x: x - side, y: y - side, width: 2 * side, height: 2 * side, rx: isSquare(s.provider) ? r * 0.34 - line / 4 : side })) e.setAttribute(name, value.toFixed(2));
+      if (line) e.setAttribute('stroke-width', line.toFixed(2));
+      e.setAttribute('class', classes('light', `is-${lightOf(s)}`, s.cloud && 'cloud'));
       return e;
     })
   );
@@ -1529,7 +1564,7 @@ function render() {
   restEl.classList.toggle('said', Boolean(word));
   if (!expanded) root.style.setProperty('--rest-w', `${restEl.offsetWidth}px`);
   // in words: the state, whose it is, and the limit the dial shows
-  const names = data.sessions.filter((s) => (data.lamp === 'failed' ? s.failure : s.state === data.lamp)).map((s) => s.label);
+  const names = Page.lampNames(data.lamp, data.sessions);
   const label = `${LAMP_LABEL[data.lamp]}${names.length ? `: ${names.join(', ')}` : ''}${lim ? `. ${upper(limitSaid(lim))} at ${lim.percent}%` : ''}`;
   setAttr(lampEl, 'aria-label', label);
   setAttr(footEl, 'aria-label', label);
@@ -1544,7 +1579,7 @@ function render() {
   renderLights();
   renderDial(lim, figures.length > 0);
   breatheTogether();
-  watchSeen(now);
+  watchSeen();
   reportLive();
 
   // Drawn again when something on it is next due to change: open, on the turn

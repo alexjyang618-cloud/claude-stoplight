@@ -24,6 +24,13 @@ const CODEX_HOOK_NOTE = {
   disabled: 'Installed, but turned off in Codex.',
 };
 
+// What is said of Codex's cloud sessions: what turning them on agrees to, or
+// that there is no sign-in to ask with.
+const CODEX_CLOUD_NOTE = {
+  ready: "Those that run on OpenAI's servers. Off until you turn it on, because OpenAI is asked for their list with Codex's own sign-in, which Telltale otherwise never reads. OpenAI does not say how a turn ended, so one is shown as finished only if it was seen at work.",
+  signedOut: 'Codex is not signed in on this computer, so there is nothing to ask OpenAI with.',
+};
+
 // each control, and the setting it is
 const FIELDS = {
   size: 'sizePct',
@@ -42,6 +49,8 @@ const FIELDS = {
   usageRenew: 'usageRenew',
   claudeOn: 'claude',
   codexOn: 'codex',
+  claudeCloud: 'claudeCloud',
+  codexCloud: 'codexCloud',
   answer: 'answer',
   idle: 'idleHours',
   prune: 'pruneHours',
@@ -120,6 +129,11 @@ function show(s) {
     else if (!busy(id)) write(id);
   }
   $('sizeVal').textContent = `${$('size').value}%`;
+  // why a port asked for was not taken, and the field back to the one in use
+  if ($('port-said').textContent !== (s.portNote || '')) {
+    $('port-said').textContent = s.portNote || '';
+    if (s.portNote) write('port');
+  }
   showDial(s);
   for (const b of themes) {
     const on = b.value === (s.theme || 'system');
@@ -159,6 +173,13 @@ function show(s) {
   $('codexHook').textContent = s.codexHook ? 'Remove' : 'Install';
   $('codexHook-note').textContent = CODEX_HOOK_NOTE[s.codexHook ? s.codexTrust : 'none'] || CODEX_HOOK_NOTE.none;
   $('codexHook-note').classList.toggle('warn', !s.codexHook || s.codexTrust === 'untrusted' || s.codexTrust === 'disabled');
+  // each one's cloud sessions, which mean something only while it is followed.
+  // Codex's need its sign-in: with none they cannot be turned on, though what
+  // was turned on before can still be turned off.
+  $('claudeCloud-row').hidden = !claudeOn;
+  $('codexCloud-row').hidden = !codexOn;
+  $('codexCloud').disabled = !s.codexSignedIn && !s.codexCloud;
+  $('codexCloud-note').textContent = CODEX_CLOUD_NOTE[s.codexSignedIn ? 'ready' : 'signedOut'];
   // what is only Claude Code's to offer
   for (const id of ['statusLine', 'usageRenew']) $(id).disabled = !claudeOn;
 
@@ -242,7 +263,8 @@ function keep(id) {
   }
   written[id] = value;
   if (e.type !== 'range') e.value = value;
-  if (value !== settings[key]) save({ [key]: value });
+  // (what was said of the last port asked for goes with the asking of another)
+  if (value !== settings[key]) save(id === 'port' ? { port: value, portNote: '' } : { [key]: value });
 }
 
 for (const id of Object.keys(FIELDS)) {
@@ -426,11 +448,16 @@ $('shortcut').addEventListener('keydown', (e) => {
 
 // Return keeps what has been typed, and Esc closes the window: what is still
 // being typed is kept too, as it would be on leaving the field any other way.
+const typedIn = (e) => Boolean(e) && ['number', 'text', 'range'].includes(e.type);
 document.addEventListener('keydown', (e) => {
   if (e.isComposing) return;
-  const typed = ['number', 'text', 'range'].includes(e.target.type);
-  if (settings && (e.key === 'Enter' || e.key === 'Escape') && typed) keep(e.target.id);
+  if (settings && (e.key === 'Enter' || e.key === 'Escape') && typedIn(e.target)) keep(e.target.id);
   if (e.key === 'Escape') window.close();
+});
+// Closed with its X, the window goes with the field never left, and no change
+// is ever said of it: what is in it is kept on the way out.
+window.addEventListener('beforeunload', () => {
+  if (settings && typedIn(document.activeElement)) keep(document.activeElement.id);
 });
 
 // ------------------------------------------------------------------- beginning

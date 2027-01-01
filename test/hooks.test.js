@@ -162,6 +162,47 @@ test("Claude Code's hooks and Codex's are told apart from the user's, each in th
   assert.deepStrictEqual(both.hooks, {});
 });
 
+test("a command of the user's that only mentions the widget's script or route is theirs", () => {
+  const ours = hooks.command('Stop', { port: 47615 });
+  const mentions = [
+    'node scripts/copy-fixture.js fixtures/telltale-codex-hook.cmd',
+    'grep telltale/event C:/logs/hooks.log',
+    'findstr claude-stoplight/event settings.json',
+    'curl.exe -s http://127.0.0.1:47615/telltale/codex/PermissionRequest',
+    'cmd.exe /d /c "C:\\tools\\wrap.cmd" "C:\\Users\\Al\\.telltale\\telltale-codex-hook.cmd" Stop',
+    'cmd.exe /d /c "C:\\Users\\Al\\not-telltale-codex-hook.cmd" Stop',
+    // one of the widget's own lines, made into something more
+    `${ours} && node notify.js`,
+    `node first.js; ${ours}`,
+    ours.replace('127.0.0.1', 'my.server'),
+    ours.replace('-o NUL', '-o reply.json'),
+  ];
+  for (const command of mentions) {
+    const group = { hooks: [theirs(command)] };
+    assert.strictEqual(hooks.isOurs(group), false, command);
+    const settings = hooks.install({ hooks: { Stop: [{ hooks: [theirs(command), theirs(ours)] }] } }, kit);
+    assert.deepStrictEqual(settings.hooks.Stop[0], group, command);
+    hooks.remove(settings);
+    assert.deepStrictEqual(settings.hooks, { Stop: [group] }, command);
+  }
+});
+
+test('every line the widget writes, or wrote under its old name, is known for its own', () => {
+  const lines = [];
+  for (const port of [1024, 47615, 65535]) {
+    for (const answer of [true, false]) for (const { event } of hooks.EVENTS) lines.push(hooks.command(event, { port, answer }));
+    for (const system of ['C:\\WINDOWS\\System32', '']) {
+      for (const script of ['C:\\Users\\Ana María\\.telltale\\telltale-codex-hook.cmd', 'D:\\telltale-codex-hook.cmd', 'C:\\a&b\\telltale-codex-hook.cmd']) {
+        lines.push(hooks.codexCommand('PermissionRequest', { script, port, system }));
+      }
+    }
+  }
+  // as Clawd wrote them, through 2.0
+  lines.push('curl.exe -s -o NUL -m 1 -X POST --data-binary "@-" http://127.0.0.1:47615/claude-stoplight/event/Stop ; exit 0');
+  lines.push('curl.exe -s -f --connect-timeout 1 -m 3600 -X POST --data-binary "@-" http://127.0.0.1:47615/claude-stoplight/event/PermissionRequest/ask ; exit 0');
+  for (const line of lines) assert.strictEqual(hooks.isOurs({ hooks: [theirs(line)] }), true, line);
+});
+
 test('no folder name can end the hook\'s line early or start another command', () => {
   const at = (dir) => hooks.codexCommand('PermissionRequest', { script: `${dir}\\telltale-codex-hook.cmd`, port: 47615 });
   // names that are only names: the script is run, by its quoted path
@@ -191,4 +232,61 @@ test("Windows' own programs are named in full where that needs no quoting", () =
   assert.strictEqual(hooks.installed(settings), true);
   assert.strictEqual(hooks.complete(settings, hooks.codex(Object.assign({ system: 'C:\\WINDOWS\\System32' }, opts))), true);
   assert.strictEqual(hooks.complete(settings, hooks.codex(opts)), false);
+});
+
+test('a first setup that failed is not recorded as done, and is tried again without being said twice', () => {
+  const config = {};
+  const tried = new Set();
+  const asked = [];
+  const install = (works) => (quiet) => {
+    asked.push(quiet);
+    return works;
+  };
+  assert.deepStrictEqual(hooks.firstSetup(config, 'claude', tried, install(false)), { ok: false, again: false });
+  assert.deepStrictEqual(hooks.firstSetup(config, 'claude', tried, install(false)), { ok: false, again: true });
+  assert.strictEqual(config.setupDone, undefined);
+  // the other agent has not been tried: its first failure is said
+  assert.deepStrictEqual(hooks.firstSetup(config, 'codex', tried, install(false)), { ok: false, again: false });
+  assert.deepStrictEqual(hooks.firstSetup(config, 'claude', tried, install(true)), { ok: true, again: true });
+  assert.strictEqual(config.setupDone, true);
+  assert.strictEqual(config.codexSetupDone, undefined);
+  assert.deepStrictEqual(asked, [false, true, false, true]);
+});
+
+test('what keeps failing is tried again less and less often, up to once an hour', () => {
+  const pace = new Map();
+  const MIN = 60 * 1000;
+  let now = 1000;
+  const tries = [];
+  // the widget looks every minute, for six hours
+  for (let minute = 0; minute <= 360; minute += 1) {
+    now = 1000 + minute * MIN;
+    if (!hooks.due(pace, 'claude', now)) continue;
+    tries.push(minute);
+    hooks.paced(pace, 'claude', false, now);
+  }
+  assert.deepStrictEqual(tries.slice(0, 7), [0, 1, 3, 7, 15, 31, 63]);
+  assert.strictEqual(tries[8] - tries[7], 60);
+  assert.ok(tries.length < 14);
+  // another thing is not held up by it, and a success clears the wait
+  assert.strictEqual(hooks.due(pace, 'codex', now), true);
+  hooks.paced(pace, 'claude', true, now);
+  assert.strictEqual(hooks.due(pace, 'claude', now + 1), true);
+  // a clock put back is no reason to wait
+  hooks.paced(pace, 'claude', false, now);
+  assert.strictEqual(hooks.due(pace, 'claude', now - MIN), true);
+});
+
+test('once an agent has had its hooks they are not put back, until it is set up afresh', () => {
+  const config = {};
+  const tried = new Set();
+  const never = () => assert.fail('not to be installed again');
+  // put in by hand, or taken out: either way the user has had their say
+  hooks.settle(config, 'codex');
+  assert.strictEqual(config.codexSetupDone, true);
+  assert.strictEqual(hooks.firstSetup(config, 'codex', tried, never), null);
+  // turned off and on again in the settings
+  tried.add('codex');
+  hooks.unsettle(config, tried, 'codex');
+  assert.deepStrictEqual(hooks.firstSetup(config, 'codex', tried, () => true), { ok: true, again: false });
 });

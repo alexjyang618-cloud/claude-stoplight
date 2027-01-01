@@ -7,7 +7,8 @@ const path = require('path');
 const os = require('os');
 const G = require('./renderer/geometry.js'); // the opened widget's shape, shared with the page
 const Pace = require('./renderer/pace.js'); // what a limit is called, and which one the lamp's ring may be set to
-const { readJson, writeJson, bringOver } = require('./lib/files');
+const { readJson, writeFile, writeJson, changeJson, bringOver } = require('./lib/files');
+const { takeOver } = require('./lib/listen');
 const sessionLib = require('./lib/sessions');
 const registry = require('./lib/registry');
 const contextLib = require('./lib/context');
@@ -16,8 +17,11 @@ const { shortcutOf } = require('./lib/shortcut');
 const windowsLib = require('./lib/windows');
 const desk = windowsLib.open(); // the desktop's windows and processes
 const usageLib = require('./lib/usage');
+const updateLib = require('./lib/update');
 const activityLib = require('./lib/activity');
 const dismissLib = require('./lib/dismiss');
+const endedLib = require('./lib/ended');
+const savedLib = require('./lib/saved');
 const statusline = require('./lib/statusline');
 const renewal = require('./lib/renew');
 const hooksLib = require('./lib/hooks');
@@ -33,6 +37,10 @@ const codexUsageLib = require('./lib/codex-usage');
 const codexApp = require('./lib/codex-app');
 const codexTrust = require('./lib/codex-trust');
 const tipLib = require('./lib/tip');
+const cloudLib = require('./lib/cloud');
+const cloudWatchLib = require('./lib/cloud-watch');
+const cloudClaude = require('./lib/cloud-claude');
+const cloudCodex = require('./lib/cloud-codex');
 
 // Software rendering: drops the GPU process / shared textures, a big chunk of
 // the app's memory footprint. Plenty for a tiny widget with CSS animations.
@@ -47,31 +55,35 @@ if (process.platform === 'win32') app.setAppUserModelId(app.isPackaged ? APP_ID 
 
 // TELLTALE_SMOKE=<folder>: play a scripted session at ourselves, save what the
 // widget showed there, and exit (lib/smoke.js). For checking a build unattended.
-const SMOKE = process.env.TELLTALE_SMOKE || '';
+const SMOKE = process.env.TELLTALE_SMOKE ? path.resolve(process.env.TELLTALE_SMOKE) : '';
+// (a run that ends early leaves no report, so one an earlier run left in the
+// folder must not be there to be read in its place: scripts/check-smoke.js)
+if (SMOKE) fs.rmSync(path.join(SMOKE, 'report.json'), { force: true });
 
 // TELLTALE_DATA_DIR moves the widget's own files, for running a second copy
 // under test. Claude Code keeps its files under CLAUDE_CONFIG_DIR when that is
 // set, and Codex under CODEX_HOME, so the widget looks there too.
 //
-// A scripted run writes to all three. Any of them it has not been pointed
-// somewhere for, it keeps in a folder of its own beside what it saves, so
-// that it can never be the user's settings it rewrites, whatever it was
-// started with.
-const own = (name, usual) => (SMOKE ? path.join(SMOKE, name) : usual);
-const DATA_DIR = process.env.TELLTALE_DATA_DIR || own('data', path.join(os.homedir(), `.${SLUG}`));
+// A scripted run writes to all three, so it goes by none of these: each is a
+// folder of its own beside what it saves. Whatever it was started with, it can
+// never be the user's settings it rewrites. (The programs it starts are told
+// the same.)
+const own = (name, set, usual) => (SMOKE ? path.join(SMOKE, name) : set || usual);
+const DATA_DIR = own('data', process.env.TELLTALE_DATA_DIR, path.join(os.homedir(), `.${SLUG}`));
 // Where it kept them under its old name: what is there is brought over, once.
 const OLD_DATA_DIR = process.env.TELLTALE_DATA_DIR || SMOKE ? null : path.join(os.homedir(), LEGACY.dataDir);
 const CONFIG_PATH = path.join(DATA_DIR, 'config.json');
 const STATE_PATH = path.join(DATA_DIR, 'state.json');
-const CLAUDE_DIR = process.env.CLAUDE_CONFIG_DIR || own('claude', path.join(os.homedir(), '.claude'));
+const CLAUDE_DIR = own('claude', process.env.CLAUDE_CONFIG_DIR, path.join(os.homedir(), '.claude'));
 const CLAUDE_SETTINGS = path.join(CLAUDE_DIR, 'settings.json');
 // Claude Code's own config file: beside the folder, or in it when the folder
 // has been moved
 const CLAUDE_CONFIG = process.env.CLAUDE_CONFIG_DIR || SMOKE ? path.join(CLAUDE_DIR, '.claude.json') : path.join(os.homedir(), '.claude.json');
 // Codex's folder: its hooks, the trust its user has given them, whether it is
-// signed in (the file is looked for, never read), its sessions as it writes
+// signed in (the file is looked for, and read only to ask after its cloud
+// sessions, when its user has asked for those), its sessions as it writes
 // them, and the names it has given them.
-const CODEX_DIR = process.env.CODEX_HOME || own('codex', path.join(os.homedir(), '.codex'));
+const CODEX_DIR = own('codex', process.env.CODEX_HOME, path.join(os.homedir(), '.codex'));
 const CODEX_HOOKS = path.join(CODEX_DIR, 'hooks.json');
 const CODEX_CONFIG = path.join(CODEX_DIR, 'config.toml');
 const CODEX_AUTH = path.join(CODEX_DIR, 'auth.json');
@@ -80,6 +92,17 @@ const CODEX_ARCHIVED = path.join(CODEX_DIR, 'archived_sessions');
 const CODEX_INDEX = path.join(CODEX_DIR, 'session_index.jsonl');
 // the script its one hook runs (lib/hooks.js)
 const CODEX_SCRIPT = path.join(DATA_DIR, hooksLib.CODEX_SCRIPT);
+if (SMOKE) Object.assign(process.env, { TELLTALE_DATA_DIR: DATA_DIR, CLAUDE_CONFIG_DIR: CLAUDE_DIR, CODEX_HOME: CODEX_DIR });
+
+// Electron keeps a profile of its own, and lets only one copy of the program
+// run against each (the lock asked for at the end of this file). A copy with
+// files of its own keeps its profile with them, so that it runs beside the
+// installed one, unless it has been given a profile on the command line.
+if ((SMOKE || process.env.TELLTALE_DATA_DIR) && !app.commandLine.hasSwitch('user-data-dir')) {
+  const profile = SMOKE ? path.join(SMOKE, 'profile') : path.resolve(DATA_DIR, 'profile');
+  fs.mkdirSync(profile, { recursive: true });
+  app.setPath('userData', profile);
+}
 
 // The window has room for the opened panel and the plate beside it, and never
 // resizes: resizes can't animate smoothly on Windows. At rest all of it but the
@@ -112,6 +135,8 @@ const DEFAULTS = {
   idleHours: 0, // put a session away once it has sat unused this long; 0 for never
   claude: true, // follow Claude Code, where it is installed
   codex: true, // and Codex
+  claudeCloud: true, // and the sessions of Claude Code's that run in the cloud (lib/cloud.js)
+  codexCloud: false, // and Codex's: only at its user's word, since it takes Codex's sign-in (lib/cloud-codex.js)
 };
 const AGENTS = ['claude', 'codex'];
 const AGENT_NAMES = { claude: 'Claude', codex: 'Codex' };
@@ -129,7 +154,6 @@ const THEMES = ['system', 'light', 'dark'];
 const CLAUDE_SESSIONS_DIR = path.join(CLAUDE_DIR, 'sessions');
 const LIVENESS_MS = 20 * 1000;
 const SYNC_DEBOUNCE_MS = 400; // after a change in the sessions folder
-const REAP_GUARD_MS = 2 * 60 * 1000; // events from a just-reaped id disable its pid tracking
 // While the widget was down it may have missed SessionEnd, so on load a record
 // with no process to verify is only restored if it was heard from recently; a
 // live session comes back by itself on its next hook event or the first sync.
@@ -213,22 +237,23 @@ let settingsWin = null;
 let config = Object.assign({}, DEFAULTS);
 // session_id -> what it is doing and which process it is (lib/sessions.js: blank)
 const sessions = new Map();
-// session_id -> { at, pid }: when syncSessions dropped it, and which process it
-// had found gone (guards against a wrong pid flapping)
+// session_id -> { at, pid, closed }: when it went, and which process it had:
+// one syncSessions found gone (guards against a wrong pid flapping), or, with
+// `closed`, one that said itself that it was over (lib/ended.js)
 const reaped = new Map();
 // session_id -> a process the registry named for it that turned out not to be its own
 const badPids = new Map();
 // session_id -> when the user took it off the widget (lib/dismiss.js)
 let dismissed = new Map();
-// session_id -> the session as it was when it was, for taking that back
+// session_id -> a session the user has hidden, while it is still open. It is
+// shown nowhere, but kept up to date: taking the hiding back shows it as it is
+// by then, and when it ends it is noted like any other.
 const removed = new Map();
+// whose sessions have been looked at since the widget started: Claude Code's
+// in its list of processes, Codex's at its locks and files (lib/dismiss.js: idle)
+const looked = { claude: false, codex: false };
 
 // ---------------------------------------------------------------- config/state
-
-function clampInt(v, lo, hi, dflt) {
-  v = Math.round(Number(v));
-  return Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : dflt;
-}
 
 // (a scripted run with no settings of its own keeps off the port a widget in
 // use on the same computer would be listening on)
@@ -237,10 +262,10 @@ const SMOKE_PORT = 47716;
 function loadConfig() {
   const saved = readJson(CONFIG_PATH);
   config = Object.assign({}, DEFAULTS, SMOKE && !saved ? { port: SMOKE_PORT } : null, saved || {});
-  config.port = clampInt(config.port, 1024, 65535, DEFAULTS.port);
-  config.sizePct = clampInt(config.sizePct, SIZE_MIN, SIZE_MAX, DEFAULTS.sizePct);
-  config.pruneHours = clampInt(config.pruneHours, 1, 168, DEFAULTS.pruneHours);
-  config.notifyAfterSec = clampInt(config.notifyAfterSec, 0, 3600, DEFAULTS.notifyAfterSec);
+  config.port = savedLib.number(config.port, 1024, 65535, DEFAULTS.port);
+  config.sizePct = savedLib.number(config.sizePct, SIZE_MIN, SIZE_MAX, DEFAULTS.sizePct);
+  config.pruneHours = savedLib.number(config.pruneHours, 1, 168, DEFAULTS.pruneHours);
+  config.notifyAfterSec = savedLib.number(config.notifyAfterSec, 0, 3600, DEFAULTS.notifyAfterSec);
   config.statusLine = config.statusLine !== false;
   config.usageRenew = config.usageRenew !== false;
   config.answer = config.answer !== false;
@@ -248,11 +273,13 @@ function loadConfig() {
   config.notifyUsage = config.notifyUsage !== false;
   config.statusLineShow = config.statusLineShow === true;
   config.hideFullscreen = config.hideFullscreen === true;
-  config.idleHours = clampInt(config.idleHours, 0, 168, DEFAULTS.idleHours);
+  config.idleHours = savedLib.number(config.idleHours, 0, 168, DEFAULTS.idleHours);
   config.pushUrl = pushLib.addressOf(config.pushUrl) ? String(config.pushUrl).trim() : '';
   config.theme = THEMES.includes(config.theme) ? config.theme : DEFAULTS.theme;
   config.shortcut = shortcutOf(config.shortcut, DEFAULTS.shortcut);
   for (const agent of AGENTS) config[agent] = config[agent] !== false;
+  config.claudeCloud = config.claudeCloud !== false;
+  config.codexCloud = config.codexCloud === true;
   config.codexStale = Array.isArray(config.codexStale) ? config.codexStale.filter((h) => typeof h === 'string').slice(-20) : [];
 }
 
@@ -286,10 +313,15 @@ function agentPresent(agent) {
 const agentOn = (agent) => config[agent] !== false && agentPresent(agent);
 const agentsOn = () => AGENTS.filter(agentOn);
 
+// Says whether it was written, for what must not go ahead otherwise.
 function saveConfig() {
   try {
     writeJson(CONFIG_PATH, config);
-  } catch {}
+    return true;
+  } catch (err) {
+    livenessLog(`the settings could not be saved (${err.message})`);
+    return false;
+  }
 }
 
 // design units (see renderer/geometry.js) to screen px
@@ -308,13 +340,9 @@ function loadSessions() {
   ended = restoreEnded(saved && saved.ended, Date.now());
   if (saved && Array.isArray(saved.sessions)) {
     const now = Date.now();
-    for (const [id, r] of saved.sessions) {
-      if (dismissed.has(id)) continue;
-      const s = sessionLib.restore(r, now);
-      if (!s || (!s.pid && now - s.lastEvent > RESTORE_UNVERIFIED_MS)) continue;
-      if (r.used === true) s.used = true;
-      sessions.set(id, s);
-    }
+    const back = (rows) => sessionLib.restoreAll(rows, now).filter(([, s]) => s.pid || now - s.lastEvent <= RESTORE_UNVERIFIED_MS);
+    for (const [id, s] of back(saved.hidden)) if (dismissed.has(id)) removed.set(id, s);
+    for (const [id, s] of back(saved.sessions)) if (!dismissed.has(id)) sessions.set(id, s);
     pruneSessions();
   }
 }
@@ -333,14 +361,59 @@ function restoreEnded(saved, now) {
     .slice(0, ENDED_MAX);
 }
 
-// A session is over. Only one that was really used is worth going back to:
-// it was heard from through its hooks, in a folder, and is not one of our own
-// runs of Claude Code or a script's.
+// A session is over: noted, if it is one worth going back to (lib/ended.js).
 function noteEnded(id, s, label) {
-  ended = ended.filter((e) => e.id !== id);
-  if (!s || s.registryOnly || !s.cwd || !/^[\w-]{1,80}$/.test(id) || !s.used) return;
-  ended.unshift({ id, label: String(label || folderName(s.cwd) || id.slice(0, 8)).slice(0, 80), cwd: s.cwd, at: Date.now(), provider: s.provider === 'codex' ? 'codex' : 'claude' });
-  ended = ended.slice(0, ENDED_MAX);
+  ended = endedLib.note(ended, id, s, label || folderName(s.cwd) || id.slice(0, 8), Date.now(), ENDED_MAX);
+}
+
+// And it is remembered for a while that it has gone, and from which process.
+function noteGone(id, gone) {
+  reaped.delete(id); // (so that the one longest gone is the first to be forgotten)
+  reaped.set(id, gone);
+  while (reaped.size > 200) reaped.delete(reaped.keys().next().value);
+}
+
+// Nothing more is kept of a session: on the widget, or hidden from it.
+function forget(id) {
+  sessions.delete(id);
+  removed.delete(id);
+  contextReads.delete(id);
+  extras.delete(id);
+  codexRestored.delete(id);
+  codexHistory.delete(id);
+}
+
+// A session is over, whether it was on the widget or hidden from it: noted, to
+// be taken up again (unless `note` is false), and let go of. One that has ended
+// has nothing left to be held off. Returns whether there was one.
+function endSession(id, note = true) {
+  const s = sessions.get(id) || removed.get(id);
+  if (s && note) noteEnded(id, s, sessions.has(id) ? sessionLabels().get(id) : ownLabel(id, s).label);
+  forget(id);
+  dismissed.delete(id);
+  return Boolean(s);
+}
+
+// A hidden session goes back on the widget, as the copy kept of it has it now.
+function bringBack(id) {
+  const s = removed.get(id);
+  removed.delete(id);
+  dismissed.delete(id);
+  if (!s || sessions.has(id)) return;
+  // what it was asking was let go of when it was taken off (sweepAsks): it is
+  // still up in its own window, and can only be answered there now
+  for (const ask of sessionLib.openAsks(s)) if (!asks.has(ask)) sessionLib.unask(s, ask);
+  sessions.set(id, s);
+  if (hereCodex(s)) aboutCodex(id, s);
+}
+
+// What a hidden session goes on to do, short of being put to use, is taken into
+// the copy kept of it. Nothing of it is shown or counted.
+function keepHidden(id, event, payload, at, ask) {
+  const s = removed.get(id);
+  if (!s || !sessionLib.onEvent(s, event, payload, at, ask)) return;
+  if (s.provider === 'codex' && event === 'UserPromptSubmit') s.used = true;
+  persistSessions();
 }
 
 let persistTimer = null;
@@ -353,9 +426,10 @@ function flushSessions() {
   if (!persistTimer) return;
   clearTimeout(persistTimer);
   persistTimer = null;
-  const kept = [...sessions].map(([id, s]) => [id, Object.assign(sessionLib.serialize(s), { used: s.used === true })]);
+  // (a cloud session is not kept here: what was last known of it is in the books of its service)
+  const rows = (map) => [...map].filter(([, s]) => !s.cloud).map(([id, s]) => [id, sessionLib.serialize(s)]);
   try {
-    writeJson(STATE_PATH, { sessions: kept, dismissed: [...dismissed], ended });
+    writeJson(STATE_PATH, { sessions: rows(sessions), hidden: rows(removed), dismissed: [...dismissed], ended });
   } catch {}
 }
 
@@ -373,6 +447,13 @@ function folderName(cwd) {
   return (cwd && path.basename(cwd)) || null;
 }
 
+// What a session is called taken by itself: the name given with /rename if
+// there is one, else the project folder.
+function ownLabel(id, s) {
+  const chosen = Boolean(s.name && s.nameSource && s.nameSource !== 'derived');
+  return { chosen, label: chosen ? s.name : sessionLib.folderLabel(s.cwd, os.homedir()) || s.name || `session ${id.slice(0, 8)}` };
+}
+
 // What each session is called in the widget and in notifications: the name
 // given with /rename if there is one, else the project folder ("Home" for the
 // user's own folder: lib/sessions.js, folderLabel). Two sessions in
@@ -383,10 +464,7 @@ function folderName(cwd) {
 // there); anywhere else, in a notification or a menu, the name says it.
 function sessionLabels(marked = false) {
   const base = new Map();
-  for (const [id, s] of sessions) {
-    const chosen = Boolean(s.name && s.nameSource && s.nameSource !== 'derived');
-    base.set(id, { chosen, label: chosen ? s.name : sessionLib.folderLabel(s.cwd, os.homedir()) || s.name || `session ${id.slice(0, 8)}` });
-  }
+  for (const [id, s] of sessions) base.set(id, ownLabel(id, s));
   const count = new Map();
   const whose = new Map(); // label -> agent -> how many
   for (const [id, b] of base) {
@@ -478,11 +556,17 @@ function pushState() {
 // What the icon by the clock says under the pointer: the state, and each
 // agent's usage (lib/tip.js).
 let tipShown = '';
+let tipTimer = null; // for the reset that will change it with nothing else happening
 
 function showTip(lamp, usage = usageNow()) {
   if (!tray) return;
+  const now = Date.now();
   const note = snoozed() ? `Notifications snoozed until ${clockTime(config.snoozeUntil)}` : '';
-  const tip = tipLib.text({ name: NAME, state: LAMP_LABELS[lamp], sessions: sessions.size, providers: usage.providers, note });
+  const tip = tipLib.text({ name: NAME, state: LAMP_LABELS[lamp], sessions: sessions.size, providers: usage.providers, note, now });
+  clearTimeout(tipTimer);
+  const next = tipLib.nextChange(usage.providers, now);
+  // (a timer cannot be set further off than 24.8 days: a week is far enough)
+  if (next) tipTimer = setTimeout(() => showTip(sessionLib.lamp(sessions.values())), Math.min(next - now + 1000, 7 * 24 * 60 * 60 * 1000));
   if (tip === tipShown) return;
   tipShown = tip;
   tray.setToolTip(tip);
@@ -551,13 +635,16 @@ function passTime(id, s, rec, now) {
 function pruneSessions() {
   const cutoff = Date.now() - config.pruneHours * 60 * 60 * 1000;
   let changed = dismissLib.prune(dismissed, Date.now());
-  for (const [id, s] of sessions) {
-    // (a Codex session is vouched for by its lock, for as long as that is held)
-    if (s.pid || (s.provider === 'codex' && codexWatch.thread(id))) continue;
-    if (!s.lastEvent || s.lastEvent < cutoff) {
-      sessions.delete(id);
-      changed = true;
+  for (const [id, s] of [...sessions, ...removed]) {
+    // (a copy is only of a session that is still held off)
+    if (!removed.has(id) || dismissed.has(id)) {
+      // (a Codex session is vouched for by its lock, for as long as that is held,
+      // and one in the cloud by its service's list)
+      if (s.pid || s.cloud || (s.provider === 'codex' && codexWatch.thread(id))) continue;
+      if (s.lastEvent && s.lastEvent >= cutoff) continue;
     }
+    forget(id);
+    changed = true;
   }
   if (changed) {
     persistSessions();
@@ -573,7 +660,7 @@ function pruneSessions() {
 // Never one with something still to show: a result not looked at, commands in
 // the background.
 function putAwayIdle() {
-  const idle = dismissLib.idle(sessions, config.idleHours, Date.now());
+  const idle = dismissLib.idle(sessions, config.idleHours, Date.now(), looked);
   if (idle.length) removeSessions(idle);
 }
 
@@ -590,14 +677,14 @@ let askCount = 0;
 function canAsk(payload) {
   if (!config.answer || sessionLib.waitKindOf(payload.tool_name) !== 'permission') return false;
   const rec = registryNow().byId.get(payload.session_id);
-  return Boolean(rec && rec.entrypoint && !/^sdk/.test(rec.entrypoint));
+  return Boolean(rec && rec.entrypoint && !registry.isScript(rec));
 }
 
 // Keep a hook's request open until there is an answer to give it. `codex`: the
-// thread it is of, when it is Codex's: { t, hwnd }.
+// thread it is of, when it is Codex's: { t, hwnd, until }.
 function holdAsk(res, payload, codex = null) {
   const ask = `q${(askCount += 1)}`;
-  const timer = setTimeout(() => letGo(ask), codex ? CODEX_HOLD_MS : payload.agent_id ? ASK_HOLD_AGENT_MS : ASK_HOLD_MS);
+  const timer = setTimeout(() => letGo(ask), codex ? Math.max(0, codex.until - Date.now()) : payload.agent_id ? ASK_HOLD_AGENT_MS : ASK_HOLD_MS);
   asks.set(ask, { res, timer, codex });
   res.on('close', () => {
     if (!asks.has(ask)) return;
@@ -686,29 +773,32 @@ function handleEvent(event, payload, ask) {
   if (!id || !agentOn('claude')) return;
   // our own run of Claude Code (it loads no hooks; a version that did would land here)
   if (renewal.isRunDir(payload.cwd, RENEW_DIR, process.platform)) return;
+  const now = Date.now();
   // a session the user took off the widget stays off until it is put to use
   if (dismissed.has(id)) {
-    if (!dismissLib.wakes(event, payload, sessionLib.BLOCKED)) {
-      if (event !== 'SessionEnd') return;
+    const what = dismissLib.hidden(event, payload, sessionLib.BLOCKED);
+    if (what === 'keep') {
+      keepHidden(id, event, payload, now, ask);
+      return;
     }
-    dismissed.delete(id);
+    if (what === 'wake') bringBack(id);
     persistSessions();
   }
   if (event === 'SessionEnd') {
-    const gone = sessions.get(id);
-    if (!gone) return;
+    // (a run too short for the sync to have met it is still in Claude Code's list)
+    const ending = sessions.get(id) || removed.get(id);
+    const rec = registryNow().byId.get(id);
+    if (ending && registry.isScript(rec)) ending.script = true;
+    noteGone(id, { at: now, pid: (ending && ending.pid) || (rec && rec.pid) || null, closed: true });
     // (a conversation cleared or swapped for another is not one to go back to
     // by that name: /clear starts a new one, and a resumed one comes back)
-    if (payload.reason !== 'clear') noteEnded(id, gone, sessionLabels().get(id));
-    sessions.delete(id);
-    contextReads.delete(id);
-    extras.delete(id);
+    if (!endSession(id, payload.reason !== 'clear')) return;
     persistSessions();
     pushState();
     return;
   }
-  const now = Date.now();
   const known = sessions.get(id) || null;
+  if (!known && endedLib.late(event, reaped.get(id), now)) return;
   const before = statsLib.mark(known);
   const r = sessionLib.onEvent(known, event, payload, now, ask);
   if (!r) return;
@@ -716,11 +806,6 @@ function handleEvent(event, payload, ask) {
   // someone has typed something into it: it is a session worth remembering
   if (event === 'UserPromptSubmit' && s.asked) s.used = true;
   noteStats(before, s, now);
-  // taken up again: no longer one that has ended, and still one worth going back to
-  if (ended.some((e) => e.id === id)) {
-    ended = ended.filter((e) => e.id !== id);
-    s.used = true;
-  }
   if (!known) {
     sessions.set(id, s);
     if (reaped.has(id)) {
@@ -728,9 +813,10 @@ function handleEvent(event, payload, ask) {
       // record was not its own, or it has been resumed in a new one. That
       // process is never taken for its own again (pruneHours still applies
       // while it has none); any other the registry comes to name is tracked
-      // like any session's.
+      // like any session's. (One that said itself that it was over has been
+      // taken up again, and may be in the same process.)
       const was = reaped.get(id);
-      if (now - was.at < REAP_GUARD_MS) {
+      if (!was.closed && now - was.at < endedLib.GUARD_MS) {
         badPids.set(id, was.pid);
         while (badPids.size > 200) badPids.delete(badPids.keys().next().value);
       }
@@ -738,6 +824,11 @@ function handleEvent(event, payload, ask) {
     }
   }
   if (!s.pid) identifySession(id);
+  // taken up again: no longer one that has ended, and still one worth going back to
+  if (!s.script && ended.some((e) => e.id === id)) {
+    ended = ended.filter((e) => e.id !== id);
+    s.used = true;
+  }
   noteContext(id, s, event, payload);
   persistSessions();
   pushState();
@@ -760,6 +851,9 @@ const codexWatch = codexWatchLib.create({
   log: livenessLog,
   on: { took: codexTook, found: codexFound, gone: codexGone, looked: reconcileCodex },
 });
+// A session of Codex's that runs on this computer: one with a file and a lock
+// to go by. (Its cloud sessions are Codex's too, and have neither.)
+const hereCodex = (s) => s.provider === 'codex' && !s.cloud;
 // sessions first met in what was read as history: what ended then is not news
 const codexHistory = new Set();
 const codexRestored = new Map(); // session id -> { unreadAt, lastEvent } as it was remembered, while its history is read
@@ -780,8 +874,11 @@ function codexChanged() {
 function applyCodex(id, event, payload, now, ask, replay) {
   if (dismissed.has(id)) {
     // one the user took off the widget stays off until it is put to use
-    if (replay || !dismissLib.wakes(event, payload, sessionLib.BLOCKED)) return null;
-    dismissed.delete(id);
+    if (dismissLib.hidden(event, payload, sessionLib.BLOCKED, { replay, at: now, removedAt: dismissed.get(id) }) !== 'wake') {
+      keepHidden(id, event, payload, now, ask);
+      return null;
+    }
+    bringBack(id);
   }
   const known = sessions.get(id) || null;
   const before = replay ? null : statsLib.mark(known);
@@ -829,18 +926,20 @@ function codexTook(t, out, rec, { replay }) {
   const now = Date.now();
   const at = Math.min(rec.at || now, now);
   if (out.limits) takeCodexLimits(out.limits, at);
-  const id = codexLib.sessionOf(t.f);
+  const id = t.session;
   const own = codexLib.isSession(t.f);
   // (one remembered from before the widget was last shut: what its own history
   // says over again is not news of it. codexFound puts it back.)
   if (replay && own && (out.events || []).length && !codexHistory.has(id) && !codexRestored.has(id)) {
-    const known = sessions.get(id);
+    const known = sessions.get(id) || removed.get(id);
     if (known) codexRestored.set(id, { unreadAt: known.unreadAt, lastEvent: known.lastEvent });
   }
   for (const [event, payload] of out.events || []) {
-    // its subagents that are still at work when its turn ends, as Claude Code lists them
+    // its subagents that are still at work when its turn ends, as Claude Code
+    // lists them, with the commands it left running
     if (event === 'Stop' && own) {
-      payload.background_tasks = codexWatch.agents(id).map((a) => ({ id: a.thread, type: 'subagent', status: 'running', agent_type: (a.f.meta.sub && (a.f.meta.sub.role || a.f.meta.sub.name)) || 'agent' }));
+      const agents = codexWatch.agents(id).map((a) => ({ id: a.thread, type: 'subagent', status: 'running', agent_type: (a.f.meta.sub && (a.f.meta.sub.role || a.f.meta.sub.name)) || 'agent' }));
+      payload.background_tasks = [...agents, ...(payload.background_tasks || [])];
     }
     applyCodex(id, event, payload, at, null, replay);
     if (event === 'Stop' && own && !replay) {
@@ -848,7 +947,7 @@ function codexTook(t, out, rec, { replay }) {
       checkLimits();
     }
   }
-  const s = sessions.get(id);
+  const s = sessions.get(id) || removed.get(id);
   if (!s) return;
   if (!own) {
     // what a subagent was told to do is its task
@@ -858,6 +957,12 @@ function codexTook(t, out, rec, { replay }) {
       codexChanged();
     }
     return;
+  }
+  // one it had left running has ended (Claude Code says so only with its next turn)
+  if (out.background && s.bg) {
+    s.bg = out.background.length ? out.background.slice(0, 20) : null;
+    if (!s.bg) s.bgSince = null;
+    codexChanged();
   }
   if (out.asked) Object.assign(s, { asked: out.asked, used: true });
   // (the model may have been named before the session was here to be told)
@@ -875,7 +980,7 @@ function codexTook(t, out, rec, { replay }) {
 function codexFound(t) {
   livenessLog(`codex: following ${t.thread.slice(0, 8)}${codexLib.isAgent(t.f) ? ' (a subagent)' : ''}`);
   if (!codexLib.isSession(t.f)) return;
-  const s = sessions.get(t.thread);
+  const s = sessions.get(t.thread) || removed.get(t.thread);
   if (!s) return;
   // What it finished before anyone was following it is not marked as new. And
   // one that was remembered is as it was left, looked at or not: its history
@@ -894,21 +999,22 @@ function codexFound(t) {
 // Its lock has been let go of: the session is over, or (a subagent) its work is.
 function codexGone(t) {
   if (codexLib.isAgent(t.f)) {
-    if (t.f.turn) applyCodex(codexLib.sessionOf(t.f), 'SubagentStop', { agent_id: t.thread, agent_type: 'agent' }, Date.now(), null, false);
+    if (t.f.turn) applyCodex(t.session, 'SubagentStop', { agent_id: t.thread, agent_type: 'agent' }, Date.now(), null, false);
     return;
   }
   dropCodex(t.thread, 'its lock was let go of');
 }
 
 function dropCodex(id, why) {
-  const gone = sessions.get(id);
-  if (!gone || gone.provider !== 'codex') return;
+  const gone = sessions.get(id) || removed.get(id);
+  if (!gone || !hereCodex(gone)) return;
   livenessLog(`codex: drop ${id.slice(0, 8)} (${why})`);
-  noteEnded(id, gone, sessionLabels().get(id));
-  sessions.delete(id);
-  extras.delete(id);
-  codexRestored.delete(id);
-  codexHistory.delete(id);
+  // One the user hid stays hidden. Codex has no word for "started again": a
+  // lock held once more means only that the app has opened its threads, and
+  // it is a prompt written since that brings a hidden one back (lib/dismiss.js).
+  const heldOff = removed.has(id) ? dismissed.get(id) : null;
+  endSession(id);
+  if (heldOff) dismissed.set(id, heldOff);
   persistSessions();
   pushState();
 }
@@ -943,7 +1049,7 @@ function refreshCodexNames() {
   }
   codexNames = { stamp, map };
   let changed = false;
-  for (const [id, s] of sessions) if (s.provider === 'codex' && nameCodex(id, s)) changed = true;
+  for (const [id, s] of [...sessions, ...removed]) if (hereCodex(s) && nameCodex(id, s)) changed = true;
   if (changed) codexChanged();
 }
 
@@ -967,6 +1073,7 @@ function aboutCodex(id, s) {
   refreshCodexNames();
   nameCodex(id, s);
   const t = codexWatch.thread(id);
+  if (t && codexLib.isScript(t.f)) s.script = true;
   if (!t || (s.pid && running(s.pid))) return;
   let list = [];
   try {
@@ -988,9 +1095,14 @@ const CODEX_GRACE_MS = 30 * 1000;
 
 function reconcileCodex() {
   const now = Date.now();
-  for (const [id, s] of [...sessions]) {
-    if (s.provider !== 'codex' || codexWatch.thread(id) || Math.abs(now - s.lastEvent) < CODEX_GRACE_MS) continue;
+  for (const [id, s] of [...sessions, ...removed]) {
+    if (!hereCodex(s) || codexWatch.thread(id) || Math.abs(now - s.lastEvent) < CODEX_GRACE_MS) continue;
     dropCodex(id, 'no thread of it is open');
+  }
+  // (every thread that is open has had its file read by now)
+  if (!looked.codex) {
+    looked.codex = true;
+    putAwayIdle();
   }
 }
 
@@ -999,11 +1111,12 @@ let codexStarted = false;
 // Follow Codex, or stop following it, as it stands now.
 function followCodex() {
   const on = agentOn('codex');
+  const theirs = () => [...sessions, ...removed].filter(([, s]) => s.provider === 'codex').map(([id]) => id);
   if (on === codexStarted) {
     // (not followed, and not since the start: the sessions remembered from
     // before are nobody's to keep up to date, and are not shown)
-    if (!on && [...sessions.values()].some((s) => s.provider === 'codex')) {
-      for (const [id, s] of [...sessions]) if (s.provider === 'codex') sessions.delete(id);
+    if (!on && theirs().length) {
+      theirs().forEach(forget);
       persistSessions();
       pushState();
     }
@@ -1016,7 +1129,8 @@ function followCodex() {
   }
   codexWatch.stop();
   codexWatch.clear();
-  for (const [id, s] of [...sessions]) if (s.provider === 'codex') sessions.delete(id);
+  looked.codex = false;
+  theirs().forEach(forget);
   persistSessions();
   pushState();
 }
@@ -1029,38 +1143,38 @@ function followCodex() {
 // the panel: the user is being asked (not a reviewer of Codex's own, and not a
 // script), answering from the panel is wanted, and they are not at the
 // session's window, where the prompt would otherwise be waiting for them.
+//
+// Its user is shown nothing anywhere until then, so the time it may be held
+// runs from when it came, the reading of its file included; that file alone is
+// read; and a request that is known not to be for the panel waits for no
+// reading at all.
 async function codexHook(event, payload, res) {
+  const came = Date.now();
   const nothing = () => {
     if (res.writableEnded) return;
     res.statusCode = 204;
     res.end();
   };
+  const late = setTimeout(nothing, CODEX_HOLD_MS);
   try {
     const id = payload && typeof payload.session_id === 'string' ? payload.session_id.toLowerCase() : null;
     if (event !== 'PermissionRequest' || !id || !agentOn('codex')) return nothing();
-    // (it has run, so its user has agreed to it: lib/codex-trust.js cannot always tell)
-    if (!config.codexHeardAt) {
-      config.codexHeardAt = Date.now();
-      saveConfig();
-      refreshSettingsPage();
-    }
+    noteCodexHeard();
     const thread = typeof payload.agent_id === 'string' && payload.agent_id ? payload.agent_id.toLowerCase() : id;
     if (thread === id) codexWatch.know(id, payload.transcript_path);
-    let t = codexWatch.thread(thread);
-    if (!t) {
-      codexWatch.expect(thread);
-      await codexWatch.sync();
-    }
+    const known = codexWatch.thread(thread);
+    if (!config.answer || (known && !codexOffer(known, payload))) nothing();
     // the call it is about is the last thing in the file: read up to it
-    await codexWatch.poll();
-    t = codexWatch.thread(thread);
+    const t = await codexWatch.find(thread);
     if (!t) {
       livenessLog(`codex: a request from ${thread.slice(0, 8)}, which is not being followed`);
       return nothing();
     }
-    const got = codexLib.asked(t.f, payload);
-    if (got.skip) return nothing();
-    const session = codexLib.sessionOf(t.f);
+    // (a subagent's is shown with its session, which may not have been come to yet)
+    if (!codexWatch.thread(t.session)) await codexWatch.find(t.session);
+    const got = codexLib.asked(t.f, payload, came);
+    if (got.skip || got.over) return nothing();
+    const session = t.session;
     const now = Date.now();
     if (got.review) {
       // Codex's own reviewer answers most of these in seconds
@@ -1076,20 +1190,26 @@ async function codexHook(event, payload, res) {
       watchCodexWaits();
       return;
     }
-    const s = sessions.get(session);
-    const hwnd = config.answer && !res.writableEnded && !res.destroyed ? codexWindowAway(s) : 0;
-    const ask = hwnd ? holdAsk(res, payload, { t, hwnd }) : null;
+    const hwnd = res.writableEnded || res.destroyed ? 0 : codexOffer(t, payload);
+    const ask = hwnd ? holdAsk(res, payload, { t, hwnd, until: came + CODEX_HOLD_MS }) : null;
     livenessLog(`codex: ${session.slice(0, 8)} asks leave for ${got.event[1].tool_name}${ask ? `, held for the panel as ${ask}` : ', answered in its own window'}`);
     applyCodex(session, got.event[0], got.event[1], now, ask, false);
-    if (ask) sweepAsks(); // in case nothing came of it
-    else {
-      nothing();
-      watchCodexWaits();
-    }
+    // (let go of at once if nothing came of it, or it is too long to be read on the panel)
+    if (ask) sweepAsks();
+    else nothing();
+    if (!asks.has(ask)) watchCodexWaits();
   } catch (err) {
     livenessLog(`codex: the hook's request could not be taken (${err && err.message})`);
     nothing();
+  } finally {
+    clearTimeout(late);
   }
+}
+
+// The window to hold a request of this thread's for the panel against, or 0
+// when it is not to be held, as far as is known now.
+function codexOffer(t, payload) {
+  return config.answer && codexLib.canOffer(t.f, payload) ? codexWindowAway(sessions.get(t.session)) : 0;
 }
 
 // The window a session is in, when there is one and the user is not at it; 0
@@ -1156,11 +1276,11 @@ function watchCodexWaits() {
     }
     let procs = null;
     for (const t of waiting) {
-      const id = codexLib.sessionOf(t.f);
+      const id = t.session;
       const s = sessions.get(id);
       const w = t.f.awaited;
       if (!s || !s.pid) continue;
-      const others = codexWatch.threads().some((o) => o !== t && o.f.turn && codexLib.sessionOf(o.f) !== id && (sessions.get(codexLib.sessionOf(o.f)) || {}).pid === s.pid);
+      const others = codexWatch.threads().some((o) => o !== t && o.f.turn && o.session !== id && (sessions.get(o.session) || {}).pid === s.pid);
       if (others) continue;
       try {
         procs = procs || desk.processes();
@@ -1183,6 +1303,214 @@ function watchCodexWaits() {
       if (over) applyCodex(id, over[0], over[1], now, null, false);
     }
   }, 700);
+}
+
+// ------------------------------------------------------------ cloud sessions
+
+// A session that runs on its maker's servers tells nothing to this computer:
+// the service is asked for the list of them, seldom (lib/cloud.js says when,
+// and lib/cloud-watch.js does the asking). Each row of the answer is a session
+// here like any other, under an id of its own kind, with a page in place of a
+// window. What was last known of them is kept in a file of its own, with the
+// books that say when the service may next be asked.
+const CLOUD_PATH = path.join(DATA_DIR, 'cloud.json');
+let cloudSaved = {}; // agent -> its books, as they are on disk
+
+function loadCloud() {
+  const saved = readJson(CLOUD_PATH);
+  cloudSaved = saved && typeof saved === 'object' && !Array.isArray(saved) ? saved : {};
+  // A file that is there and cannot be read says nothing of what was owed, and
+  // is not taken for a first start: each service is left alone a while.
+  if (!saved && fs.existsSync(CLOUD_PATH)) {
+    livenessLog('cloud: the books could not be read; each service is left alone for a while');
+    for (const agent of Object.keys(CLOUDS)) cloudSaved[agent] = cloudLib.unread(Date.now());
+  }
+}
+
+// (written at once: a request about to go out is on record before it goes, so
+// that quitting in the middle of one is no way round the wait between two.
+// Says whether they were written: a request that cannot be put on record does
+// not go.)
+function saveCloud(agent, books) {
+  cloudSaved[agent] = books;
+  try {
+    writeJson(CLOUD_PATH, cloudSaved);
+    return true;
+  } catch (err) {
+    livenessLog(`cloud: the books could not be written (${err && err.message})`);
+    return false;
+  }
+}
+
+function flushCloud() {
+  for (const [agent, watch] of cloudWatches) cloudSaved[agent] = cloudLib.serialize(watch.state());
+  try {
+    writeJson(CLOUD_PATH, cloudSaved);
+  } catch {}
+}
+
+// A scripted run has no service to ask: it is given answers by the script, and
+// a clock the script moves (lib/smoke.js).
+const smokeCloud = { answers: {}, skew: 0, opened: [] };
+const cloudNow = () => Date.now() + (SMOKE ? smokeCloud.skew : 0);
+
+function cloudFetch(agent) {
+  if (!SMOKE) return (url, options) => fetch(url, options);
+  return async () => {
+    const a = smokeCloud.answers[agent];
+    if (!a) throw new Error('there is no service in a scripted run');
+    return new Response(typeof a.body === 'string' ? a.body : JSON.stringify(a.body), { status: a.status || 200, headers: a.headers || {} });
+  };
+}
+
+// How each agent's service is asked, and its answer read.
+const CLOUDS = {
+  claude: () => ({
+    // Claude Code's own sign-in, as the usage figures are asked for with
+    credentials() {
+      if (SMOKE) return smokeCloud.answers.claude ? { token: 'scripted', expired: false } : null;
+      const json = readJson(CLAUDE_CREDENTIALS);
+      const c = usageLib.credentials(json, Date.now());
+      return c.token ? Object.assign(c, { org: cloudClaude.orgOf(json) }) : null;
+    },
+    request: (c) => cloudClaude.request({ token: c.token, org: c.org, version: app.getVersion() }),
+    read: cloudClaude.rows,
+    hosts: ['api.anthropic.com'],
+    // its sign-in has lapsed with a session at work: Claude Code renews it, as for the usage figures
+    renew() {
+      if (Date.now() >= usageState.renewAt) renewSignIn('timer');
+    },
+  }),
+  // Codex's sign-in, read here and nowhere else in the widget, and only while
+  // its user has asked for its cloud sessions (lib/cloud-codex.js says why).
+  // Codex renews it when it runs; the widget never does.
+  codex: () => ({
+    credentials() {
+      if (SMOKE) return smokeCloud.answers.codex ? { token: 'scripted', account: 'scripted', expired: false } : null;
+      return cloudCodex.credentials(readJson(CODEX_AUTH), Date.now());
+    },
+    request: (c) => cloudCodex.request({ token: c.token, account: c.account, version: app.getVersion() }),
+    read: cloudCodex.rows,
+    hosts: [cloudCodex.HOST],
+    renew() {},
+  }),
+};
+const cloudWatches = new Map(); // agent -> the watch kept on its service
+
+const cloudOn = (agent) => Object.hasOwn(CLOUDS, agent) && agentOn(agent) && config[`${agent}Cloud`] === true;
+
+// Follow each agent's cloud sessions, or stop following them, as it stands now.
+function followCloud() {
+  for (const agent of Object.keys(CLOUDS)) {
+    const on = cloudOn(agent);
+    let watch = cloudWatches.get(agent);
+    if (on === Boolean(watch && watch.running())) continue;
+    if (on) {
+      if (!watch) {
+        const how = CLOUDS[agent]();
+        watch = cloudWatchLib.create({
+          name: `${agent} cloud`,
+          credentials: how.credentials,
+          request: how.request,
+          read: how.read,
+          hosts: how.hosts,
+          saved: cloudSaved[agent],
+          save: (books) => saveCloud(agent, books),
+          on: { rows: (rows, opts) => cloudRows(agent, rows, opts), renew: how.renew },
+          fetch: cloudFetch(agent),
+          now: cloudNow,
+          log: livenessLog,
+        });
+        cloudWatches.set(agent, watch);
+      }
+      livenessLog(`${agent} cloud: followed`);
+      watch.start();
+      continue;
+    }
+    watch.stop();
+    // turned off, what was known of them is not kept for a later day. (An
+    // agent that is only not there just now may be back.)
+    if (config[`${agent}Cloud`] !== true || config[agent] === false) watch.forget();
+    livenessLog(`${agent} cloud: no longer followed`);
+    let changed = false;
+    for (const map of [sessions, removed]) {
+      for (const [id, s] of [...map]) {
+        if (!s.cloud || s.provider !== agent) continue;
+        forget(id);
+        changed = true;
+      }
+    }
+    if (changed) pushState();
+  }
+}
+
+// Something has prompted a look: the panel was opened, the computer woke.
+// (Whether the service is asked is the books' to say.)
+function lookAtCloud(reason) {
+  for (const watch of cloudWatches.values()) if (watch.running()) watch.look(reason);
+}
+
+// The cloud sessions of one agent, as its service last listed them. Each is
+// taken into the session shown for it; one no longer listed, or with nothing
+// happening in it for too long to be shown, is over. One the user took off
+// the widget is kept up to date out of sight, and is back when it is put to
+// use: work begun, or a question asked, since they did.
+function cloudRows(agent, rows, { news }) {
+  if (!cloudOn(agent)) return;
+  const now = Date.now();
+  const listed = new Set();
+  let changed = false;
+  for (const r of rows) {
+    const id = cloudLib.idOf(agent, r.id);
+    listed.add(id);
+    if (dismissed.has(id) && cloudLib.wakes(r, removed.get(id))) {
+      sessions.set(id, removed.get(id));
+      removed.delete(id);
+      dismissed.delete(id);
+      changed = true;
+    }
+    const hidden = dismissed.has(id);
+    // (what the service could not be asked about for an hour is not how a
+    // hidden one stands: it would be back for "beginning" what it never left off)
+    if (hidden && r.stale && removed.has(id)) continue;
+    const map = hidden ? removed : sessions;
+    const known = map.get(id) || null;
+    const before = hidden ? null : statsLib.mark(known);
+    const out = cloudLib.take(known, r, { provider: agent, now, news: news && !hidden, modelName: contextLib.modelName });
+    map.set(id, out.session);
+    if (hidden || !out.changed) continue;
+    noteStats(before, out.session, now);
+    if (out.react) react(out.react);
+    changed = true;
+  }
+  for (const map of [sessions, removed]) {
+    for (const [id, s] of [...map]) {
+      if (!s.cloud || s.provider !== agent || listed.has(id)) continue;
+      forget(id);
+      changed = true;
+    }
+  }
+  if (!changed) return;
+  persistSessions();
+  pushState();
+}
+
+// A click on a cloud session opens its page, which is where it is answered and
+// read; and what is done there is what changes it, so it is looked at sooner
+// for a while.
+function goToCloud(id, s) {
+  const url = s.cloud.url;
+  if (!url || !/^https:\/\//i.test(url)) {
+    if (win && !win.isDestroyed()) win.webContents.send('note', { id, text: 'It has no page to open' });
+    return;
+  }
+  // (a scripted run opens nothing: it notes what would have been)
+  if (SMOKE) smokeCloud.opened.push(url);
+  else shell.openExternal(url).catch((err) => livenessLog(`cloud: its page could not be opened (${err && err.message})`));
+  livenessLog(`cloud: ${String(id).slice(0, 24)} opened in the browser`);
+  markSeen([id]);
+  const watch = cloudWatches.get(s.provider);
+  if (watch) watch.visit();
 }
 
 // ------------------------------------------------------------------- context
@@ -1229,6 +1557,19 @@ async function readContext(id) {
     if (!err || err.code !== 'ENOENT') livenessLog(`context: ${String(id).slice(0, 8)} could not be read (${err && err.message})`);
   } finally {
     read.busy = false;
+  }
+}
+
+// The status line has been taken out, so a figure it gave will not be given
+// again: each session's transcript is read from here on, and now.
+function unpinContexts() {
+  for (const s of removed.values()) s.context = contextLib.unpinned(s.context);
+  for (const [id, s] of sessions) {
+    // (a Codex session's figures are its own file's, and stay)
+    if (s.provider === 'codex' || !s.context || !s.context.exact) continue;
+    s.context = contextLib.unpinned(s.context);
+    if (!contextReads.has(id)) contextReads.set(id, { file: null, at: 0, busy: false });
+    readContext(id);
   }
 }
 
@@ -1291,8 +1632,9 @@ function salvagePayload(text) {
   return payload;
 }
 
-function startServer() {
-  server = http.createServer((req, res) => {
+// what hears the hooks, not yet listening
+function hookServer() {
+  return http.createServer((req, res) => {
     const url = req.url || '';
     // What was registered under the widget's old name is still heard: a session
     // that started before the hooks were rewritten goes on posting there.
@@ -1362,7 +1704,9 @@ function startServer() {
         livenessLog(`event ${match[1]}: ${err && err.message}`);
       }
       if (ask) {
-        sweepAsks(); // in case nothing came of it
+        // in case nothing came of it, or it is too long to be read on the
+        // panel: then it has no buttons there, and its hook returns at once
+        sweepAsks();
         return;
       }
       // what a hook that waits prints is read as its answer: it gets nothing
@@ -1371,6 +1715,10 @@ function startServer() {
     });
     req.on('error', () => {});
   });
+}
+
+function startServer() {
+  server = hookServer();
   server.on('error', (err) => {
     // (a scripted run has nobody to read a dialog: it says so in the log, and ends)
     if (err.code === 'EADDRINUSE' && SMOKE) {
@@ -1391,11 +1739,18 @@ function startServer() {
   server.listen(config.port, '127.0.0.1');
 }
 
-function restartServer() {
-  try {
-    if (server) server.close();
-  } catch {}
-  startServer();
+// Move to another port, as asked in the settings. Says whether it could be had:
+// where not, the one in use goes on being listened on (lib/listen.js).
+async function takePort(port) {
+  const next = hookServer();
+  const err = await takeOver(server, next, port);
+  if (err) {
+    livenessLog(`port ${port} could not be opened (${err.code || err.message}); still on ${config.port}`);
+    return false;
+  }
+  next.on('error', (e) => livenessLog(`server error: ${e && e.message}`));
+  server = next;
+  return true;
 }
 
 // ---------------------------------------------------------------- liveness
@@ -1466,6 +1821,7 @@ function attachProcess(id, s, rec) {
   s.pid = rec.pid;
   s.pstart = rec.pstart;
   s.pname = names.get(rec.pid) || null;
+  s.script = registry.isScript(rec);
   if (!s.cwd && rec.cwd) s.cwd = rec.cwd;
   applyRegistryName(s, rec);
   livenessLog(`attach ${String(id).slice(0, 8)} pid=${rec.pid}`);
@@ -1532,7 +1888,8 @@ function refreshNames() {
 //  - drop a session whose process is gone (the same pid under a different image
 //    name means the pid was recycled; a process that started before the current
 //    boot cannot be alive — its pid survived in state.json across a reboot) or
-//    whose process has moved on to another session id (/clear, /resume);
+//    whose process has moved on to another session id (/clear, /resume), unless
+//    it has already been taken up in another process;
 //  - add live registry sessions we have never heard from (already running, or
 //    sitting idle, when the widget started), in the state the registry gives;
 //  - attach pids to sessions that still lack one;
@@ -1560,10 +1917,19 @@ function reconcileSessions() {
   let changed = false;
   const alive = (pid, pname, pstart) =>
     running(pid) && !(pname && names.has(pid) && names.get(pid) !== pname) && !(pstart && pstart < bootTime - 5000);
-  for (const [id, s] of [...sessions]) {
-    // (Codex's are kept in line with its locks: reconcileCodex)
-    if (s.provider === 'codex') {
-      if (passTime(id, s, null, now)) changed = true;
+  // a hidden one that Claude Code's record shows at work again is hidden no longer
+  for (const id of [...removed.keys()]) {
+    const rec = reg.byId.get(id);
+    if (!rec || !alive(rec.pid, null, rec.pstart) || !dismissLib.activeSince(rec, dismissed.get(id))) continue;
+    bringBack(id);
+    changed = true;
+  }
+  // (a hidden one's process is watched too: it ends like any other)
+  for (const [id, s] of [...sessions, ...removed]) {
+    // (Codex's are kept in line with its locks: reconcileCodex; and one in the
+    // cloud, whoever's, with its service's list: cloudRows)
+    if (s.provider === 'codex' || s.cloud) {
+      if (!removed.has(id) && passTime(id, s, null, now)) changed = true;
       continue;
     }
     const rec = reg.byId.get(id);
@@ -1580,22 +1946,39 @@ function reconcileSessions() {
       const other = reg.byPid.get(s.pid);
       const replaced = Boolean(other && other.id !== id);
       if (replaced || !alive(s.pid, s.pname, s.pstart)) {
-        livenessLog(
-          `drop ${short} pid=${s.pid} was=${s.pname || '?'}` + (replaced ? ` (process moved on to ${other.id.slice(0, 8)})` : '')
-        );
-        noteEnded(id, s, sessionLabels().get(id));
-        sessions.delete(id);
-        extras.delete(id);
-        reaped.set(id, { at: now, pid: s.pid });
-        while (reaped.size > 200) reaped.delete(reaped.keys().next().value);
-        contextReads.delete(id);
-        changed = true;
-        continue;
+        // resumed since: the same session, with what has been heard of it from
+        // its new process
+        const next = registry.successor(s, rec, (r) => alive(r.pid, null, r.pstart), badPids.get(id));
+        if (next) {
+          attachProcess(id, s, next);
+          changed = true;
+        } else {
+          livenessLog(
+            `drop ${short} pid=${s.pid} was=${s.pname || '?'}` + (replaced ? ` (process moved on to ${other.id.slice(0, 8)})` : '')
+          );
+          endSession(id);
+          noteGone(id, { at: now, pid: s.pid });
+          changed = true;
+          continue;
+        }
       }
     }
     if (!rec) continue;
     if (applyRegistryName(s, rec)) changed = true;
-    const fix = registry.dialog(s, rec) || registry.drift(s, rec, now);
+    const command = registry.background(s, rec);
+    if (command) {
+      Object.assign(s, command);
+      changed = true;
+    }
+    // (what a hidden one is doing is put right when it is back)
+    if (removed.has(id)) continue;
+    // one brought back from before a restart has its transcript read now, as one
+    // just found has, and not only at its next hook
+    if (!contextReads.has(id)) {
+      contextReads.set(id, { file: null, at: 0, busy: false });
+      readContext(id);
+    }
+    const fix = registry.dialog(s, rec, now) || registry.drift(s, rec, now);
     if (fix) {
       const was = s.state;
       const before = statsLib.mark(s);
@@ -1610,10 +1993,8 @@ function reconcileSessions() {
   let holdFor = 0; // until the first of the records held back below is old enough
   for (const rec of reg.byId.values()) {
     if (sessions.has(rec.id) || !alive(rec.pid, null, rec.pstart)) continue;
-    // (the record of a process just found gone; the same id under another
-    // process is the session resumed)
-    const was = reaped.get(rec.id);
-    if ((was && was.pid === rec.pid && now - was.at < REAP_GUARD_MS) || badPids.get(rec.id) === rec.pid) continue;
+    // (the record of a process just found gone, or of one still on its way out)
+    if (endedLib.leaving(rec, reaped.get(rec.id), now) || badPids.get(rec.id) === rec.pid) continue;
     // one the user took off the widget is not found again for being alive,
     // only for having been put back to work
     if (dismissed.has(rec.id)) {
@@ -1637,6 +2018,7 @@ function reconcileSessions() {
         pid: rec.pid,
         pname: names.get(rec.pid) || null,
         pstart: rec.pstart,
+        script: registry.isScript(rec),
       })
     );
     livenessLog(`discover ${rec.id.slice(0, 8)} pid=${rec.pid} status=${rec.status || '?'}`);
@@ -1648,12 +2030,14 @@ function reconcileSessions() {
   // file changes again, so come back for it instead of leaving it to the timer.
   clearTimeout(settleTimer);
   if (holdFor) settleTimer = setTimeout(syncSessions, holdFor);
+  const first = !looked.claude;
+  looked.claude = true;
   if (changed) {
     persistSessions();
     pushState();
-    // (one found that has been idle too long already is not left up for a minute)
-    putAwayIdle();
   }
+  // (one found that has been idle too long already is not left up for a minute)
+  if (changed || first) putAwayIdle();
 }
 
 // Sync soon after the registry folder changes (a session starts, ends, or
@@ -1696,50 +2080,37 @@ function hooksComplete() {
   return hooksLib.complete(readJson(CLAUDE_SETTINGS), claudeKit());
 }
 
-// a timestamped copy beside a file of someone else's, before each change we
-// make to it; the newest few are kept
-const BACKUPS_KEPT = 10;
-function backup(file) {
-  const dir = path.dirname(file);
-  // (the second is what they were called before the widget took its present name)
-  const tags = [`${path.basename(file)}.backup-${SLUG}-`, `${path.basename(file)}.backup-stoplight-`];
-  const stamp = (name) => {
-    const tag = tags.find((t) => name.startsWith(t));
-    return tag && /^\d+$/.test(name.slice(tag.length)) ? Number(name.slice(tag.length)) : null;
-  };
-  try {
-    fs.copyFileSync(file, `${file}.backup-${SLUG}-${Date.now()}`);
-    const old = fs
-      .readdirSync(dir)
-      .filter((name) => stamp(name) !== null)
-      .sort((a, b) => stamp(b) - stamp(a))
-      .slice(BACKUPS_KEPT);
-    for (const name of old) fs.unlinkSync(path.join(dir, name));
-  } catch {}
-}
-
-function installHooks(interactive) {
+// (`quiet`: a try that has been made before, and failed, and been told of)
+function installHooks(interactive, quiet) {
   let settings = {};
   if (fs.existsSync(CLAUDE_SETTINGS)) {
     settings = readJson(CLAUDE_SETTINGS);
     if (settings === null || typeof settings !== 'object' || Array.isArray(settings)) {
-      dialog.showErrorBox(
-        NAME,
-        `${CLAUDE_SETTINGS} could not be parsed as JSON, so hooks were NOT installed. ` +
-          `Fix the file and use "Install Claude Code hooks" in the tray menu.`
-      );
+      if (!quiet) {
+        dialog.showErrorBox(
+          NAME,
+          `${CLAUDE_SETTINGS} could not be parsed as JSON, so hooks were NOT installed. ` +
+            `Fix the file and use "Install Claude Code hooks" in the tray menu.`
+        );
+      }
       return false;
     }
-    backup(CLAUDE_SETTINGS);
   }
+  const existed = fs.existsSync(CLAUDE_SETTINGS);
   // (only what is ours is replaced: lib/hooks.js)
   hooksLib.install(settings, claudeKit());
   try {
-    writeJson(CLAUDE_SETTINGS, settings);
+    // (no backup, no change: lib/files.js)
+    changeJson(CLAUDE_SETTINGS, settings);
   } catch (err) {
-    dialog.showErrorBox(NAME, `Could not write ${CLAUDE_SETTINGS}: ${err.message}`);
+    if (!quiet) {
+      livenessLog(`hooks: not installed (${err.message})`);
+      dialog.showErrorBox(NAME, `${CLAUDE_SETTINGS} could not be changed, so it was left as it was: ${err.message}\n\nUntil it can be, Claude Code's hooks are as they were before. ${NAME} tries again by itself.`);
+    }
     return false;
   }
+  hooksLib.settle(config, 'claude');
+  saveConfig();
   if (interactive) {
     dialog.showMessageBox({
       type: 'info',
@@ -1756,14 +2127,16 @@ function installHooks(interactive) {
 function removeHooks(interactive) {
   const settings = readJson(CLAUDE_SETTINGS);
   if (!settings || !hooksLib.installed(settings)) return;
-  backup(CLAUDE_SETTINGS);
   hooksLib.remove(settings);
   try {
-    writeJson(CLAUDE_SETTINGS, settings);
+    changeJson(CLAUDE_SETTINGS, settings);
   } catch (err) {
-    dialog.showErrorBox(NAME, `Could not write ${CLAUDE_SETTINGS}: ${err.message}`);
+    livenessLog(`hooks: not removed (${err.message})`);
+    dialog.showErrorBox(NAME, `${CLAUDE_SETTINGS} could not be changed, so it was left as it was: ${err.message}`);
     return;
   }
+  hooksLib.settle(config, 'claude');
+  saveConfig();
   if (interactive) {
     dialog.showMessageBox({
       type: 'info',
@@ -1786,7 +2159,8 @@ function codexHookComplete() {
 
 // The script the hook runs. It has the port in it, which the hook's own line
 // has not, so it is written afresh at every start and whenever the port
-// changes; the line in Codex's file stays as its user agreed to it.
+// changes; the line in Codex's file stays as its user agreed to it. Says
+// whether the script is there as it should be.
 function writeCodexScript() {
   try {
     const text = hooksLib.codexScript(config.port);
@@ -1794,11 +2168,11 @@ function writeCodexScript() {
     try {
       had = fs.readFileSync(CODEX_SCRIPT, 'utf8');
     } catch {}
-    if (had === text) return;
-    fs.mkdirSync(DATA_DIR, { recursive: true });
-    fs.writeFileSync(CODEX_SCRIPT, text);
+    if (had !== text) writeFile(CODEX_SCRIPT, text);
+    return true;
   } catch (err) {
     livenessLog(`codex: the hook's script could not be written (${err && err.message})`);
+    return false;
   }
 }
 
@@ -1810,6 +2184,16 @@ const readText = (file) => {
   }
 };
 
+// A call from the hook has come in: it has run, so its user has agreed to it,
+// which lib/codex-trust.js cannot always tell from the config.
+function noteCodexHeard() {
+  const heard = codexTrust.witness({ text: readText(CODEX_CONFIG), file: CODEX_HOOKS, places: hooksLib.places(readJson(CODEX_HOOKS)) });
+  if (heard === config.codexHeard) return;
+  config.codexHeard = heard;
+  saveConfig();
+  refreshSettingsPage();
+}
+
 // Codex runs a hook only once its user has agreed to it, and what they agreed
 // to is that hook as it then stood. Whether they have is in Codex's config
 // (lib/codex-trust.js): 'none' (no hook of ours is there), 'untrusted',
@@ -1817,14 +2201,14 @@ const readText = (file) => {
 function codexTrustNow() {
   const places = hooksLib.places(readJson(CODEX_HOOKS));
   if (!places.length) return 'none';
-  const how = codexTrust.status({ text: readText(CODEX_CONFIG), file: CODEX_HOOKS, places, stale: config.codexStale });
-  // (it has run since it was last changed, which says the same)
-  return how === 'untrusted' && config.codexHeardAt ? 'trusted' : how;
+  return codexTrust.status({ text: readText(CODEX_CONFIG), file: CODEX_HOOKS, places, stale: config.codexStale, heard: config.codexHeard });
 }
 
-function installCodexHook(interactive) {
+function installCodexHook(interactive, quiet) {
   let settings = { hooks: {} };
+  let outdated = null; // the approvals of a hook of ours that is about to change
   const say = (message) => {
+    if (quiet) return;
     livenessLog(`codex: ${message}`);
     if (interactive) dialog.showErrorBox(NAME, message);
   };
@@ -1838,22 +2222,31 @@ function installCodexHook(interactive) {
     // holds: it is remembered as out of date, so that it is not taken for
     // agreement to the new one.
     if (hooksLib.installed(settings) && !hooksLib.complete(settings, codexKit())) {
-      const had = codexTrust.hashes({ text: readText(CODEX_CONFIG), file: CODEX_HOOKS, places: hooksLib.places(settings) });
-      config.codexStale = [...new Set([...config.codexStale, ...had])].slice(-20);
-      config.codexHeardAt = 0;
-      saveConfig();
+      outdated = codexTrust.hashes({ text: readText(CODEX_CONFIG), file: CODEX_HOOKS, places: hooksLib.places(settings) });
     }
-    backup(CODEX_HOOKS);
   }
-  writeCodexScript();
+  const existed = fs.existsSync(CODEX_HOOKS);
+  // no hook is put in that has nothing to run
+  if (!writeCodexScript()) {
+    say(`${CODEX_SCRIPT} could not be written, so the hook was not installed.`);
+    return false;
+  }
   hooksLib.install(settings, codexKit());
   try {
-    writeJson(CODEX_HOOKS, settings);
+    changeJson(CODEX_HOOKS, settings);
   } catch (err) {
-    say(`Could not write ${CODEX_HOOKS}: ${err.message}`);
+    say(`${CODEX_HOOKS} could not be changed, so it was left as it was: ${err.message}`);
     return false;
   }
   livenessLog('codex: the hook is installed');
+  // (only now that it has changed: a write that failed leaves the old one, and
+  // its approval, good)
+  if (outdated) {
+    config.codexStale = [...new Set([...config.codexStale, ...outdated])].slice(-20);
+    config.codexHeard = '';
+  }
+  hooksLib.settle(config, 'codex');
+  saveConfig();
   if (interactive) {
     dialog.showMessageBox({
       type: 'info',
@@ -1871,14 +2264,17 @@ function installCodexHook(interactive) {
 function removeCodexHook(interactive) {
   const settings = readJson(CODEX_HOOKS);
   if (!settings || !hooksLib.installed(settings)) return;
-  backup(CODEX_HOOKS);
   hooksLib.remove(settings);
   try {
-    writeJson(CODEX_HOOKS, settings);
+    changeJson(CODEX_HOOKS, settings);
   } catch (err) {
-    if (interactive) dialog.showErrorBox(NAME, `Could not write ${CODEX_HOOKS}: ${err.message}`);
+    livenessLog(`codex: the hook is not removed (${err.message})`);
+    dialog.showErrorBox(NAME, `${CODEX_HOOKS} could not be changed, so it was left as it was: ${err.message}`);
     return;
   }
+  config.codexHeard = '';
+  hooksLib.settle(config, 'codex');
+  saveConfig();
   try {
     fs.unlinkSync(CODEX_SCRIPT);
   } catch {}
@@ -2026,7 +2422,7 @@ function defaultLamp() {
 // screen's, so the widget stays where it was put.
 function migrateLamp() {
   const { x, y } = config;
-  if (typeof x !== 'number' || typeof y !== 'number') return null;
+  if (!savedLib.point({ x, y })) return null;
   const k = 0.7 * scale();
   const old = { x, y, width: Math.round(264 * k), height: Math.round(124 * k) };
   const centre = { x: old.x + old.width / 2, y: old.y + old.height / 2 };
@@ -2042,13 +2438,9 @@ function migrateLamp() {
   return lampAt(pos, c);
 }
 
-function validPoint(p) {
-  return Boolean(p && Number.isFinite(p.x) && Number.isFinite(p.y));
-}
-
 // The window's position from config; sets `corner` to match.
 function restorePosition() {
-  if (!validPoint(config.lamp)) {
+  if (!savedLib.point(config.lamp)) {
     config.lamp = migrateLamp() || defaultLamp();
     saveConfig();
   }
@@ -2114,6 +2506,8 @@ function sendConfigToWidget() {
       clickThroughIdle: !!config.clickThroughIdle,
       corner,
       dial: Pace.isChoice(config.dial) ? config.dial : Pace.AUTO,
+      // (a path in it is written ~ on the page)
+      home: os.homedir(),
     });
   }
 }
@@ -2245,6 +2639,7 @@ function openSettings() {
     settingsWin.focus();
     return;
   }
+  portNote = '';
   settingsWin = new BrowserWindow({
     parent: ownerWin,
     width: SETTINGS_W,
@@ -2287,15 +2682,38 @@ function applyTheme() {
   nativeTheme.themeSource = config.theme;
 }
 
+// One change from the settings page at a time. A new port is listened on before
+// anything is made of it: nothing is saved, and no hook rewritten, for one that
+// cannot be had.
+let settingsTurn = Promise.resolve();
+let portNote = ''; // why the last port asked for was not taken, for the page
+
+function saveSettings(next) {
+  const turn = settingsTurn.then(async () => {
+    const port = savedLib.number(next.port, 1024, 65535, config.port);
+    let kept = next;
+    if (port !== config.port) {
+      const had = await takePort(port);
+      portNote = had ? '' : `Port ${port} could not be opened (another program may be using it), so ${NAME} is still on ${config.port}.`;
+      if (!had) kept = Object.assign({}, next, { port: config.port });
+    }
+    applySettings(kept);
+    return settingsForPage();
+  });
+  settingsTurn = turn.catch(() => {});
+  return turn;
+}
+
+// (a port in `next` that differs from the one set is already being listened on)
 function applySettings(next) {
   const was = Object.assign({}, config);
   const flag = (key, dflt) => (typeof next[key] === 'boolean' ? next[key] : dflt);
-  config.port = clampInt(next.port, 1024, 65535, was.port);
-  config.sizePct = clampInt(next.sizePct, SIZE_MIN, SIZE_MAX, was.sizePct);
-  config.pruneHours = clampInt(next.pruneHours, 1, 168, was.pruneHours);
-  config.idleHours = clampInt(next.idleHours, 0, 168, was.idleHours);
-  config.notifyAfterSec = clampInt(next.notifyAfterSec, 0, 3600, was.notifyAfterSec);
-  for (const key of ['statusLine', 'statusLineShow', 'usageRenew', 'dimIdle', 'clickThroughIdle', 'hideFullscreen', 'notify', 'notifySound', 'notifyDone', 'notifyUsage', 'answer']) {
+  config.port = savedLib.number(next.port, 1024, 65535, was.port);
+  config.sizePct = savedLib.number(next.sizePct, SIZE_MIN, SIZE_MAX, was.sizePct);
+  config.pruneHours = savedLib.number(next.pruneHours, 1, 168, was.pruneHours);
+  config.idleHours = savedLib.number(next.idleHours, 0, 168, was.idleHours);
+  config.notifyAfterSec = savedLib.number(next.notifyAfterSec, 0, 3600, was.notifyAfterSec);
+  for (const key of ['statusLine', 'statusLineShow', 'usageRenew', 'dimIdle', 'clickThroughIdle', 'hideFullscreen', 'notify', 'notifySound', 'notifyDone', 'notifyUsage', 'answer', 'claudeCloud', 'codexCloud']) {
     config[key] = flag(key, Boolean(was[key]));
   }
   if (THEMES.includes(next.theme)) config.theme = next.theme;
@@ -2310,14 +2728,13 @@ function applySettings(next) {
   if (config.theme !== was.theme) applyTheme();
   if (config.shortcut !== was.shortcut) setShortcut();
   const portChanged = config.port !== was.port;
-  if (portChanged) restartServer();
   if (!config.answer) for (const ask of [...asks.keys()]) letGo(ask);
   // hooks embed the port in their URL, and one of them whether it waits
   if ((portChanged || config.answer !== was.answer) && agentOn('claude') && hooksInstalled()) installHooks(false);
   // Codex's has it in its script, so the line Codex's user agreed to stands
   if (portChanged && agentOn('codex') && codexHookInstalled()) {
-    writeCodexScript();
-    if (!codexHookComplete()) installCodexHook(false);
+    if (!writeCodexScript()) dialog.showErrorBox(NAME, `${CODEX_SCRIPT} could not be written, so Codex's hook still calls port ${was.port}. It is written again when ${NAME} next starts.`);
+    else if (!codexHookComplete()) installCodexHook(false);
   }
   for (const agent of AGENTS) if (config[agent] !== was[agent]) switchAgent(agent);
   // so does the status line command, and whether what comes back is shown
@@ -2326,6 +2743,7 @@ function applySettings(next) {
   if (config.sizePct !== was.sizePct) applyWidgetSize();
   if (typeof next.autostart === 'boolean' && next.autostart !== autostartEnabled()) setAutostart(next.autostart);
   if (config.hideFullscreen !== was.hideFullscreen) watchFullscreen();
+  if (config.claudeCloud !== was.claudeCloud || config.codexCloud !== was.codexCloud) followCloud();
   sendConfigToWidget();
   pushState();
 }
@@ -2338,8 +2756,10 @@ function switchAgent(agent) {
   livenessLog(`${PROGRAM_NAMES[agent]} is ${on ? 'followed' : 'no longer followed'}`);
   if (agent === 'claude') {
     if (on) {
-      if (installHooks(false) && config.statusLine) installStatusLine();
-      config.setupDone = true;
+      hooksLib.unsettle(config, setupTried, agent);
+      setupPace.delete(agent);
+      const first = hooksLib.firstSetup(config, agent, setupTried, (quiet) => installHooks(false, quiet));
+      if (first.ok && config.statusLine) installStatusLine();
       syncSessions();
     } else {
       if (statusLineInstalled()) removeStatusLine();
@@ -2347,25 +2767,34 @@ function switchAgent(agent) {
       for (const [id, s] of [...sessions]) if (s.provider !== 'codex') sessions.delete(id);
       for (const ask of [...asks.keys()]) if (!asks.get(ask).codex) letGo(ask);
     }
+    followCloud();
   } else {
     if (on) {
-      installCodexHook(false);
-      config.codexSetupDone = true;
+      hooksLib.unsettle(config, setupTried, agent);
+      setupPace.delete(agent);
+      hooksLib.firstSetup(config, agent, setupTried, (quiet) => installCodexHook(false, quiet));
     } else removeCodexHook(false);
     followCodex();
+    followCloud();
   }
   saveConfig();
   persistSessions();
   pushState();
   pushUsage();
   // (its files are added to the books, or taken off them)
-  activityAt = 0;
   refreshActivity('open');
   if (on) refreshUsage('startup');
 }
 
+// The limits there are to choose the lamp's ring from, and the list the
+// settings page was last given.
+const dialChoices = (usage) => Pace.choices({ agents: agentsOn().map((id) => ({ id, name: AGENT_NAMES[id] })), providers: usage.providers, chosen: config.dial });
+let dialChoicesGiven = '';
+
 // What the settings page shows.
 function settingsForPage() {
+  const offered = dialChoices(usageNow());
+  dialChoicesGiven = JSON.stringify(offered);
   return {
     // each agent: whether it is on this computer, and whether it is followed
     agents: AGENTS.map((agent) => ({ id: agent, name: PROGRAM_NAMES[agent], present: agentPresent(agent), on: config[agent] !== false })),
@@ -2375,8 +2804,14 @@ function settingsForPage() {
     // ('none', 'untrusted', 'trusted', 'disabled')
     codexHook: agentPresent('codex') && codexHookInstalled(),
     codexTrust: agentPresent('codex') ? codexTrustNow() : 'none',
+    // the sessions that run in the cloud: shown or not
+    claudeCloud: config.claudeCloud !== false,
+    codexCloud: config.codexCloud === true,
+    // (Codex keeps its sign-in in a file only when it is signed in with ChatGPT in the usual way)
+    codexSignedIn: agentPresent('codex') && fs.existsSync(CODEX_AUTH),
     name: NAME,
     port: config.port,
+    portNote,
     sizePct: config.sizePct,
     pruneHours: config.pruneHours,
     idleHours: config.idleHours,
@@ -2385,7 +2820,7 @@ function settingsForPage() {
     hideFullscreen: !!config.hideFullscreen,
     // which limit the lamp's ring shows, and what there is to choose from
     dial: Pace.isChoice(config.dial) ? config.dial : Pace.AUTO,
-    dialChoices: Pace.choices({ agents: AGENTS.filter(agentOn).map((id) => ({ id, name: AGENT_NAMES[id] })), providers: usageNow().providers, chosen: config.dial }),
+    dialChoices: offered,
     theme: config.theme,
     notify: !!config.notify,
     notifyAfterSec: config.notifyAfterSec,
@@ -2415,6 +2850,12 @@ function refreshSettingsPage() {
   if (settingsWin && !settingsWin.isDestroyed()) settingsWin.webContents.send('settings', settingsForPage());
 }
 
+// New figures may bring a limit the open page does not offer yet (or take one
+// away). Only then is it told: figures arrive often.
+function offerNewLimits(usage) {
+  if (settingsWin && !settingsWin.isDestroyed() && JSON.stringify(dialChoices(usage)) !== dialChoicesGiven) refreshSettingsPage();
+}
+
 // The buttons on the settings page. Each resolves to { note }: a sentence for
 // the page to show beside the button, or none.
 async function settingsAction(name) {
@@ -2422,8 +2863,7 @@ async function settingsAction(name) {
     case 'check-updates':
       return { note: await checkForUpdatesQuietly() };
     case 'install-update':
-      if (updateReady && updater) installUpdate();
-      return { note: updateReady ? '' : 'There is no update waiting.' };
+      return { note: updateReady ? installUpdate(false) : 'There is no update waiting.' };
     case 'open-data':
       shell.openPath(DATA_DIR);
       return {};
@@ -2467,15 +2907,21 @@ const whereabouts = (s) => ({ pid: s.pid, folder: folderName(s.cwd) });
 function goToSession(id) {
   const s = sessions.get(id);
   if (!s) return;
+  if (s.cloud) {
+    goToCloud(id, s);
+    return;
+  }
   let found = false;
   try {
     found = desk.focus(whereabouts(s));
   } catch (err) {
     livenessLog(`window: ${err && err.message}`);
   }
-  livenessLog(`window: ${String(id).slice(0, 8)} pid=${s.pid || '?'} ${found ? 'brought forward' : 'not found'}`);
+  livenessLog(`window: ${String(id).slice(0, 8)} pid=${s.pid || '?'} ${!found ? 'not found' : found === 'title' ? 'brought forward, by its title' : 'brought forward'}`);
   if (found) {
-    markSeen([id]);
+    // (one found by nothing but a folder's name in its title may be anything's:
+    // what the session had to show has not been seen for sure)
+    if (found === 'sure') markSeen([id]);
   } else if (win && !win.isDestroyed()) {
     if (!live.open) openPanel();
     win.webContents.send('note', { id, text: 'Its window could not be found' });
@@ -2483,14 +2929,14 @@ function goToSession(id) {
 }
 
 // The shortcut: to whoever needs the user most, and pressed again, to the next.
-// With nobody waiting it opens the panel instead.
-let jumped = { id: null, at: 0 };
+// With nothing to go to it opens the panel instead.
+let jumped = { place: null, at: 0 };
 
 function jump() {
   const now = Date.now();
-  const id = sessionLib.nextToVisit(sessions, now - jumped.at < JUMP_AGAIN_MS ? jumped.id : null);
-  jumped = { id, at: now };
-  if (id) goToSession(id);
+  const place = sessionLib.nextToVisit(sessions, now - jumped.at < JUMP_AGAIN_MS ? jumped.place : null);
+  jumped = { place, at: now };
+  if (place) goToSession(place.id);
   else openPanel();
 }
 
@@ -2630,7 +3076,7 @@ function checkLimits() {
   clearTimeout(limitsTimer);
   limitsTimer = null;
   const now = Date.now();
-  const { list, next, changed } = limitsLib.check(limitReadings(), limitsMemory, now);
+  const { list, next, changed } = limitsLib.check(limitReadings(), limitsMemory, now, agentsOn());
   if (changed) saveUsage();
   // (what comes up while notifications are held off, or turned off, is not
   // saved up for later: by then it is old news)
@@ -2700,8 +3146,6 @@ function activityRoots() {
   if (agentOn('codex')) roots.push({ dir: CODEX_SESSIONS, provider: 'codex' }, { dir: CODEX_ARCHIVED, provider: 'codex' });
   return roots;
 }
-let activityBusy = false;
-let activityAt = 0;
 
 function loadActivity() {
   activityState = activityLib.restore(readJson(ACTIVITY_PATH), Date.now());
@@ -2725,35 +3169,30 @@ function pushActivity() {
   win.webContents.send('activity', Object.assign({}, activityNow(), { work: statsLib.summary(statsState, Date.now()) }));
 }
 
+// Looked at one reading at a time, and not too often (lib/activity.js: reader).
+const activityReader = activityLib.reader({
+  state: () => activityState,
+  roots: activityRoots,
+  spacing: ACTIVITY_SPACING_MS,
+  // (a line per reply: written as it is, not laid out for reading, and in one
+  // step, so that quitting part way through leaves the books as they were)
+  keep: (saved) => writeFile(ACTIVITY_PATH, JSON.stringify(saved)),
+  told: (read) => {
+    if (read) {
+      activitySum = null;
+      sessionTotals = null;
+    }
+    pushActivity();
+    // (the plates show each session's tokens and branch: they are looked up again)
+    pushState();
+  },
+  failed: (err) => livenessLog(`activity: could not be read or kept (${err && err.message})`),
+});
+
 async function refreshActivity(reason) {
-  if (activityBusy) return;
-  // the windows move on even when nothing new was written
-  // (a clock put back since must not hold it up: hence either way round)
-  if (reason !== 'startup' && Math.abs(Date.now() - activityAt) < ACTIVITY_SPACING_MS) {
-    pushActivity();
-    return;
-  }
-  activityBusy = true;
   const started = Date.now();
-  try {
-    const r = await activityLib.refresh(activityState, { roots: activityRoots(), now: started });
-    if (reason === 'startup') {
-      livenessLog(`activity: ${r.files} transcript(s) on the books, ${Math.round(r.read / 1024)} KB read in ${Date.now() - started} ms`);
-    }
-    // (a line per reply: written as it is, not laid out for reading)
-    if (r.changed) {
-      await fs.promises.mkdir(DATA_DIR, { recursive: true });
-      await fs.promises.writeFile(ACTIVITY_PATH, JSON.stringify(activityLib.serialize(activityState)));
-    }
-  } catch (err) {
-    livenessLog(`activity: could not be read (${err && err.message})`);
-  } finally {
-    activityAt = Date.now();
-    activityBusy = false;
-    activitySum = null;
-    sessionTotals = null;
-    pushActivity();
-  }
+  const r = await activityReader.look();
+  if (reason === 'startup' && r) livenessLog(`activity: ${r.files} transcript(s) on the books, ${Math.round(r.read / 1024)} KB read in ${Date.now() - started} ms`);
 }
 
 // ---------------------------------------------------------------- plan usage
@@ -2777,6 +3216,13 @@ function loadUsage() {
 function saveUsage() {
   if (usageSaveTimer) return;
   usageSaveTimer = setTimeout(flushUsage, 500);
+}
+
+// For what a restart must not get round (that something has just been asked):
+// written before it is acted on, not a moment later.
+function saveUsageNow() {
+  saveUsage();
+  flushUsage();
 }
 
 function flushUsage() {
@@ -2822,6 +3268,7 @@ function pushUsage() {
   if (win && !win.isDestroyed()) win.webContents.send('usage', usage);
   showTip(sessionLib.lamp(sessions.values()), usage);
   checkLimits();
+  offerNewLimits(usage);
 }
 
 // (a file read as history may say the same many times over)
@@ -2848,11 +3295,12 @@ function refreshCodexUsage(reason) {
   if (codexAsking || !agentOn('codex')) return;
   const now = Date.now();
   if (codexUsageLib.settleClock(codexUsage, now)) saveUsage();
-  const active = [...sessions.values()].some((s) => s.provider === 'codex');
+  const active = [...sessions.values()].some(hereCodex);
   // (a turn that has just ended has left the figures in its file)
   const decision = codexUsageLib.decide(codexUsage, { now, reason: reason === 'stop' ? 'timer' : reason, signedIn: fs.existsSync(CODEX_AUTH), active });
   if (!decision.ask) return;
   codexUsageLib.onAttempt(codexUsage, now);
+  saveUsageNow();
   // Codex as it is on PATH; failing that, the one a session is open in
   let found = codexApp.find(process.env, process.platform);
   if (!found) {
@@ -2922,7 +3370,7 @@ function handleStatusLine(payload) {
     }
   }
   if (s && context) {
-    s.context = Object.assign({}, s.context, context, { tokens: null, exact: true });
+    s.context = contextLib.withStatusLine(s.context, context);
     pushState();
   }
   const readings = usageLib.fromStatusLine(payload, now);
@@ -2986,7 +3434,7 @@ function renewSignIn(reason) {
   }
   renewing = true;
   usageLib.onRenewStart(usageState, started);
-  saveUsage();
+  saveUsageNow();
   renewal.run(found, { cwd: RENEW_DIR, env: process.env }).then((how) => {
     renewing = false;
     const now = Date.now();
@@ -2999,7 +3447,10 @@ function renewSignIn(reason) {
         : `usage: Claude Code was run to renew its sign-in and left it expired (${how}); next try in ${Math.round(wait / 60000)} min`
     );
     saveUsage();
-    if (ok) refreshUsage(reason);
+    if (ok) {
+      refreshUsage(reason);
+      lookAtCloud('wake');
+    }
   });
 }
 
@@ -3031,12 +3482,15 @@ function refreshClaudeUsage(reason) {
     reason,
     token: cred.token,
     expired: cred.expired,
-    active: [...sessions.values()].some((s) => s.provider !== 'codex'),
+    // (one that runs in the cloud is no reason to ask unprompted: the service
+    // asked is the one that refuses for hours what asks often)
+    active: [...sessions.values()].some((s) => s.provider !== 'codex' && !s.cloud),
   });
   if (decision.renew) renewSignIn(reason);
   if (!decision.fetch) return;
   usageBusy = true;
   usageLib.onAttempt(usageState, now);
+  saveUsageNow();
   const failed = (what, failure) => {
     const wait = usageLib.onFailure(usageState, Date.now(), failure);
     livenessLog(`usage: ${what}; next try in ${Math.round(wait / 60000)} min`);
@@ -3084,10 +3538,30 @@ function refreshClaudeUsage(reason) {
 // their status line is left exactly as it was.
 const wrapperTrials = new Map(); // nonce -> called when the wrapper's forward arrives
 let statusLineBusy = false;
-let statusLineSettled = Promise.resolve(); // the install in flight, for a scripted run to wait on
+let statusLineSettled = Promise.resolve(); // the install in flight, or the last, for a scripted run to wait on
 
 function savedStatusLine() {
   return statusline.isCommand(config.statusLineOriginal) ? config.statusLineOriginal : null;
+}
+
+// What the wrapper behind `entry` (settings.json's statusLine) is wrapping: as
+// the widget's settings record it, or failing that as the wrapper's own copy
+// has it.
+function wrappedStatusLine(entry) {
+  const saved = savedStatusLine();
+  const script = statusline.wrapperPath(entry);
+  if (saved || !script) return saved;
+  try {
+    return statusline.fromCopy(entry, fs.readFileSync(path.join(path.dirname(script), statusline.FILES.originalSh), 'utf8'));
+  } catch {
+    return null;
+  }
+}
+
+// The wrapper is settings.json's status line and the script is not there.
+function wrapperGone(entry) {
+  const script = statusline.wrapperPath(entry);
+  return Boolean(script) && !fs.existsSync(script);
 }
 
 function writeWrapperFiles(original) {
@@ -3184,32 +3658,48 @@ function statusLineWanted() {
 }
 
 // Make settings.json's statusLine ours, if it is not already. Quiet: there is
-// nothing here the user needs to answer.
-async function installStatusLine() {
+// nothing here the user needs to answer. Asked while an install is under way,
+// it starts no other, and what it returns is done when that one is.
+function installStatusLine() {
   // the commands are Windows ones, and so is everything they are run through
-  if (statusLineBusy || process.platform !== 'win32') return;
+  if (!statusLineBusy && process.platform === 'win32') statusLineSettled = putStatusLine();
+  return statusLineSettled;
+}
+
+async function putStatusLine() {
   statusLineBusy = true;
+  let retry = false;
   try {
     const read = () => (fs.existsSync(CLAUDE_SETTINGS) ? readJson(CLAUDE_SETTINGS) : {});
-    const ctx = () => ({ port: config.port, dir: DATA_DIR, saved: savedStatusLine(), show: config.statusLineShow });
+    const ctx = (now) => ({ port: config.port, dir: DATA_DIR, saved: wrappedStatusLine(now.statusLine), show: config.statusLineShow });
     const settings = read();
     if (settings === null) return; // unparseable: installHooks has already said so
-    const plan = statusline.plan(settings, ctx());
+    const plan = statusline.plan(settings, ctx(settings));
+    // (files that settings.json already runs are not taken from under it)
+    const dropFiles = () => {
+      if (!statusline.isWrapper(settings.statusLine)) removeWrapperFiles();
+    };
     if (plan.kind === 'skip') return;
     if (plan.kind === 'wrap') {
       // ours already, but what it wraps is not on record: nothing to rebuild it from
       if (!plan.original) return;
+      const tried = config.port;
       writeWrapperFiles(plan.original);
       if (plan.current) return;
-      if (!(await tryWrapper())) {
-        removeWrapperFiles();
-        config.statusLineState = 'kept';
-        saveConfig();
+      const worked = await tryWrapper();
+      // the port may have changed, or the status line been turned off or the
+      // hooks taken out, while the wrapper was being tried
+      const next = statusline.afterTrial({ worked, wanted: statusLineWanted(), tried, port: config.port });
+      if (next === 'again') {
+        retry = true;
         return;
       }
-      // turned off, or the hooks taken out, while the wrapper was being tried
-      if (!statusLineWanted()) {
-        removeWrapperFiles();
+      if (next !== 'install') {
+        dropFiles();
+        if (next === 'keep') {
+          config.statusLineState = 'kept';
+          saveConfig();
+        }
         return;
       }
     } else if (plan.current) {
@@ -3218,15 +3708,21 @@ async function installStatusLine() {
     // settings.json may have been rewritten while the wrapper was being tried
     const fresh = read();
     if (fresh === null) return;
-    const again = statusline.plan(fresh, ctx());
+    const again = statusline.plan(fresh, ctx(fresh));
     if (again.kind !== plan.kind || JSON.stringify(again.original) !== JSON.stringify(plan.original)) return;
-    if (fs.existsSync(CLAUDE_SETTINGS)) backup(CLAUDE_SETTINGS);
+    const had = { statusLineOriginal: config.statusLineOriginal, statusLineState: config.statusLineState };
     if (plan.kind === 'wrap') config.statusLineOriginal = plan.original;
     else delete config.statusLineOriginal;
     config.statusLineState = plan.kind;
-    saveConfig();
+    // theirs is not replaced before a record of it is on disk
+    if (!saveConfig() && plan.kind === 'wrap') {
+      Object.assign(config, had);
+      dropFiles();
+      livenessLog('status line: not installed, the command it would replace could not be saved');
+      return;
+    }
     fresh.statusLine = again.statusLine;
-    writeJson(CLAUDE_SETTINGS, fresh);
+    changeJson(CLAUDE_SETTINGS, fresh);
     livenessLog(`status line: installed (${plan.kind})`);
   } catch (err) {
     livenessLog(`status line: install failed (${err && err.message})`);
@@ -3234,6 +3730,9 @@ async function installStatusLine() {
     statusLineBusy = false;
     // asked to remove it while this was under way
     if (!statusLineWanted() && statusLineInstalled()) removeStatusLine();
+    // (a call made while this one was busy started nothing: this is its turn.
+    // Here, since the returns above go no further than this block.)
+    if (retry) await installStatusLine();
     refreshSettingsPage(); // (it says how the status line stands)
   }
 }
@@ -3241,8 +3740,9 @@ async function installStatusLine() {
 // Take ours out again, putting back the status line it wrapped. The saved
 // original and the wrapper's files are the only way back to the user's own
 // status line, so they are let go of only once settings.json no longer points
-// at the wrapper. If it cannot be read or written now, everything stays as it
-// is and the next launch tries again. Returns true when ours is out.
+// at the wrapper. If it cannot be read or written now, or there is no record of
+// what to put back, everything stays as it is and the next launch tries again.
+// Returns true when ours is out.
 function removeStatusLine() {
   // an install in flight finishes first, then takes itself out (see its end)
   if (statusLineBusy) return false;
@@ -3252,10 +3752,12 @@ function removeStatusLine() {
       livenessLog('status line: not removed, settings.json could not be read');
       return false;
     }
-    if (statusline.remove(settings, savedStatusLine())) {
-      backup(CLAUDE_SETTINGS);
-      writeJson(CLAUDE_SETTINGS, settings);
+    if (statusline.remove(settings, wrappedStatusLine(settings.statusLine), wrapperGone(settings.statusLine))) {
+      changeJson(CLAUDE_SETTINGS, settings);
       livenessLog('status line: removed');
+    } else if (statusline.isOurs(settings.statusLine)) {
+      livenessLog('status line: not removed, there is no record of the command the wrapper would put back');
+      return false;
     }
   } catch (err) {
     livenessLog(`status line: removal failed (${err && err.message})`);
@@ -3264,7 +3766,9 @@ function removeStatusLine() {
   delete config.statusLineOriginal;
   config.statusLineState = 'off';
   saveConfig();
-  removeWrapperFiles();
+  // (a command of the user's own that runs the wrapper still needs its files)
+  if (!statusline.runsWrapper((readJson(CLAUDE_SETTINGS) || {}).statusLine, DATA_DIR)) removeWrapperFiles();
+  unpinContexts();
   return true;
 }
 
@@ -3343,7 +3847,7 @@ function checkFullscreen() {
   const lamp = sessionLib.lamp(sessions.values());
   const needed = lamp === 'permission' || lamp === 'failed';
   let covered = false;
-  if (config.hideFullscreen && !needed && !live.open && !menuUp) {
+  if (config.hideFullscreen && windowsLib.mayHide({ needed, menu: Boolean(menuUp), pinned: live.pinned })) {
     try {
       covered = desk.fullscreenOver(win.getNativeWindowHandle());
     } catch (err) {
@@ -3434,11 +3938,20 @@ async function checkForUpdatesQuietly() {
   }
 }
 
-function installUpdate() {
-  if (!updater || !updateReady) return;
-  // (it closes the windows itself, before the app says it is quitting)
-  quitting = true;
-  updater.quitAndInstall();
+// Returns a sentence saying why it was not installed, or '' when it is being;
+// `interactive` says so in a dialog as well. It is still installed when the app
+// next quits (autoInstallOnAppQuit).
+function installUpdate(interactive) {
+  if (!updater || !updateReady) return '';
+  // (nothing is said here of quitting. The updater quits by app.quit(), which
+  // says so, in before-quit, ahead of closing any window; and one that cannot
+  // run the installer does not quit at all)
+  const why = updateLib.install(updater);
+  if (!why) return '';
+  livenessLog(`update: ${updateReady} was not installed (${why})`);
+  const again = `${NAME} tries again the next time it quits.`;
+  if (interactive) dialog.showMessageBox({ type: 'error', title: NAME, message: `Version ${updateReady} could not be installed.`, detail: `${why}\n\n${again}` });
+  return `It could not be installed (${why}). ${again}`;
 }
 
 // ---------------------------------------------------------------- autostart/menu
@@ -3468,7 +3981,6 @@ function removeSessions(ids) {
     sessions.delete(id);
     dismissed.set(id, now);
     removed.set(id, s);
-    while (removed.size > 50) removed.delete(removed.keys().next().value);
     // the page leaves something in its place while the panel is open
     if (win && !win.isDestroyed()) win.webContents.send('removed', { id, label: labels.get(id) });
     livenessLog(`removed ${String(id).slice(0, 8)} by hand`);
@@ -3480,15 +3992,7 @@ function removeSessions(ids) {
 }
 
 function restoreSession(id) {
-  const s = removed.get(id);
-  removed.delete(id);
-  dismissed.delete(id);
-  if (s && !sessions.has(id)) {
-    // what it was asking was let go of when it was taken off (sweepAsks): it is
-    // still up in its own window, and can only be answered there now
-    for (const ask of sessionLib.openAsks(s)) if (!asks.has(ask)) sessionLib.unask(s, ask);
-    sessions.set(id, s);
-  }
+  bringBack(id);
   persistSessions();
   pushState();
   syncSessions(); // it may have moved on, or ended, meanwhile
@@ -3542,6 +4046,16 @@ const menuText = (s) => String(s).replace(/&/g, '&&');
 // else, so it is all within reach of the pointer.
 function buildSessionMenu(id) {
   const s = sessions.get(id);
+  // one in the cloud has a page, and no window, folder or command of its own
+  if (s && s.cloud) {
+    const url = s.cloud.url;
+    return Menu.buildFromTemplate([
+      { label: 'Open it in the browser', enabled: Boolean(url), click: () => goToSession(id) },
+      { label: 'Copy its link', enabled: Boolean(url), click: () => clipboard.writeText(url) },
+      { type: 'separator' },
+      { label: 'Remove from the list', click: () => removeSessions([id]) },
+    ]);
+  }
   // (a folder, and nothing else that could be opened by that name)
   let cwd = null;
   try {
@@ -3597,10 +4111,12 @@ function resetSessions() {
   dismissed.clear();
   removed.clear();
   extras.clear();
+  contextReads.clear();
   persistSessions();
   pushState();
   // those still running come back at once
   syncSessions();
+  for (const watch of cloudWatches.values()) if (watch.running()) watch.show();
   if (codexStarted) {
     codexWatch.clear();
     codexWatch.sync().then(() => codexWatch.poll());
@@ -3615,9 +4131,9 @@ function toggleHooks(interactive) {
     // the status line is put back to how it was first; with the hooks gone,
     // nothing would take it out later
     if (statusLineInstalled() && !removeStatusLine()) {
-      const why = `The status line command could not be removed from ${CLAUDE_SETTINGS}, so the hooks were left in place too. Check that the file is valid JSON and try again.`;
+      const why = `The status line command could not be removed from ${CLAUDE_SETTINGS}, so the hooks were left in place too. Check that the file is valid JSON and try again. If it is, there is no record of the status line command ${NAME} wrapped: put your own back as "statusLine" in that file, then try again.`;
       if (interactive) dialog.showErrorBox(NAME, why);
-      return 'They could not be removed: settings.json could not be read.';
+      return 'They could not be removed: the status line could not be put back.';
     }
     removeHooks(interactive);
     return hooksInstalled() ? 'They could not be removed.' : 'Removed. Claude Code no longer reports to the widget.';
@@ -3633,8 +4149,15 @@ function toggleCodexHook(interactive) {
     removeCodexHook(interactive);
     return codexHookInstalled() ? 'It could not be removed.' : 'Removed. Codex is still followed, but not when it asks for permission.';
   }
-  if (!installCodexHook(interactive)) return 'It could not be installed: hooks.json could not be read or written.';
+  if (!installCodexHook(interactive)) return 'It could not be installed: hooks.json, or the script the hook runs, could not be read or written.';
   return 'Installed. Codex asks you to trust it the next time it starts.';
+}
+
+// Either of them chosen in the menu: what came of it is said in a dialog, and
+// an open settings page is brought up to date.
+function fromMenu(toggle) {
+  toggle(true);
+  refreshSettingsPage();
 }
 
 // The menu of the tray icon, and for a right-click anywhere else on the widget.
@@ -3681,13 +4204,18 @@ function buildMenu() {
       label: 'Start with Windows',
       type: 'checkbox',
       checked: autostartEnabled(),
-      click: (item) => setAutostart(item.checked),
+      // (an open settings page sends all it shows with its next change: it is to show this)
+      click: (item) => {
+        setAutostart(item.checked);
+        refreshSettingsPage();
+      },
     },
-    ...(agentOn('claude') ? [{ label: hooksInstalled() ? 'Remove Claude Code hooks' : 'Install Claude Code hooks', click: () => toggleHooks(true) }] : []),
-    ...(agentOn('codex') ? [{ label: codexHookInstalled() ? 'Remove the Codex hook' : 'Install the Codex hook', click: () => toggleCodexHook(true) }] : []),
+    // (and its buttons are to say what there is left to do)
+    ...(agentOn('claude') ? [{ label: hooksInstalled() ? 'Remove Claude Code hooks' : 'Install Claude Code hooks', click: () => fromMenu(toggleHooks) }] : []),
+    ...(agentOn('codex') ? [{ label: codexHookInstalled() ? 'Remove the Codex hook' : 'Install the Codex hook', click: () => fromMenu(toggleCodexHook) }] : []),
     { type: 'separator' },
     updateReady
-      ? { label: `Restart to install v${updateReady}`, click: installUpdate }
+      ? { label: `Restart to install v${updateReady}`, click: () => installUpdate(true) }
       : { label: 'Check for updates…', click: checkForUpdatesManually },
     { label: 'Quit', click: () => app.quit() },
   ]);
@@ -3729,6 +4257,7 @@ ipcMain.on('widget:live', (_e, region) => {
   // The panel has opened, however it was opened: what it shows is worth
   // bringing up to date. (Both are spaced out by those who do them.)
   if (live.open && !wasOpen) {
+    lookAtCloud('open');
     refreshUsage('hover');
     refreshActivity('open');
   }
@@ -3771,7 +4300,7 @@ ipcMain.handle('settings:action', async (_e, name) => {
 ipcMain.on('settings:height', (_e, height) => {
   if (!settingsWin || settingsWin.isDestroyed()) return;
   const area = screen.getDisplayMatching(settingsWin.getBounds()).workArea;
-  settingsWin.setContentSize(SETTINGS_W, clampInt(height, 200, Math.max(200, area.height - 60), SETTINGS_H));
+  settingsWin.setContentSize(SETTINGS_W, savedLib.number(height, 200, Math.max(200, area.height - 60), SETTINGS_H));
   if (!settingsWin.isVisible()) {
     settingsWin.center();
     settingsWin.show();
@@ -3781,36 +4310,63 @@ ipcMain.on('settings:choosing', (_e, on) => {
   if (on) globalShortcut.unregisterAll();
   else setShortcut();
 });
-ipcMain.handle('settings:save', (_e, s) => {
-  applySettings(s && typeof s === 'object' ? s : {});
-  return settingsForPage();
-});
+ipcMain.handle('settings:save', (_e, s) => saveSettings(s && typeof s === 'object' ? s : {}));
 
 // ------------------------------------------------------------- first things
 
 // An agent that is on this computer and has not been set up yet gets its hooks:
 // at the first start, and whenever one is found that was not there before.
-// Done once for each; after that its hooks are the user's to remove and put
-// back.
+// Done once for each (lib/hooks.js: firstSetup); after that its hooks are the
+// user's to remove and put back.
+const setupTried = new Set();
+// what could not be done, and when it may be tried again (lib/hooks.js: due)
+const setupPace = new Map();
+
 function setUpAgents() {
-  if (agentOn('claude') && !config.setupDone) {
-    installHooks(false);
-    config.setupDone = true;
-    saveConfig();
-    if (config.statusLine && hooksInstalled()) statusLineSettled = installStatusLine();
+  // (looked up afresh: an answer kept from just before one was installed would
+  // leave it another whole minute, and the README says within one)
+  presence.clear();
+  const now = Date.now();
+  // (what fails is tried again less and less often: each try reads the agent's
+  // settings and makes a copy of them)
+  const paced = (key, install) => (quiet) => {
+    const ok = install(quiet);
+    hooksLib.paced(setupPace, key, ok, now);
+    return ok;
+  };
+  const owed = (key) => hooksLib.due(setupPace, key, now);
+  const claude = agentOn('claude') && owed('claude') && hooksLib.firstSetup(config, 'claude', setupTried, paced('claude', (quiet) => installHooks(false, quiet)));
+  if (claude && (claude.ok || !claude.again)) {
+    if (config.statusLine && hooksInstalled()) installStatusLine();
     watchSessionsDir();
     syncSessions();
+    refreshSettingsPage();
   }
-  if (agentOn('codex') && !config.codexSetupDone) {
-    const installed = installCodexHook(false);
-    config.codexSetupDone = true;
-    saveConfig();
-    if (installed) tellAboutCodex();
-    refreshUsage('startup');
+  const codex = agentOn('codex') && owed('codex') && hooksLib.firstSetup(config, 'codex', setupTried, paced('codex', (quiet) => installCodexHook(false, quiet)));
+  if (codex) {
+    if (codex.ok) {
+      tellAboutCodex();
+      refreshSettingsPage();
+    }
+    if (!codex.again) refreshUsage('startup');
+  }
+  // Hooks that are in and not as they should be: a change (of the port, say)
+  // that could not be written when it was made. They are put right when they
+  // can be, and until then they go on calling where they did.
+  if (agentOn('claude') && config.setupDone && hooksInstalled() && !hooksComplete() && owed('claude again')) {
+    if (paced('claude again', () => installHooks(false, true))()) {
+      livenessLog('hooks: put right');
+      if (config.statusLine) installStatusLine();
+      refreshSettingsPage();
+    }
+  }
+  if (agentOn('codex') && config.codexSetupDone && codexHookInstalled() && !codexHookComplete() && owed('codex again')) {
+    if (paced('codex again', () => installCodexHook(false, true))()) refreshSettingsPage();
   }
   // (whether or not it was set up just now: Codex may be put on this computer,
   // or taken off it, while the widget runs)
   followCodex();
+  followCloud();
 }
 
 // Codex will not run the hook until its user has agreed to it, and nothing on
@@ -3872,6 +4428,22 @@ function cleanUpAfterRename() {
 
 // ---------------------------------------------------------------- scripted run
 
+// What an earlier run left in the folder (its settings, its stand-ins for the
+// agents' folders) would be taken for how things stand, so a folder one has
+// been in is started afresh. Only such a folder, which the mark says: before
+// the first run there may be settings put in it for the run. The port stays,
+// since changing it is how a run that found its port taken is put right.
+function startAfresh() {
+  const mark = path.join(SMOKE, 'scripted-run');
+  if (fs.existsSync(mark)) {
+    const { port } = readJson(CONFIG_PATH) || {};
+    for (const dir of [DATA_DIR, CLAUDE_DIR, CODEX_DIR]) fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
+    if (port) writeJson(CONFIG_PATH, { port });
+  }
+  fs.mkdirSync(SMOKE, { recursive: true });
+  fs.writeFileSync(mark, 'A scripted run of Telltale has been here. The next one starts this folder afresh.\n');
+}
+
 function runSmoke() {
   require('./lib/smoke')({
     dir: SMOKE,
@@ -3911,6 +4483,24 @@ function runSmoke() {
     // sessions that have ended and can be taken up again, by name, and what would be typed for each
     resumable: () => ended.map((e) => e.label),
     resumeCommands: () => ended.map((e) => terminalLib.resumeCommand(e.id, e.provider)),
+    // the cloud sessions: the answers a service would give, a clock to move,
+    // and the pages a click would have opened
+    cloud: {
+      answer(agent, body, status = 200, headers = {}) {
+        smokeCloud.answers[agent] = body === null ? null : { body, status, headers };
+      },
+      pass(ms) {
+        smokeCloud.skew += ms;
+      },
+      look: (reason) => Promise.all([...cloudWatches.values()].filter((watch) => watch.running()).map((watch) => watch.look(reason))),
+      follow: followCloud,
+      opened: () => smokeCloud.opened.slice(),
+      books: (agent) => (cloudWatches.has(agent) ? cloudLib.serialize(cloudWatches.get(agent).state()) : null),
+      set(agent, on) {
+        config[`${agent}Cloud`] = on;
+        followCloud();
+      },
+    },
     // Codex, which the run brings in part way through: its folder, and what
     // the widget has made of it
     codex: {
@@ -3965,11 +4555,7 @@ function runSmoke() {
     // where Claude Code keeps its transcripts (the run writes one)
     projects: CLAUDE_PROJECTS,
     // as the widget would look at them when the tile opens
-    readActivity: async () => {
-      while (activityBusy) await new Promise((resolve) => setTimeout(resolve, 50));
-      activityAt = 0;
-      await refreshActivity('open');
-    },
+    readActivity: () => activityReader.look(true),
     openSettings: async () => {
       openSettings();
       if (settingsWin.webContents.isLoading()) await new Promise((resolve) => settingsWin.webContents.once('did-finish-load', resolve));
@@ -3993,6 +4579,9 @@ if (!app.requestSingleInstanceLock()) {
 } else {
   app.on('second-instance', openPanel);
 
+  // (with the lock held, no other run has these folders)
+  if (SMOKE) startAfresh();
+
   // (nor Ctrl+R, Ctrl+W and the rest: neverZoomed)
   Menu.setApplicationMenu(null);
 
@@ -4007,6 +4596,7 @@ if (!app.requestSingleInstanceLock()) {
     loadUsage();
     loadActivity();
     loadStats();
+    loadCloud();
     startServer();
     createWindow();
     createTray();
@@ -4033,7 +4623,9 @@ if (!app.requestSingleInstanceLock()) {
       syncSessions();
       if (codexStarted) codexWatch.sync();
       checkLimits();
+      showTip(sessionLib.lamp(sessions.values()));
       refreshUsage('timer');
+      lookAtCloud('wake');
     });
 
     // First-run setup: install each agent's hooks once; enable autostart on the
@@ -4046,12 +4638,20 @@ if (!app.requestSingleInstanceLock()) {
       if (hooksInstalled() && !hooksComplete()) installHooks(false);
       // the status line goes wherever the hooks are, unless it has been turned
       // off (and if taking it out failed last time, this is the next try)
-      if (config.statusLine && hooksInstalled()) statusLineSettled = installStatusLine();
+      if (config.statusLine && hooksInstalled()) installStatusLine();
       else if (!config.statusLine && statusLineInstalled()) removeStatusLine();
     }
     if (agentOn('codex') && codexHookInstalled()) {
       writeCodexScript();
       if (!codexHookComplete()) installCodexHook(false);
+    }
+    // Until 3.3 a call heard from Codex's hook was written down as a time. It
+    // is now written down as the hook it was heard from: the one that is
+    // there, if it is as it should be.
+    if (config.codexHeardAt) {
+      if (!config.codexHeard && agentOn('codex') && codexHookInstalled() && codexHookComplete()) noteCodexHeard();
+      delete config.codexHeardAt;
+      saveConfig();
     }
     followCodex();
     cleanUpAfterRename();
@@ -4072,6 +4672,7 @@ if (!app.requestSingleInstanceLock()) {
     flushSessions();
     flushUsage();
     flushStats();
+    flushCloud();
   });
   app.on('window-all-closed', () => app.quit());
 }

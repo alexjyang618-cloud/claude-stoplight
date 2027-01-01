@@ -1,0 +1,124 @@
+// What the page works out for itself, apart from the drawing of it, so that it
+// can be tested.
+//
+// Shared by the page and the tests.
+(function (root, factory) {
+  if (typeof module === 'object' && module.exports) module.exports = factory();
+  else root.WidgetPage = factory();
+})(typeof self !== 'undefined' ? self : this, function () {
+  // What a session's light says: needing the user, stopped by an error nobody
+  // has looked at, at work, or ready.
+  const lightOf = (s) => (s.wait ? 'permission' : s.failure && s.unread ? 'failed' : s.state);
+
+  // The sessions the lamp's spoken label names: those that make it what it is.
+  // (One that stopped on an error keeps the error once it has been looked at,
+  // and is then as ready as any other.) One that runs in the cloud is said to.
+  const lampNames = (lamp, sessions) => sessions.filter((s) => (lamp === 'failed' ? lightOf(s) === 'failed' : s.state === lamp)).map((s) => (s.cloud ? `${s.label} (in the cloud)` : s.label));
+
+  // A session that runs in the cloud (lib/cloud.js) is on its maker's servers
+  // and not on this computer, and `cloud` says where it works there; every
+  // other session has none. It has no call, folder or prompt to speak of, and
+  // can be answered only on its own page.
+
+  // Where it is, in words.
+  const whereCloud = (cloud) => (cloud && cloud.repo ? `In the cloud \u00b7 ${cloud.repo}` : 'In the cloud');
+
+  // What its row is about when it asks nothing: what its service says it is
+  // doing, or what it ended with when it stopped, and failing that where it is.
+  function cloudAbout(s) {
+    if (s.state === 'working') return s.subject || 'Working in the cloud';
+    return (s.failure && s.said) || whereCloud(s.cloud);
+  }
+
+  // Whose a session is, as its plate has it. `name` is its agent's.
+  const whoseSaid = (name, s) => (s.cloud ? `${name} \u00b7 in the cloud` : name);
+
+  // And as its mark is labelled for a screen reader: whose it is where there is
+  // more than one agent to tell apart (`many`), and that it is in the cloud;
+  // '' when there is neither to say.
+  const whoseSpoken = (name, s, many) => (s.cloud ? (many ? `${name}, in the cloud` : 'In the cloud') : many ? name : '');
+
+  // What its row's spoken label adds after its name, given what the row says it
+  // is about: nothing where that has said it already.
+  const cloudSpoken = (s, about) => (s.cloud && !/^(In|Working in) the cloud\b/.test(about) ? 'in the cloud' : '');
+
+  // What a click on it does, as its plate says.
+  const cloudOpens = (s) => (s.wait ? 'Answer it on its page: a click opens it in the browser.' : 'A click opens it in the browser.');
+
+  // A folder as it is said: the user's own folder is written ~, so a path on
+  // show says no more about them than it must. (C:\Users\name\dev\x is
+  // ~\dev\x.) `home` is their folder as main has it: another's, or
+  // C:\Users\Public, is not theirs and is said as it is.
+  function tildePath(cwd, home) {
+    const path = String(cwd || '');
+    const own = String(home || '').replace(/[\\/]+$/, '');
+    if (!own) return path;
+    // (Windows takes either slash, and either case, for the same folder)
+    const written = (p) => (/^[A-Za-z]:/.test(own) ? p.replace(/\//g, '\\').toLowerCase() : p);
+    const rest = path.slice(own.length);
+    return written(path.slice(0, own.length)) === written(own) && /^($|[\\/])/.test(rest) ? `~${rest}` : path;
+  }
+
+  // A finished turn is seen once its row has been in view for this long.
+  const SEEN_MS = 800;
+
+  // Looks again at which unread rows are in view: `shown`, a Set of ids.
+  // `inView` (a Map, kept between looks) says since when each has been. Returns
+  // the ids that are to be said to have been seen, each of them once: those
+  // that have now been in view long enough, among them one that has just left
+  // it. One that left sooner counts from the beginning should it come back.
+  function look(inView, shown, now) {
+    const seen = [];
+    for (const [id, row] of inView) {
+      if (!row.told && now - row.since >= SEEN_MS) {
+        row.told = true;
+        seen.push(id);
+      }
+      if (!shown.has(id)) inView.delete(id);
+    }
+    for (const id of shown) if (!inView.has(id)) inView.set(id, { since: now, told: false });
+    return seen;
+  }
+
+  // The order the rows stand in: main's (the most urgent first, by rank and
+  // then by how long), except that a finished turn seen while the panel is open
+  // stays where it was till the panel shuts: a row must not move off because it
+  // was looked at. `seen`: id -> { rank, since }, as the session was then.
+  function rowOrder(sessions, seen) {
+    const rank = (s) => {
+      const was = seen.get(s.id);
+      // (4 is a ready session with nothing new to see: lib/sessions.js)
+      return was && was.since === s.since && s.rank === 4 ? was.rank : s.rank;
+    };
+    return [...sessions].sort((a, b) => rank(a) - rank(b) || a.since - b.since);
+  }
+
+  // The list of sessions rests only where a row begins at its top (style.css).
+  // These are for the two places that has to be worked out. `rows` are
+  // [{ top, height }] as they are laid out, in any order, and `room` is how much
+  // of the list shows.
+
+  // Where the list has to stand for row `i` to be in sight, all of it, from
+  // where it stands now (`from`); null when it is already. Brought into sight as
+  // anything else is, flush with the far edge, it would then move to the
+  // nearest row's top, which may put it out again.
+  function reveal(rows, i, from, room) {
+    const row = rows[i];
+    if (row.top >= from - 1 && row.top + row.height <= from + room + 1) return null;
+    const least = row.top + row.height - room;
+    // (one taller than the room, or above it: its own top)
+    if (row.top < from || least > row.top) return row.top;
+    return Math.min(...rows.map((r) => r.top).filter((top) => top >= least - 1 && top <= row.top));
+  }
+
+  // How much space is wanted after the last row of a list that runs downwards,
+  // for its end to be a place it can rest: without it, scrolled as far as it
+  // goes, the row at its top is cut.
+  function endSpace(rows, room) {
+    const most = Math.max(...rows.map((r) => r.top + r.height)) - room;
+    const next = rows.map((r) => r.top).filter((top) => top >= most - 1);
+    return most > 0 && next.length ? Math.max(0, Math.min(...next) - most) : 0;
+  }
+
+  return { SEEN_MS, lightOf, lampNames, whereCloud, cloudAbout, whoseSaid, whoseSpoken, cloudSpoken, cloudOpens, tildePath, look, rowOrder, reveal, endSpace };
+});

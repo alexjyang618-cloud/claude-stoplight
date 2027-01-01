@@ -36,18 +36,14 @@ jobs:
 
       - run: npm test
 
-      # Each run gets scratch folders for the widget's files, for Claude Code's
-      # and for Codex's, so it finds no settings but the ones put there for it.
-      # (Left to itself a scripted run keeps all three beside what it saves; they
-      # are named here so that each run's are its own.)
+      # A scripted run keeps the widget's files, Claude Code's and Codex's in
+      # stand-in folders inside the one it saves to (main.js), so each run, with
+      # a folder of its own, finds no settings but the ones put there for it.
       - name: Scripted run from source, no status line configured
         shell: pwsh
         run: |
           $base = Join-Path $env:RUNNER_TEMP 'telltale-a'
           $env:TELLTALE_SMOKE = Join-Path $base 'out'
-          $env:TELLTALE_DATA_DIR = Join-Path $base 'data'
-          $env:CLAUDE_CONFIG_DIR = Join-Path $base 'claude'
-          $env:CODEX_HOME = Join-Path $base 'codex'
           npx electron . "--user-data-dir=$(Join-Path $base 'profile')"
           node scripts/check-smoke.js $env:TELLTALE_SMOKE plain
 
@@ -59,18 +55,15 @@ jobs:
         shell: pwsh
         run: |
           $base = Join-Path $env:RUNNER_TEMP 'telltale b'
-          $claude = Join-Path $base 'claude'
+          $claude = Join-Path $base 'out\claude'
           New-Item -ItemType Directory -Force $claude | Out-Null
           $script = Join-Path $base 'their status.js'
           [System.IO.File]::WriteAllText($script, "process.stdin.resume(); process.stdin.on('end', () => console.log('their status line'));")
           $settings = @{ statusLine = @{ type = 'command'; command = ('node "' + ($script -replace '\\', '/') + '"'); padding = 1 } }
           [System.IO.File]::WriteAllText((Join-Path $claude 'settings.json'), ($settings | ConvertTo-Json -Depth 5))
           $env:TELLTALE_SMOKE = Join-Path $base 'out'
-          $env:TELLTALE_DATA_DIR = Join-Path $base 'data'
-          $env:CLAUDE_CONFIG_DIR = $claude
-          $env:CODEX_HOME = Join-Path $base 'codex'
           npx electron . --disable-direct-composition "--user-data-dir=$(Join-Path $base 'profile')"
-          Get-Content (Join-Path $env:TELLTALE_DATA_DIR 'liveness.log') -ErrorAction SilentlyContinue | Select-String 'status line'
+          Get-Content (Join-Path $env:TELLTALE_SMOKE 'data\liveness.log') -ErrorAction SilentlyContinue | Select-String 'status line'
           node scripts/check-smoke.js $env:TELLTALE_SMOKE wrap
 
       - name: Build the installer
@@ -82,11 +75,9 @@ jobs:
           $exe = Join-Path $env:USERPROFILE '.telltale\build\win-unpacked\Telltale.exe'
           $base = Join-Path $env:RUNNER_TEMP 'telltale-c'
           $env:TELLTALE_SMOKE = Join-Path $base 'out'
-          $env:TELLTALE_DATA_DIR = Join-Path $base 'data'
-          $env:CLAUDE_CONFIG_DIR = Join-Path $base 'claude'
-          $env:CODEX_HOME = Join-Path $base 'codex'
-          Start-Process -FilePath $exe -ArgumentList "--user-data-dir=$(Join-Path $base 'profile')" -Wait
+          $run = Start-Process -FilePath $exe -ArgumentList "--user-data-dir=$(Join-Path $base 'profile')" -Wait -PassThru
           node scripts/check-smoke.js $env:TELLTALE_SMOKE plain
+          if ($LASTEXITCODE -eq 0 -and $run.ExitCode -ne 0) { throw "the built app left its scripted run with exit code $($run.ExitCode)" }
 
       # For looking at a Windows frame without downloading the artifact: a
       # commit whose message carries [preview] prints one, base64, in the log.

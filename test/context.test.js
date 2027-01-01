@@ -73,3 +73,16 @@ test("a hook event says how much room there is; a subagent's is its own", () => 
   assert.equal(C.percentOf(100000, null), null);
   assert.equal(C.percentOf(null, 200000), null);
 });
+
+test("what the status line says stands over the transcript only for as long as its figure does", () => {
+  const read = { model: 'Opus 5.6', percent: 20, tokens: 40000, size: 200000 };
+  const said = C.withStatusLine(read, { percent: 41, model: 'Opus' });
+  assert.deepEqual(said, { model: 'Opus', percent: 41, tokens: null, size: 200000, exact: true });
+  // with no figure (before a first reply, or after compacting) it names the model and no more
+  assert.deepEqual(C.withStatusLine(said, { percent: null, model: 'Fable' }), { model: 'Fable', percent: 41, tokens: null, size: 200000, exact: false });
+  assert.deepEqual(C.withStatusLine(null, { percent: null, model: null }), { model: null, percent: null, tokens: null, size: null, exact: false });
+  // and when nothing will say it again, the transcript's are read from then on
+  assert.deepEqual(C.unpinned(said), Object.assign({}, said, { exact: false }));
+  assert.equal(C.unpinned(read), read);
+  assert.equal(C.unpinned(null), null);
+});

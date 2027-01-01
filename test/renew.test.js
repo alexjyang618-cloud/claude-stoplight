@@ -123,3 +123,42 @@ test('the run happens in its own folder, is waited for, and says how it ended', 
     }
   }
 });
+
+// An npm install of Claude Code is a .cmd, so what is timed is cmd.exe, and
+// what hangs is the program under it.
+test('a run that does not finish is ended with everything it started', { skip: process.platform !== 'win32' && 'Windows only' }, async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'telltale-renew-'));
+  const alive = (pid) => {
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  let pid = 0;
+  try {
+    const script = path.join(dir, 'worker.js');
+    const out = path.join(dir, 'pid');
+    // (ends by itself in the end, so that a failure here leaves nothing behind)
+    fs.writeFileSync(script, `require('fs').writeFileSync(${JSON.stringify(out)}, String(process.pid)); setTimeout(() => {}, 30000);`);
+    const shim = path.join(dir, 'claude.cmd');
+    fs.writeFileSync(shim, `@echo off\r\n"${process.execPath}" "${script}" %*\r\n`);
+    const how = await renew.run(renew.launcher(shim, 'win32', process.env), { cwd: dir, env: process.env, timeoutMs: 3000 });
+    assert.equal(how, 'it did not finish in 3 s');
+    pid = Number(fs.readFileSync(out, 'utf8'));
+    for (let tries = 0; tries < 40 && alive(pid); tries += 1) await new Promise((resolve) => setTimeout(resolve, 50));
+    assert.equal(alive(pid), false, 'the program under the shim was left running');
+  } finally {
+    if (pid && alive(pid)) process.kill(pid);
+    for (let tries = 0; ; tries += 1) {
+      try {
+        fs.rmSync(dir, { recursive: true, force: true });
+        break;
+      } catch (err) {
+        if (tries >= 40) break;
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+    }
+  }
+});

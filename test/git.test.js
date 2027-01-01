@@ -14,6 +14,11 @@ function repo(head) {
 
 const tick = () => new Promise((resolve) => setTimeout(resolve, 60));
 
+// Waits for what is to come, which on a busy computer may take its time.
+async function until(there) {
+  for (const end = Date.now() + 10000; !there() && Date.now() < end; ) await new Promise((resolve) => setTimeout(resolve, 5));
+}
+
 test('the branch is read from the repository, from the folder or any folder inside it', async () => {
   const dir = repo('ref: refs/heads/work/2.0.0\n');
   assert.equal(await git.branchOf(dir), 'work/2.0.0');
@@ -68,10 +73,15 @@ test('asked often, the answer is the last one found, and the folder is looked at
   const dir = repo('ref: refs/heads/one\n');
   let t = 1000;
   const changes = [];
-  const branch = git.watcher({ ttl: 15000, now: () => t, changed: (d) => changes.push(d) });
+  let looks = 0;
+  const look = (d) => {
+    looks += 1;
+    return git.branchOf(d);
+  };
+  const branch = git.watcher({ ttl: 15000, now: () => t, changed: (d) => changes.push(d), look });
   // not known at the first asking: it is looked for meanwhile
   assert.equal(branch(dir), null);
-  await tick();
+  await until(() => changes.length === 1);
   assert.equal(branch(dir), 'one');
   assert.deepEqual(changes, [dir]);
   fs.writeFileSync(path.join(dir, '.git', 'HEAD'), 'ref: refs/heads/two\n');
@@ -79,9 +89,10 @@ test('asked often, the answer is the last one found, and the folder is looked at
   assert.equal(branch(dir), 'one');
   await tick();
   assert.equal(branch(dir), 'one');
+  assert.equal(looks, 1);
   t += 2000;
   assert.equal(branch(dir), 'one'); // (this asking is what sets off the next look)
-  await tick();
+  await until(() => changes.length === 2);
   assert.equal(branch(dir), 'two');
   assert.deepEqual(changes, [dir, dir]);
   assert.equal(branch(null), null);

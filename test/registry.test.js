@@ -228,6 +228,62 @@ test('a dialog that opens after the last hook event turns the session red', () =
   assert.equal(registry.dialog(t, record({ status: 'busy', statusAt: T0 + MIN })), null);
 });
 
+test('a prompt put away with Esc as soon as it came is over too, once the status has stood', () => {
+  const s = blocked(T0);
+  const idle = record({ status: 'idle', statusAt: T0 + 300 });
+  assert.equal(registry.dialog(s, idle, T0 + 700), null); // it may yet be written again
+  const now = T0 + 300 + registry.IDLE_STANDS_MS + 1;
+  sessions.correct(s, registry.dialog(s, idle, now), now);
+  assert.deepEqual([...state(s), s.turnStart, s.unreadAt], ['ready', T0 + 300, null, null]);
+  // an idle from before the prompt is only a status not yet rewritten, and a busy one is no cancelling
+  assert.equal(registry.dialog(blocked(T0), record({ status: 'idle', statusAt: T0 - 300 }), T0 + MIN), null);
+  assert.equal(registry.dialog(blocked(T0), record({ status: 'busy', statusAt: T0 + 300 }), T0 + MIN), null);
+  // a subagent in the background asks while the conversation is idle: that it is idle is no answer
+  const b = heard('ready', T0 - SEC);
+  b.agents.set('a1', { id: 'a1', type: 'Explore', since: T0, heard: T0, background: true, wait: { kind: 'permission', tool: 'Bash', subject: 'x', since: T0 }, later: [] });
+  sessions.settle(b, T0);
+  assert.equal(registry.dialog(b, idle, T0 + MIN), null);
+});
+
+test('a wait answered from the panel is not begun again by a status written before the answer', () => {
+  const s = heard('working', T0 - MIN);
+  sessions.onEvent(s, 'PermissionRequest', { session_id: 'x', tool_name: 'Bash', tool_input: { command: 'npm publish' } }, T0, 'q1');
+  sessions.answered(s, 'q1', T0 + 5 * SEC);
+  // the list still has it as it was while the prompt was up
+  assert.equal(registry.dialog(s, waitingFor('permission prompt', T0 + 200), T0 + 5300), null);
+  assert.equal(s.state, 'working');
+  // what is asked after the answer is another
+  const fix = registry.dialog(s, waitingFor('input needed', T0 + 6 * SEC), T0 + 7 * SEC);
+  sessions.correct(s, fix, T0 + 7 * SEC);
+  assert.deepEqual([...state(s), s.wait.kind], ['permission', T0 + 6 * SEC, 'question']);
+});
+
+test('a status ends only the waits that began before it was written', () => {
+  const ask = (s, at, ask, extra) => sessions.onEvent(s, 'PermissionRequest', Object.assign({ session_id: 'x', tool_name: 'Bash', tool_input: { command: ask } }, extra), at, ask).session;
+  const agent = { agent_id: 'a1', agent_type: 'Explore' };
+  // a question is answered at 3.9 s, a subagent asks at 4 s, and the list is read after that
+  const s = blocked(T0);
+  ask(s, T0 + 4 * SEC, 'q2', agent);
+  const busy = record({ status: 'busy', statusAt: T0 + 3900 });
+  sessions.correct(s, registry.dialog(s, busy), T0 + 4200);
+  assert.deepEqual([...state(s), sessions.openAsks(s)], ['permission', T0 + 4 * SEC, ['q2']]);
+  assert.equal(registry.dialog(s, busy), null); // and it has nothing more to say
+  // the same for one of the session's own, asked for behind the one that was up
+  const own = ask(heard('working', T0 - MIN), T0, 'q1');
+  ask(own, T0 + 4 * SEC, 'q2');
+  sessions.correct(own, registry.dialog(own, busy), T0 + 4200);
+  assert.deepEqual([...state(own), sessions.openAsks(own)], ['permission', T0 + 4 * SEC, ['q2']]);
+  // one asked for since an idle was written says that the turn is not over,
+  // for the session and for a subagent it waits for
+  const idle = record({ status: 'idle', statusAt: T0 + 3900 });
+  for (const extra of [{}, agent]) {
+    const t = ask(heard('working', T0 - MIN), T0, 'q1');
+    ask(t, T0 + 4 * SEC, 'q2', extra);
+    sessions.correct(t, registry.dialog(t, idle), T0 + 4200);
+    assert.deepEqual([...state(t), t.main, sessions.openAsks(t)], ['permission', T0 + 4 * SEC, 'working', ['q2']]);
+  }
+});
+
 test('a newer status that is not a wait means the dialog was answered, whoever asked', () => {
   // still up; a status from the instant the wait began is not its answer
   assert.equal(registry.dialog(blocked(T0), waitingFor('permission prompt', T0 + 10 * SEC)), null);
@@ -242,9 +298,48 @@ test('a newer status that is not a wait means the dialog was answered, whoever a
   assert.deepEqual([...state(no), no.unreadAt], ['ready', T0 + 20 * SEC, null]);
   // a subagent's prompt is answered the same way
   const s = heard('ready', T0 - MIN);
-  s.agents.set('a1', { id: 'a1', type: 'Explore', since: T0, heard: T0, wait: { kind: 'permission', tool: 'Bash', subject: 'x', since: T0 } });
+  s.agents.set('a1', { id: 'a1', type: 'Explore', since: T0, heard: T0, wait: { kind: 'permission', tool: 'Bash', subject: 'x', since: T0 }, later: [] });
   sessions.settle(s, T0);
   assert.equal(s.state, 'permission');
   sessions.correct(s, registry.dialog(s, record({ status: 'busy', statusAt: T0 + 2 * SEC })), T0 + 2 * SEC);
   assert.equal(s.state, 'working');
+});
+
+test('a session resumed before the widget looked again is found in its new process, not ended', () => {
+  const s = Object.assign(heard('working', T0), { pid: 100 });
+  const rec = record({ pid: 200 });
+  const alive = (r) => r.pid === 200;
+  assert.equal(registry.successor(s, rec, alive), rec);
+  // there is no other: its own record left behind, or none
+  assert.equal(registry.successor(s, record({ pid: 100 }), () => true), null);
+  assert.equal(registry.successor(s, undefined, alive), null);
+  // one whose process has gone too, or that was once found not to be the session's
+  assert.equal(registry.successor(s, rec, () => false), null);
+  assert.equal(registry.successor(s, rec, alive, 200), null);
+});
+
+test('a command left running is known from the record too: found with one, and told when it ends', () => {
+  const shell = record({ status: 'shell', statusAt: T0 - MIN });
+  const s = found(shell, T0);
+  assert.deepEqual([s.bg, s.bgSince], [[sessions.BG_UNNAMED], T0 - MIN]);
+  assert.equal(found(record({ status: 'idle', statusAt: T0 - MIN }), T0).bg, null);
+  assert.deepEqual(registry.background(heard('ready', T0), record({ status: 'shell', statusAt: T0 + SEC })), { bg: [sessions.BG_UNNAMED], bgSince: T0 + SEC });
+  // already known of, with or without its name
+  assert.equal(registry.background(s, shell), null);
+  assert.equal(registry.background(Object.assign(heard('ready', T0), { bg: ['npm run dev'] }), shell), null);
+  // it has ended
+  assert.deepEqual(registry.background(s, record({ status: 'idle', statusAt: T0 + SEC })), { bg: null, bgSince: null });
+  // one brought back from before a restart: idle since before it was last heard from says nothing
+  const back = Object.assign(heard('ready', T0), { bg: [sessions.BG_UNNAMED] });
+  assert.equal(registry.background(back, record({ status: 'idle', statusAt: T0 - SEC })), null);
+  assert.deepEqual(registry.background(back, record({ status: 'idle', statusAt: T0 + 5 * SEC })), { bg: null, bgSince: null });
+  // one a Stop named is the next Stop's to take away, and a record with no status says nothing
+  assert.equal(registry.background(Object.assign(heard('ready', T0), { bg: ['npm run dev'] }), record({ status: 'idle', statusAt: T0 + 5 * SEC })), null);
+  assert.equal(registry.background(back, record()), null);
+});
+
+test('a run in a script is told by what it was started from', () => {
+  for (const entrypoint of ['sdk-cli', 'sdk-ts', 'sdk-py']) assert.equal(registry.isScript(record({ entrypoint })), true, entrypoint);
+  for (const entrypoint of ['cli', 'claude-desktop', null, undefined]) assert.equal(registry.isScript(record({ entrypoint })), false, String(entrypoint));
+  assert.equal(registry.isScript(undefined), false);
 });

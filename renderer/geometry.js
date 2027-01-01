@@ -93,6 +93,10 @@
     return out;
   }
 
+  // How thick the line of a hollow light is (a cloud session's): heavy enough
+  // to be seen in the smallest of them, and with a hole still in it.
+  const hollow = (r) => Math.max(1.3, r * 0.44);
+
   // Is a point on any of these rectangles ({ x, y, w, h }), or within `pad` of one?
   function hit(rects, x, y, pad) {
     return rects.some((r) => x >= r.x - pad && x < r.x + r.w + pad && y >= r.y - pad && y < r.y + r.h + pad);
@@ -186,6 +190,7 @@
     dial,
     LIGHTS_MAX,
     lights,
+    hollow,
     hit,
     plateY,
     towards,

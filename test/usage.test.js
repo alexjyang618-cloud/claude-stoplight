@@ -173,8 +173,8 @@ test('it is asked at most once in five minutes, however often the tray is opened
   const ctx = (now, reason) => ({ now, reason, token: 't', expired: false, active: true });
   assert.equal(usage.decide(s, ctx(T0, 'hover')).fetch, true);
   usage.onAttempt(s, T0);
-  usage.onFailure(s, T0, {}); // a dropped connection: free to try again in two minutes...
-  assert.equal(usage.decide(s, ctx(T0 + 3 * MIN, 'hover')).fetch, false); // ...but not within five
+  usage.onFailure(s, T0, {}); // a dropped connection: no wait beyond the spacing
+  assert.equal(usage.decide(s, ctx(T0 + 3 * MIN, 'hover')).fetch, false);
   assert.equal(usage.decide(s, ctx(T0 + 3 * MIN, 'stop')).fetch, false);
   assert.equal(usage.decide(s, ctx(T0 + 3 * MIN, 'timer')).fetch, false);
   assert.equal(usage.decide(s, ctx(T0 + 5 * MIN + 1, 'hover')).fetch, true);
@@ -240,7 +240,7 @@ test('Retry-After: seconds or a date, capped', () => {
   assert.equal(usage.retryAfterMs('0', T0), 0);
   assert.equal(usage.retryAfterMs(null, T0), 0);
   assert.equal(usage.retryAfterMs(new Date(T0 + 90 * 1000).toUTCString(), T0), 90000);
-  assert.equal(usage.retryAfterMs('999999', T0), 2 * 60 * MIN);
+  assert.equal(usage.retryAfterMs('999999', T0), 24 * 60 * MIN);
   assert.equal(usage.retryAfterMs('soon', T0), 0);
 });
 
@@ -265,7 +265,7 @@ test('the books survive a restart, and a restart is no way round a wait', () => 
   // nonsense on disk is ignored, and a wait is never longer than one we could set
   assert.deepEqual(usage.restore('nope', T0).readings, {});
   assert.deepEqual(usage.restore({ readings: { session: { percent: 'x', asOf: T0 } } }, T0).readings, {});
-  assert.equal(usage.restore({ retryAt: T0 + 99 * 60 * MIN }, T0).retryAt, T0 + 2 * 60 * MIN);
+  assert.equal(usage.restore({ retryAt: T0 + 99 * 60 * MIN }, T0).retryAt, T0 + 24 * 60 * MIN);
   // figures from before any window they could describe are not restored
   assert.deepEqual(usage.restore({ readings: { session: { percent: 5, asOf: T0 - usage.KEEP_MS - MIN } } }, T0).readings, {});
 });
@@ -450,11 +450,133 @@ test('times from a clock that has since been put back hold nothing up', () => {
   assert.equal(s.lastAttemptAt, 0);
   assert.equal(s.lastOkAt, 0);
   assert.equal(s.readings.session.asOf, T0);
-  assert.ok(s.retryAt <= T0 + 2 * 60 * MIN);
+  assert.ok(s.retryAt <= T0 + 24 * 60 * MIN);
   assert.ok(s.renewAt <= T0 + 6 * 60 * MIN);
   // a wait that long is still a wait; with it over, the request goes out
   s.retryAt = 0;
   assert.equal(usage.decide(s, { now: T0, reason: 'hover', token: 'tok', expired: false, active: true }).fetch, true);
   // nothing to do when the clock is as it was
   assert.equal(usage.settleClock(fresh(T0), T0 + MIN), false);
+});
+
+test('a restart is no way round the five minutes between two requests', () => {
+  const through = (s, now) => usage.restore(JSON.parse(JSON.stringify(usage.serialize(s))), now);
+  const startup = (now) => ({ now, reason: 'startup', token: 't', expired: false });
+  // after a dropped connection, with no figures to show for it
+  const failed = usage.createState();
+  usage.onAttempt(failed, T0);
+  usage.onFailure(failed, T0, {});
+  assert.equal(usage.decide(through(failed, T0 + 3 * MIN), startup(T0 + 3 * MIN)).fetch, false);
+  assert.equal(usage.decide(through(failed, T0 + 5 * MIN), startup(T0 + 5 * MIN)).fetch, true);
+  // with a request that was still out when the widget quit
+  const out = usage.createState();
+  usage.onAttempt(out, T0);
+  assert.deepEqual(usage.decide(through(out, T0 + MIN), startup(T0 + MIN)), { fetch: false, why: 'asked recently' });
+  // nor is an expired sign-in renewed for it inside those five minutes
+  assert.equal(usage.decide(through(out, T0 + MIN), Object.assign(startup(T0 + MIN), { expired: true })).renew, undefined);
+  // a clock put back between the two runs does not lose the attempt: it counts
+  // as just made, which holds things up five minutes and no longer
+  const back = through(out, T0 - 30 * MIN);
+  assert.equal(back.lastAttemptAt, T0 - 30 * MIN);
+  assert.equal(usage.decide(back, startup(T0 - 30 * MIN)).fetch, false);
+  assert.equal(usage.decide(back, startup(T0 - 25 * MIN)).fetch, true);
+});
+
+test('a dropped connection costs only the usual spacing', () => {
+  assert.equal(usage.onFailure(usage.createState(), T0, {}), usage.MIN_SPACING_MS);
+});
+
+test('a longer wait the service asks for is kept to, up to a day, and through a restart', () => {
+  const DAY = 24 * 60 * MIN;
+  assert.equal(usage.retryAfterMs(String(5 * 60 * 60), T0), 5 * 60 * MIN);
+  assert.equal(usage.retryAfterMs('999999', T0), DAY);
+  const s = usage.createState();
+  usage.onFailure(s, T0, { status: 429, retryAfter: usage.retryAfterMs(String(5 * 60 * 60), T0) });
+  const back = usage.restore(JSON.parse(JSON.stringify(usage.serialize(s))), T0 + MIN);
+  assert.equal(back.retryAt, T0 + 5 * 60 * MIN);
+  assert.equal(usage.settleClock(back, T0 + 2 * MIN), false);
+  assert.equal(usage.restore({ retryAt: T0 + 99 * DAY }, T0).retryAt, T0 + DAY);
+});
+
+test('a spend limit is a month\'s, and is kept as long', () => {
+  const DAY = 24 * 60 * MIN;
+  const s = usage.createState();
+  const got = usage.fromStatusLine({ rate_limits: { spend_limit: { used_percentage: 100, resets_at: (T0 + 20 * DAY) / 1000 }, seven_day: { used_percentage: 40 } } }, T0);
+  usage.applyStatusLine(s, got, { now: T0, fresh: true, activeAt: T0 });
+  const later = T0 + 19 * DAY;
+  assert.deepEqual(usage.snapshot(s, later).bars.map((b) => [b.key, b.percent]), [['spend', 100]]);
+  const back = usage.restore(JSON.parse(JSON.stringify(usage.serialize(s))), later);
+  assert.deepEqual(Object.keys(back.readings), ['spend']);
+  // but not for ever
+  assert.deepEqual(usage.snapshot(s, T0 + usage.SPEND_KEEP_MS + MIN).bars, []);
+  assert.deepEqual(usage.restore(JSON.parse(JSON.stringify(usage.serialize(s))), T0 + usage.SPEND_KEEP_MS + MIN).readings, {});
+});
+
+test('a figure that has really gone down is believed once sessions at work have said nothing higher for a while', () => {
+  const HOUR = 60 * MIN;
+  const resets = (T0 + 2 * 24 * HOUR) / 1000;
+  const say = (percent) => usage.fromStatusLine({ rate_limits: { seven_day: { used_percentage: percent, resets_at: resets } } }, 0);
+  const s = usage.createState();
+  const heard = (now) => ({ now, fresh: true, activeAt: now });
+  const idle = (now) => ({ now, fresh: false, activeAt: T0 });
+  usage.applyStatusLine(s, say(96), heard(T0));
+  // a larger plan is taken: every reply says 20 from now on
+  assert.equal(usage.applyStatusLine(s, say(20), heard(T0 + MIN)), false);
+  assert.equal(usage.applyStatusLine(s, say(20), heard(T0 + 5 * MIN)), false);
+  // (a session that has sat idle goes on sending what it was told before: it settles nothing)
+  assert.equal(usage.applyStatusLine(s, say(96), idle(T0 + 6 * MIN)), false);
+  assert.equal(s.readings.weekly.percent, 96);
+  assert.equal(usage.applyStatusLine(s, say(21), heard(T0 + MIN + usage.LOWER_STANDS_MS)), true);
+  assert.deepEqual([s.readings.weekly.percent, s.readings.weekly.asOf], [21, T0 + MIN + usage.LOWER_STANDS_MS]);
+  // but one session's old figure does not stand while another at work says more
+  const t = usage.createState();
+  usage.applyStatusLine(t, say(96), heard(T0));
+  usage.applyStatusLine(t, say(65), heard(T0 + MIN));
+  usage.applyStatusLine(t, say(97), heard(T0 + 6 * MIN));
+  assert.equal(usage.applyStatusLine(t, say(65), heard(T0 + MIN + usage.LOWER_STANDS_MS)), false);
+  assert.equal(t.readings.weekly.percent, 97);
+});
+
+test('within one window a status line does not take a figure back down, however lately its session was heard from', () => {
+  const HOUR = 60 * MIN;
+  const resets = (T0 + 2 * HOUR) / 1000;
+  const say = (percent, at = resets) => usage.fromStatusLine({ rate_limits: { five_hour: { used_percentage: percent, resets_at: at } } }, 0);
+  const s = usage.createState();
+  const bar = () => usage.snapshot(s, T0 + 3 * MIN).bars[0];
+  const heard = (now) => ({ now, fresh: true, activeAt: now });
+  usage.applyStatusLine(s, say(65), heard(T0));
+  usage.applyStatusLine(s, say(95), heard(T0 + MIN));
+  // the first session's status line runs again, with what it was told before
+  assert.equal(usage.applyStatusLine(s, say(65, resets + 60), heard(T0 + 2 * MIN)), false);
+  assert.deepEqual([bar().percent, bar().asOf], [95, T0 + MIN]);
+  // the same figure again is as new as the session that says it
+  assert.equal(usage.applyStatusLine(s, say(95), heard(T0 + 2 * MIN)), true);
+  assert.equal(bar().asOf, T0 + 2 * MIN);
+  // a spend limit that has been raised reads lower with no less spent, and is
+  // believed; one with less spent is older
+  const spend = (percent, used) => usage.fromStatusLine({ rate_limits: { spend_limit: { used_percentage: percent, used_usd: used, resets_at: resets } } }, 0);
+  const t = usage.createState();
+  usage.applyStatusLine(t, spend(100, 500), heard(T0));
+  assert.equal(usage.applyStatusLine(t, spend(50, 500), heard(T0 + MIN)), true);
+  assert.equal(usage.applyStatusLine(t, spend(40, 400), heard(T0 + 2 * MIN)), false);
+  assert.equal(t.readings.spend.percent, 50);
+  // another window (a reset, or another account's) starts where it starts
+  assert.equal(usage.applyStatusLine(s, say(4, resets + 3 * 60 * 60), heard(T0 + 3 * MIN)), true);
+  assert.equal(bar().percent, 4);
+  // and the service's own answer has the last word either way
+  usage.onSuccess(s, T0 + 3 * MIN, usage.fromApi({ five_hour: { utilization: 2, resets_at: new Date((resets + 3 * 60 * 60) * 1000).toISOString() } }, T0 + 3 * MIN));
+  assert.equal(bar().percent, 2);
+});
+
+test('an older saved answer does not bring back a model limit a newer one dropped', () => {
+  const model = { kind: 'weekly_scoped', percent: 100, scope: { model: { display_name: 'Fable' } } };
+  const s = fresh(T0);
+  usage.onSuccess(s, T0 + 10 * MIN, usage.fromApi({ five_hour: { utilization: 5 } }, T0 + 10 * MIN));
+  const older = usage.fromCache({ cachedUsageUtilization: { fetchedAtMs: T0 + MIN, utilization: { limits: [model] } } }, T0 + 11 * MIN);
+  usage.applyCached(s, older);
+  assert.equal(s.readings.model, undefined);
+  // one saved since that answer is believed
+  const newer = usage.fromCache({ cachedUsageUtilization: { fetchedAtMs: T0 + 12 * MIN, utilization: { limits: [model] } } }, T0 + 13 * MIN);
+  assert.equal(usage.applyCached(s, newer), true);
+  assert.equal(s.readings.model.percent, 100);
 });

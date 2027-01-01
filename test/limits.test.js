@@ -40,6 +40,12 @@ test('the top model\'s limit is named after the model', () => {
   assert.strictEqual(r.list[0].title, 'Weekly Fable limit: 81% used');
 });
 
+test('a further limit is named with its window where it has more than one', () => {
+  const further = (key, window, resetsIn) => reading(key, 81, resetsIn, { id: `codex:${key}`, label: 'GPT 5.3 Co', title: `GPT 5.3 Co ${window}`, who: 'Codex' });
+  const r = limits.check([further('codex_x:session', '5h', HOUR), further('codex_x:weekly', 'Week', 50 * HOUR)], limits.createMemory(), NOW);
+  assert.deepStrictEqual(r.list.map((a) => a.title), ['Codex GPT 5.3 Co 5h limit: 81% used', 'Codex GPT 5.3 Co Week limit: 81% used']);
+});
+
 test('a window nearly used up is said to have reset when its time comes, with nothing new read', () => {
   const memory = limits.createMemory();
   let r = limits.check(by(reading('session', 93, 40 * MIN)), memory, NOW);
@@ -131,4 +137,59 @@ test('a limit that is a model\'s, or of a length with no name, goes by its label
   const memory = limits.createMemory();
   const r = limits.check([{ key: 'spark:weekly', id: 'codex:spark:weekly', label: 'Spark', percent: 81, resetsAt: NOW + HOUR, asOf: NOW }, { key: 'w720', id: 'codex:w720', label: '12h', percent: 97, resetsAt: NOW + HOUR, asOf: NOW }], memory, NOW);
   assert.deepStrictEqual(r.list.map((a) => a.title), ['Spark limit: 81% used', '12h limit: 97% used']);
+});
+
+test('an agent that is no longer followed is not said to have reset', () => {
+  const memory = limits.createMemory();
+  const list = [reading('session', 96, HOUR, { id: 'codex:session' }), reading('weekly', 96, HOUR)];
+  limits.check(list, memory, NOW);
+  // Codex turned off: its figures are no longer passed, and nor is it followed
+  const r = limits.check([], memory, NOW + MIN, ['claude']);
+  assert.strictEqual(r.next, NOW + HOUR);
+  assert.deepStrictEqual(limits.check([], memory, NOW + HOUR + MIN, ['claude']).list.map((a) => a.key), ['weekly']);
+  // and it is not saved up for when the agent is followed again
+  assert.deepStrictEqual(limits.check([], memory, NOW + HOUR + 2 * MIN).list, []);
+  // with nothing of a followed agent's due, there is nothing to wait for
+  const only = limits.createMemory();
+  limits.check([list[0]], only, NOW);
+  assert.strictEqual(limits.check([], only, NOW + MIN, ['claude']).next, null);
+});
+
+test('a reset time put back a little, read just after the old one passed, is not a reset', () => {
+  const memory = limits.createMemory();
+  limits.check(by(reading('session', 95, HOUR)), memory, NOW);
+  const at = NOW + HOUR + 1000;
+  const revised = reading('session', 95, HOUR + 2 * MIN, { asOf: at });
+  const r = limits.check(by(revised), memory, at);
+  assert.deepStrictEqual(r.list, []);
+  assert.strictEqual(r.next, revised.resetsAt);
+  assert.deepStrictEqual(limits.check({}, memory, revised.resetsAt + 1000).list.map((a) => a.kind), ['reset']);
+});
+
+test('a limit with no reset time is warned of too, once until it has fallen back', () => {
+  const memory = limits.createMemory();
+  const spend = (percent, extra) => [Object.assign({ key: 'spend', label: 'Spend', percent, resetsAt: null, asOf: NOW }, extra)];
+  let r = limits.check(spend(85), memory, NOW);
+  assert.deepStrictEqual(r.list, [{ key: 'spend', kind: 'near', title: 'Spend limit: 85% used', body: '15% is left.' }]);
+  assert.strictEqual(r.next, null);
+  assert.deepStrictEqual(limits.check(spend(86), memory, NOW + MIN).list, []);
+  assert.deepStrictEqual(limits.check(spend(100), memory, NOW + 2 * MIN).list.map((a) => [a.title, a.body]), [['Spend limit: 100% used', 'None of it is left.']]);
+  // what was said survives a restart
+  const back = limits.restore(JSON.parse(JSON.stringify(memory)));
+  assert.deepStrictEqual(limits.check(spend(100), back, NOW + 3 * MIN).list, []);
+  // a little less (the limit raised, say) is not a new start; back under the first mark is
+  assert.deepStrictEqual(limits.check(spend(90), back, NOW + 4 * MIN).list, []);
+  assert.deepStrictEqual(limits.check(spend(96), back, NOW + 5 * MIN).list, []);
+  assert.deepStrictEqual(limits.check(spend(3), back, NOW + 6 * MIN).list, []);
+  assert.deepStrictEqual(limits.check(spend(81), back, NOW + 7 * MIN).list.length, 1);
+});
+
+test('a limit that gains or loses its reset time does not say the same mark again', () => {
+  const memory = limits.createMemory();
+  const open = { key: 'spend', label: 'Spend', percent: 85, resetsAt: null, asOf: NOW };
+  const dated = Object.assign({}, open, { resetsAt: NOW + HOUR });
+  assert.strictEqual(limits.check([open], memory, NOW).list.length, 1);
+  assert.deepStrictEqual(limits.check([dated], memory, NOW).list, []);
+  assert.deepStrictEqual(limits.check([open], memory, NOW).list, []);
+  assert.deepStrictEqual(limits.check([dated], memory, NOW).list, []);
 });

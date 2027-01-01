@@ -82,6 +82,10 @@
     return pace.runsOutAt ? 'amber' : '';
   }
 
+  // Codex's further limits, each some model's own, are keyed "<limit>:<window>"
+  // (lib/codex-usage.js); the plan's own have no colon.
+  const isFurther = (key) => String(key).includes(':');
+
   // Which of one agent's figures ([{ key, percent, resetsAt, windowMs }]) are
   // held by another: for each, the place in the list of the one that holds it,
   // or -1. A limit over a longer window that is reached holds those over
@@ -94,7 +98,7 @@
   function holders(list, now) {
     const all = list || [];
     const span = (b) => (b.windowMs > 0 ? b.windowMs : WINDOW_MS[b.key]) || 0;
-    const plain = (b) => Boolean(b) && b.key !== 'model' && b.key !== 'spend' && span(b) > 0;
+    const plain = (b) => Boolean(b) && !isFurther(b.key) && b.key !== 'model' && b.key !== 'spend' && span(b) > 0;
     return all.map((b, i) => {
       let by = -1;
       if (!plain(b)) return by;
@@ -110,7 +114,7 @@
   // The one of these figures ([{ percent, pace, held }]) that binds first. It
   // is what the lamp's ring shows. One at its limit comes before any that is
   // not; then the one that runs out soonest, of those that run out before
-  // they reset; then the fullest. One that is held by another (see holders)
+  // they reset; then the fullest, whatever its colour. One that is held by another (see holders)
   // gives way to every one that is not: it is the other that binds. How old a
   // figure is does not come into it: what is used of a window only grows
   // until it resets, so an old 71% still binds before a new 9%. Returns null
@@ -120,10 +124,9 @@
     // [how pressing, and among those as pressing, which first]
     const weigh = (r) => {
       if (r.held) return [-1, r.percent];
-      if (r.percent >= 100) return [3, 0];
-      const t = tone(r.percent, r.pace);
-      if (t && r.pace && r.pace.runsOutAt) return [2, -r.pace.runsOutAt];
-      return [t ? 1 : 0, r.percent];
+      if (r.percent >= 100) return [2, 0];
+      if (r.pace && r.pace.runsOutAt) return [1, -r.pace.runsOutAt];
+      return [0, r.percent];
     };
     let best = null;
     let most = null;
@@ -156,12 +159,34 @@
     return bar.label;
   }
 
+  // The names of one agent's limits, as they are shown. A further limit may
+  // have two windows, and both go by the model's name: where two would read
+  // alike, each is said with its window (its title, lib/codex-usage.js).
+  function limitNames(bars) {
+    const names = (bars || []).map(limitName);
+    return names.map((name, i) => {
+      const alike = names.indexOf(name) !== names.lastIndexOf(name);
+      return (alike && bars[i].title) || name;
+    });
+  }
+
+  // A limit as it is named in a sentence, where the panel's column of names is
+  // not there to say what "5 hours" are: "5-hour limit", "week", and one
+  // model's by the model, "Fable week". `lim` has its name as shown. A model's
+  // name keeps its capital wherever it stands.
+  function limitSpoken(lim) {
+    if (lim.key === 'model') return `${lim.label} week`;
+    if (lim.key === 'session' && lim.label === '5h') return '5-hour limit';
+    if (isFurther(lim.key)) return lim.name;
+    return `${lim.name.charAt(0).toLowerCase()}${lim.name.slice(1)}`;
+  }
+
   // Which limit the lamp's ring shows is the user's to choose (Settings, Plan
   // usage): AUTO, the one that binds first, or one limit by name, written
   // "<agent>:<key>" ("claude:weekly").
   const AUTO = 'auto';
   const choiceOf = (agent, key) => `${agent}:${key}`;
-  const isChoice = (v) => typeof v === 'string' && (v === AUTO || /^[a-z]{1,20}:[\w.-]{1,40}$/.test(v));
+  const isChoice = (v) => typeof v === 'string' && (v === AUTO || /^[a-z]{1,20}:[\w.:-]{1,48}$/.test(v));
 
   // What there is to choose from, for the settings page: [{ value, label }],
   // the one that binds first and then every limit of every agent followed.
@@ -175,6 +200,14 @@
     { key: 'session', label: '5h' },
     { key: 'weekly', label: 'Week' },
   ];
+  const WINDOW_SAID = { session: '5h', daily: 'Day', weekly: 'Week', monthly: 'Month', annual: 'Year' };
+  // what a chosen limit that has no figure is called, from its key alone
+  function lostName(key) {
+    if (key === 'model') return 'Week, one model';
+    if (!isFurther(key)) return key;
+    const [limit, window] = key.split(':');
+    return `${limit.replace(/[_-]+/g, ' ')}, ${WINDOW_SAID[window] || window}`;
+  }
   function choices({ agents = [], providers = [], chosen = AUTO } = {}) {
     const out = [{ value: AUTO, label: 'The limit that binds first' }];
     for (const agent of agents) {
@@ -186,12 +219,14 @@
         return i < 0 ? USUAL.length : i;
       };
       bars.sort((a, b) => rank(a) - rank(b));
-      for (const b of bars) out.push({ value: choiceOf(agent.id, b.key), label: `${agent.name}: ${limitName(b)}` });
+      const names = limitNames(bars);
+      bars.forEach((b, i) => out.push({ value: choiceOf(agent.id, b.key), label: `${agent.name}: ${names[i]}` }));
     }
     if (isChoice(chosen) && !out.some((c) => c.value === chosen)) {
-      const [id, key] = chosen.split(':');
+      // (a further limit's key has a colon of its own: the agent ends at the first)
+      const id = chosen.slice(0, chosen.indexOf(':'));
       const agent = agents.find((a) => a.id === id);
-      out.push({ value: chosen, label: `${agent ? agent.name : id}: ${key === 'model' ? 'Week, one model' : key} (no figures now)` });
+      out.push({ value: chosen, label: `${agent ? agent.name : id}: ${lostName(chosen.slice(id.length + 1))} (no figures now)` });
     }
     return out;
   }
@@ -205,5 +240,5 @@
     return (list || []).find((r) => r && choiceOf(r.provider, r.key) === choice) || null;
   }
 
-  return { WINDOW_MS, TOLERANCE, NEAR, AUTO, of, tone, holders, tightest, reddest, limitName, isChoice, choices, chosen };
+  return { WINDOW_MS, TOLERANCE, NEAR, AUTO, of, tone, holders, tightest, reddest, limitName, limitNames, limitSpoken, isChoice, choices, chosen };
 });

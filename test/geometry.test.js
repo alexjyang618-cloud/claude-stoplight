@@ -105,7 +105,9 @@ test('the opened lamp has a light for each session, all inside its ring and none
   assert.equal(px('#light-dot', 'r'), G.LIGHT_R);
   // (as small as it gets when it breathes is how it is drawn where nothing may move)
   assert.equal(px('.lamp-working #light-dot', 'r'), G.LIGHT_LOW_R);
-  assert.ok(css.includes(`50% { transform: scale(${(G.LIGHT_LOW_R / G.LIGHT_R).toFixed(3)}); }`));
+  assert.ok(css.includes(`50% { transform: scale(var(--low, ${(G.LIGHT_LOW_R / G.LIGHT_R).toFixed(3)})); }`));
+  // (a hollow light breathes less deeply: its line would thin away)
+  assert.ok(css.includes('--low: 0.82;'));
   for (let n = 1; n <= 30; n++) {
     const list = G.lights(n);
     assert.equal(list.length, Math.min(n, G.LIGHTS_MAX), `${n} sessions`);
@@ -254,4 +256,15 @@ test('a point is on the widget when it is on one of its parts, or near enough', 
   assert.ok(G.hit([panel, plate], 97, 80, 8)); // crossing from one to the other
   assert.ok(!G.hit([panel, plate], 40, 140, 8)); // but not all of what lies between
   assert.ok(!G.hit([], 10, 10, 8));
+});
+
+test('a hollow light has a line that is seen and a hole in it, however many lights there are', () => {
+  for (let n = 1; n <= G.LIGHTS_MAX; n++) {
+    for (const { r } of G.lights(n)) {
+      const line = G.hollow(r);
+      assert.ok(line >= 1.3, `${n} lights: a line of ${line}`);
+      // the line lies inside the light's edge, and what it leaves is the hole
+      assert.ok(r - line >= 0.85, `${n} lights: a hole of ${r - line} in ${r}`);
+    }
+  }
 });
