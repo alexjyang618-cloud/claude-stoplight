@@ -40,6 +40,7 @@ function session(now, o) {
       stopped: false,
       tool: null,
       subject: null,
+      full: null,
       toolSince: null,
       wait: null,
       agents: [],

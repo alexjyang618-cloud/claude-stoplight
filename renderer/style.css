@@ -907,7 +907,7 @@ td {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-/* all of what is being asked for, as it is */
+/* all of what is being asked for, or is running, as it is */
 #plate .whole {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -916,7 +916,7 @@ td {
 #plate .note + .whole {
   margin-top: 6px;
 }
-/* the start of what was asked and what was said, and more of a call than that */
+/* the start of what was asked and what was said */
 #plate .full,
 #plate .two {
   display: -webkit-box;
@@ -924,9 +924,6 @@ td {
   -webkit-line-clamp: 4;
   overflow: hidden;
   overflow-wrap: anywhere;
-}
-#plate .long {
-  -webkit-line-clamp: 6;
 }
 #plate .two {
   -webkit-line-clamp: 2;

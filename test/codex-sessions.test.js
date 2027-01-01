@@ -61,6 +61,27 @@ test('a turn is followed from its start to its end, with what it is doing on the
   assert.equal(p.f.endedAt, T + 2 * MIN);
 });
 
+test('the call it is on is there in full, and timed until its result, not until it is allowed', () => {
+  const p = player();
+  const long = `npm publish ${'x'.repeat(300)} --tag next`;
+  p.take(meta());
+  p.take(start(T));
+  p.take(call(T + SEC, 'c1', 'Shell', `${long.slice(0, 199)}\u2026`, { full: long }));
+  assert.deepEqual([p.view().full, p.view().toolSince], [long, T + SEC]);
+  const got = codex.asked(p.f, { tool_name: 'Bash', tool_input: { command: long } });
+  p.s = sessions.onEvent(p.s, got.event[0], got.event[1], T + 2 * SEC, 'q1').session;
+  // allowed, it is only now running
+  p.apply([codex.answered(p.f)], T + 20 * SEC);
+  assert.deepEqual([p.s.state, p.view().full, p.view().toolSince], ['working', long, T + SEC]);
+  p.take(result(T + 60 * SEC, 'c1'));
+  assert.deepEqual([p.view().full, p.view().toolSince, p.view().tool], [null, null, 'Shell']);
+  // one with nothing more to read of it
+  p.take(call(T + 61 * SEC, 'c2', 'Plan', null));
+  assert.deepEqual([p.view().full, p.view().toolSince], [null, T + 61 * SEC]);
+  p.take(result(T + 62 * SEC, 'c2'));
+  assert.equal(p.view().toolSince, null);
+});
+
 test('a turn that fails says why, and one cut short is neither finished nor failed', () => {
   const p = player();
   p.take(meta());

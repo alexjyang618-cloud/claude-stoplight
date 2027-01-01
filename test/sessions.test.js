@@ -592,6 +592,53 @@ test('when the tool call it is on began', () => {
   }
 });
 
+test('the call it is on is there in full beside its line, and nowhere on disk', () => {
+  const p = play();
+  const long = `echo one\n${'x'.repeat(600)} the end`;
+  p.at(0, 'UserPromptSubmit');
+  p.at(1, 'PreToolUse', bash(long));
+  assert.deepEqual([p.view().subject.length, p.view().full], [200, long]);
+  assert.ok(!JSON.stringify(S.serialize(p.s)).includes('echo one'));
+  p.at(2, 'PreToolUse', { tool_name: 'Read', tool_input: { file_path: 'C:\\dev\\api-server\\main.js' } });
+  assert.deepEqual([p.view().subject, p.view().full], ['main.js', 'C:\\dev\\api-server\\main.js']);
+  // there is an end to it, and it says when it has been reached
+  p.at(3, 'PreToolUse', bash('y'.repeat(9000)));
+  assert.deepEqual([p.view().full.length, p.view().full.endsWith('y\u2026')], [4000, true]);
+  p.at(4, 'PreToolUse', { tool_name: 'Odd' });
+  assert.equal(p.view().full, null);
+});
+
+test('a call that has ended is no longer timed, and its line stands until the next', () => {
+  for (const event of ['PostToolUse', 'PostToolUseFailure', 'PermissionDenied']) {
+    const p = play();
+    p.at(0, 'UserPromptSubmit');
+    p.at(1, 'PreToolUse', bash('npm test'));
+    // another that was made alongside has ended: this one goes on
+    p.at(5, event, bash('npm run lint'));
+    p.at(5, event, { tool_name: 'Read' });
+    assert.deepEqual([event, p.view().toolSince, p.view().full], [event, T0 + SEC, 'npm test']);
+    p.at(60, event, bash('npm test'));
+    assert.deepEqual([event, p.view().toolSince, p.view().full, p.view().tool, p.view().subject], [event, null, null, 'Bash', 'npm test']);
+    p.at(70, 'PreToolUse', bash('npm test'));
+    assert.equal(p.view().toolSince, T0 + 70 * SEC);
+    // one that does not say which it was is taken for the one of its tool
+    p.at(80, event, { tool_name: 'Bash' });
+    assert.equal(p.view().toolSince, null);
+    // a subagent's is its own
+    p.at(90, 'PreToolUse', bash('npm test'));
+    p.at(90, 'PreToolUse', agent('a1', bash('npm test')));
+    p.at(95, event, agent('a1', bash('npm test')));
+    assert.deepEqual([p.view().toolSince, p.view().agents[0].toolSince, p.view().agents[0].subject], [T0 + 90 * SEC, null, 'npm test']);
+  }
+  // asked about first, and run while another is asked about: it is over all the same
+  const p = play();
+  p.at(0, 'UserPromptSubmit');
+  p.s = asked(p.s, 1, bash('npm publish'), 'q1');
+  p.at(4, 'PreToolUse', bash('npm test'));
+  p.at(9, 'PostToolUse', bash('npm test'));
+  assert.deepEqual([p.lamp(), p.view().toolSince], ['permission', null]);
+});
+
 test("the permission mode is the main conversation's, as last heard", () => {
   const p = play();
   p.at(0, 'SessionStart', { source: 'startup' });
