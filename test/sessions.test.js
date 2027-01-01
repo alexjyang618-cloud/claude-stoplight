@@ -1015,6 +1015,16 @@ test('that a session is a run in a script is kept over a restart', () => {
   assert.ok(!S.restore(JSON.parse(JSON.stringify(S.serialize(S.blank(T0)))), T0).script);
 });
 
+test("that a session is known only from Claude Code's list is kept over a restart, until it is heard from", () => {
+  const over = (s, at) => S.restore(JSON.parse(JSON.stringify(S.serialize(s))), at);
+  const back = over(Object.assign(S.blank(T0), { registryOnly: true, cwd: 'C:\\dev\\api' }), T0 + MIN);
+  assert.equal(back.registryOnly, true);
+  const heard = S.onEvent(back, 'UserPromptSubmit', { prompt: 'go' }, T0 + 2 * MIN).session;
+  assert.equal(over(heard, T0 + 3 * MIN).registryOnly, false);
+  // (a file from before it was kept says nothing of it)
+  assert.equal(S.restore({ state: 'ready', since: T0, lastEvent: T0 }, T0 + MIN).registryOnly, false);
+});
+
 test('the model and the room there is are kept over a restart, and how full it was is read afresh', () => {
   const s = Object.assign(S.blank(T0), { context: { model: 'Opus 5.6', percent: 41, tokens: 82000, size: 200000, exact: true } });
   const back = () => S.restore(JSON.parse(JSON.stringify(S.serialize(s))), T0).context;

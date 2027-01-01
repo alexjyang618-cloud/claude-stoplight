@@ -1,6 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const ended = require('../lib/ended');
+const sessions = require('../lib/sessions');
 
 const SEC = 1000;
 const NOW = Date.UTC(2026, 11, 31, 12);
@@ -50,4 +51,7 @@ test('one noted before stays in the list when all that was seen of it since is i
   assert.deepEqual(after.map((e) => [e.id, e.label, e.at]), [['a', 'api', NOW + 5], ['b', 'b', NOW + 1]]);
   // one that never was noted is still not
   assert.deepEqual(ids(ended.note(list, 'c', found, 'c', NOW + 5, 12)), ['b', 'a']);
+  // and the widget having been restarted meanwhile makes it no more than that
+  const back = sessions.restore(JSON.parse(JSON.stringify(sessions.serialize(Object.assign(sessions.blank(NOW), found)))), NOW + 3);
+  assert.deepEqual(ids(ended.note(list, 'a', back, 'other', NOW + 5, 12)), ['a', 'b']);
 });
