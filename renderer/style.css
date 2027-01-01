@@ -1208,6 +1208,13 @@ td {
   #timer rect {
     forced-color-adjust: none;
   }
+  /* (And the housing that has turned red: it has no outline then, and its
+     light is in its own ink, so with the theme's ground in place of the red
+     there was nothing of it but its words. It keeps its red, and the ink
+     that is written on that.) */
+  .urgent #rest {
+    forced-color-adjust: none;
+  }
   .prov.hot,
   #foot.hot,
   .row.hot {

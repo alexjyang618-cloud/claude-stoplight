@@ -438,6 +438,12 @@ test('the one light is changed for the lights at once, opening and shutting, so 
   assert.match(css, /\.light,\s*\.join \{/);
 });
 
+test('in a contrast theme the housing that has turned red keeps its red: it has no outline then, and nothing else to be seen by', () => {
+  const contrast = css.slice(css.indexOf('@media (forced-colors: active)'), css.indexOf('@media (prefers-reduced-motion: reduce)'));
+  assert.match(contrast, /\n\s*\.urgent #rest \{\s*forced-color-adjust: none;\s*\}/);
+  assert.match(css, /\.urgent #rest::after \{\s*content: none;\s*\}/);
+});
+
 test('the one light is held while the panel is open, where it is not seen, and does not breathe there', () => {
   const held = /(?:^|\n)\.open #light-dot \{([^}]*)\}/.exec(css);
   assert.match(held ? held[1] : '', /animation-play-state: paused;/);
