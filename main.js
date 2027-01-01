@@ -22,6 +22,7 @@ const activityLib = require('./lib/activity');
 const dismissLib = require('./lib/dismiss');
 const endedLib = require('./lib/ended');
 const savedLib = require('./lib/saved');
+const placeLib = require('./lib/place');
 const statusline = require('./lib/statusline');
 const renewal = require('./lib/renew');
 const hooksLib = require('./lib/hooks');
@@ -2515,100 +2516,22 @@ function showOnTray(lamp) {
 // set to auto-hide, resized, moved...).
 let corner = 'br';
 
-// the lamp's centre, from the window's top-left
-function lampOffset(c) {
-  const { width, height } = winSize();
-  const inset = Math.round(G.LAMP_INSET * scale());
-  return { x: c[1] === 'l' ? inset : width - inset, y: c[0] === 't' ? inset : height - inset };
-}
-
-function windowAt(lamp, c) {
-  const o = lampOffset(c);
-  return { x: Math.round(lamp.x - o.x), y: Math.round(lamp.y - o.y) };
-}
-
-function lampAt(pos, c) {
-  const o = lampOffset(c);
-  return { x: pos.x + o.x, y: pos.y + o.y };
-}
+// The window as it is at the size set, for lib/place.js, which works out where
+// it goes.
+const frame = () => Object.assign(winSize(), { inset: Math.round(G.LAMP_INSET * scale()) });
 
 function workAreaAt(point) {
   return screen.getDisplayNearestPoint({ x: Math.round(point.x), y: Math.round(point.y) }).workArea;
 }
 
-// Which quarter of its display the lamp is in. A docked edge decides its own
-// axis, so a window against the right edge always opens to the left.
-function cornerFor(lamp, dock) {
-  const a = workAreaAt(lamp);
-  const d = dock || {};
-  const v = Boolean(d.top) !== Boolean(d.bottom) ? (d.top ? 't' : 'b') : lamp.y < a.y + a.height / 2 ? 't' : 'b';
-  const h = Boolean(d.left) !== Boolean(d.right) ? (d.left ? 'l' : 'r') : lamp.x < a.x + a.width / 2 ? 'l' : 'r';
-  return v + h;
-}
-
-// keep the whole window inside a work area
-function clampTo(a, p, c) {
-  const { width, height } = winSize();
-  // (on a display smaller than the window, the lamp's corner is the one kept)
-  const fit = (v, from, room, size, far) => (size > room ? (far ? from + room - size : from) : Math.min(Math.max(v, from), from + room - size));
-  return {
-    x: Math.round(fit(p.x, a.x, a.width, width, c[1] === 'r')),
-    y: Math.round(fit(p.y, a.y, a.height, height, c[0] === 'b')),
-  };
-}
-
-// Which work-area edges a rectangle touches.
-function dockOf(a, r, tol) {
-  return {
-    left: Math.abs(r.x - a.x) <= tol,
-    right: Math.abs(r.x + r.width - (a.x + a.width)) <= tol,
-    top: Math.abs(r.y - a.y) <= tol,
-    bottom: Math.abs(r.y + r.height - (a.y + a.height)) <= tol,
-  };
-}
-
-// Which edges the window is docked to. Only the two beside the lamp count:
-// on a small display the window's far edge can reach the opposite side of
-// the work area, and a dock recorded there would carry the lamp across the
-// screen the next time the window is placed.
-function dockFor(a, p, tol, c) {
-  return lampSide(dockOf(a, Object.assign({ x: p.x, y: p.y }, winSize()), tol), c);
-}
-
-function lampSide(dock, c) {
-  return {
-    left: Boolean(dock.left) && c[1] === 'l',
-    right: Boolean(dock.right) && c[1] === 'r',
-    top: Boolean(dock.top) && c[0] === 't',
-    bottom: Boolean(dock.bottom) && c[0] === 'b',
-  };
-}
-
-// Snap the docked edges to the work area, then clamp.
-function applyDock(a, p, dock, c) {
-  const { width, height } = winSize();
-  let { x, y } = p;
-  if (dock) {
-    if (dock.left) x = a.x;
-    if (dock.right) x = a.x + a.width - width;
-    if (dock.top) y = a.y;
-    if (dock.bottom) y = a.y + a.height - height;
-  }
-  return clampTo(a, { x, y }, c);
-}
-
 // Where the window goes for a lamp at this point.
-function place(lamp, dock) {
-  const a = workAreaAt(lamp);
-  const c = cornerFor(lamp, dock);
-  return { pos: applyDock(a, windowAt(lamp, c), dock, c), corner: c };
-}
+const place = (lamp, dock) => placeLib.place(frame(), workAreaAt(lamp), lamp, dock);
 
 function defaultLamp() {
   const a = screen.getPrimaryDisplay().workArea;
   const { width, height } = winSize();
   config.dock = { left: false, right: true, top: false, bottom: true };
-  return lampAt({ x: a.x + a.width - width, y: a.y + a.height - height }, 'br');
+  return placeLib.lampAt(frame(), { x: a.x + a.width - width, y: a.y + a.height - height }, 'br');
 }
 
 // Versions up to 1.3 stored config.x/y: the top-left of a 264 x 124 widget
@@ -2622,14 +2545,14 @@ function migrateLamp() {
   const centre = { x: old.x + old.width / 2, y: old.y + old.height / 2 };
   // a position saved before docking existed: a widget left near an edge was
   // meant to sit on it (typically on top of a taskbar that has since been hidden)
-  if (!config.dock) config.dock = dockOf(workAreaAt(centre), old, DOCK_MIGRATE_TOL);
-  const c = cornerFor(centre, config.dock);
-  config.dock = lampSide(config.dock, c);
+  if (!config.dock) config.dock = placeLib.dockOf(workAreaAt(centre), old, DOCK_MIGRATE_TOL);
+  const c = placeLib.cornerFor(workAreaAt(centre), centre, config.dock);
+  config.dock = placeLib.lampSide(config.dock, c);
   const { width, height } = winSize();
   const pos = { x: c[1] === 'l' ? old.x : old.x + old.width - width, y: c[0] === 't' ? old.y : old.y + old.height - height };
   delete config.x;
   delete config.y;
-  return lampAt(pos, c);
+  return placeLib.lampAt(frame(), pos, c);
 }
 
 // The window's position from config; sets `corner` to match.
@@ -2680,16 +2603,13 @@ function replaceWindow() {
 let dragged = null;
 function settleWindow() {
   if (!win || win.isDestroyed()) return;
-  const lamp = lampAt(dragged || win.getBounds(), corner);
+  const lamp = placeLib.lampAt(frame(), dragged || win.getBounds(), corner);
   dragged = null;
-  const a = workAreaAt(lamp);
-  corner = cornerFor(lamp, null);
-  const pos = clampTo(a, windowAt(lamp, corner), corner);
-  config.lamp = lampAt(pos, corner);
-  config.corner = corner;
-  config.dock = dockFor(a, pos, DOCK_TOL, corner);
+  const to = placeLib.settle(frame(), workAreaAt(lamp), lamp, DOCK_TOL);
+  corner = to.corner;
+  Object.assign(config, { lamp: to.lamp, corner, dock: to.dock });
   saveConfig();
-  moveWindow(pos);
+  moveWindow(to.pos);
   sendConfigToWidget();
 }
 
@@ -2715,7 +2635,7 @@ function applyWidgetSize() {
   const p = place(config.lamp, config.dock);
   corner = p.corner;
   if (savedLib.onDisplay(config.lamp, screen.getAllDisplays().map((d) => d.bounds))) {
-    config.lamp = lampAt(p.pos, corner);
+    config.lamp = placeLib.lampAt(frame(), p.pos, corner);
     config.corner = corner;
     saveConfig();
   }
