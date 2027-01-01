@@ -829,7 +829,7 @@ function codexTook(t, out, rec, { replay }) {
   const now = Date.now();
   const at = Math.min(rec.at || now, now);
   if (out.limits) takeCodexLimits(out.limits, at);
-  const id = codexLib.sessionOf(t.f);
+  const id = t.session;
   const own = codexLib.isSession(t.f);
   // (one remembered from before the widget was last shut: what its own history
   // says over again is not news of it. codexFound puts it back.)
@@ -894,7 +894,7 @@ function codexFound(t) {
 // Its lock has been let go of: the session is over, or (a subagent) its work is.
 function codexGone(t) {
   if (codexLib.isAgent(t.f)) {
-    if (t.f.turn) applyCodex(codexLib.sessionOf(t.f), 'SubagentStop', { agent_id: t.thread, agent_type: 'agent' }, Date.now(), null, false);
+    if (t.f.turn) applyCodex(t.session, 'SubagentStop', { agent_id: t.thread, agent_type: 'agent' }, Date.now(), null, false);
     return;
   }
   dropCodex(t.thread, 'its lock was let go of');
@@ -1060,7 +1060,7 @@ async function codexHook(event, payload, res) {
     }
     const got = codexLib.asked(t.f, payload);
     if (got.skip) return nothing();
-    const session = codexLib.sessionOf(t.f);
+    const session = t.session;
     const now = Date.now();
     if (got.review) {
       // Codex's own reviewer answers most of these in seconds
@@ -1156,11 +1156,11 @@ function watchCodexWaits() {
     }
     let procs = null;
     for (const t of waiting) {
-      const id = codexLib.sessionOf(t.f);
+      const id = t.session;
       const s = sessions.get(id);
       const w = t.f.awaited;
       if (!s || !s.pid) continue;
-      const others = codexWatch.threads().some((o) => o !== t && o.f.turn && codexLib.sessionOf(o.f) !== id && (sessions.get(codexLib.sessionOf(o.f)) || {}).pid === s.pid);
+      const others = codexWatch.threads().some((o) => o !== t && o.f.turn && o.session !== id && (sessions.get(o.session) || {}).pid === s.pid);
       if (others) continue;
       try {
         procs = procs || desk.processes();

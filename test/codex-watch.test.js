@@ -10,6 +10,7 @@ const NOW = Date.parse('2026-12-30T12:00:00Z');
 const A = '01a27ae5-b097-77c3-a984-549bb0ce2cd2';
 const B = '01a2cb01-dba0-7270-a274-39577580c04e';
 const C = '01a2cb01-dba0-7270-a274-000000000003';
+const D = '01a2cb02-dba0-7270-a274-000000000004'; // (begun after B, as its id says)
 
 const iso = (ms) => new Date(ms).toISOString();
 const line = (at, type, payload) => `${JSON.stringify({ timestamp: iso(at), type, payload })}\n`;
@@ -166,6 +167,33 @@ test("a subagent's thread is followed for its parent, and Codex's own helpers ar
   await h.w.poll();
   assert.deepEqual(h.take(), [['took', B, 'end', false, 'SubagentStop']]);
   assert.deepEqual(h.w.agents(A), []);
+});
+
+const spawned = (parent, more) => Object.assign({ source: { subagent: { thread_spawn: { parent_thread_id: parent } } }, thread_source: 'subagent' }, more);
+
+test("a subagent's own subagent belongs to the session at the top, and holds its turn open", async () => {
+  const h = home();
+  h.write(A, meta(A) + started(NOW));
+  h.write(B, meta(B, spawned(A, { session_id: A })) + started(NOW + 1000, 's1') + complete(NOW + 2000, 's1'));
+  h.write(D, meta(D, spawned(B, { session_id: A })) + started(NOW + 1500, 'l1'));
+  for (const id of [A, B, D]) h.lock(id);
+  await h.w.sync();
+  assert.deepEqual(h.w.threads().map((t) => [t.thread, t.session]), [[A, A], [B, A], [D, A]]);
+  assert.deepEqual(h.w.agents(A).map((t) => t.thread), [D]);
+  assert.deepEqual(h.w.agents(B), []);
+
+  // a file that names only its parent: the top is found by way of that one,
+  // and is not forgotten when it has closed
+  const g = home();
+  g.write(A, meta(A) + started(NOW));
+  g.write(B, meta(B, spawned(A, { session_id: undefined })) + started(NOW + 1000, 's1'));
+  g.write(D, meta(D, spawned(B, { session_id: undefined })) + started(NOW + 1500, 'l1'));
+  for (const id of [A, B, D]) g.lock(id);
+  await g.w.sync();
+  assert.equal(g.w.thread(D).session, A);
+  g.lock(B, false);
+  await g.w.sync();
+  assert.deepEqual(g.w.agents(A).map((t) => t.thread), [D]);
 });
 
 test('a thread whose file is not there yet is found at a later look, and one written anew is read again', async () => {

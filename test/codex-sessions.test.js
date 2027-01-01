@@ -206,6 +206,15 @@ test('a subagent\'s file is its parent\'s subagent, and Codex\'s own helpers are
   assert.equal(v.agents.length, 0);
   assert.equal(parent.s.state, 'working');
 
+  // one that it launches in turn is the same session's, and not its own
+  const leaf = codex.follower('thread-10');
+  codex.take(leaf, meta({ id: 'thread-10', session: 'thread-1', source: 'subagent', sub: { parent: 'thread-9', kind: 'spawn', role: null, name: null } }));
+  assert.equal(codex.sessionOf(leaf), 'thread-1');
+  // (an older file says only who launched it)
+  const older = codex.follower('thread-11');
+  codex.take(older, meta({ id: 'thread-11', session: 'thread-11', source: 'subagent', sub: { parent: 'thread-9', kind: 'spawn', role: null, name: null } }));
+  assert.equal(codex.sessionOf(older), 'thread-9');
+
   const helper = codex.follower('thread-8');
   codex.take(helper, meta({ id: 'thread-8', session: 'thread-1', source: 'subagent', sub: { parent: 'thread-1', kind: 'guardian', role: null, name: null } }));
   assert.equal(codex.isAgent(helper), false);
