@@ -3140,7 +3140,11 @@ async function sendToPhone(what, address = config.pushUrl) {
   const timer = setTimeout(() => ctl.abort(), PUSH_TIMEOUT_MS);
   try {
     const res = await fetch(req.url, Object.assign({ signal: ctl.signal }, req.options));
-    if (res.ok) return null;
+    if (res.ok && (!res.redirected || pushLib.isReceipt(await res.text(), req))) return null;
+    if (res.ok) {
+      livenessLog('phone: not sent (the server passed it on to another address, and it was lost on the way)');
+      return `It was passed on to ${new URL(res.url).origin} and lost on the way. Try the address there.`;
+    }
     livenessLog(`phone: the server answered ${res.status}`);
     return `The server answered ${res.status}.`;
   } catch (err) {
