@@ -1830,7 +1830,9 @@ window.telltale.onUsage((u) => {
 });
 window.telltale.onActivity((a) => {
   activity = a || { ready: false, windows: [] };
-  render();
+  // (Only the plates over an agent's usage and over the lamp say anything of
+  // it. One of those that is up is drawn again; nothing else has changed.)
+  if (shown && !shown.id) renderPlate(Date.now());
 });
 window.telltale.onConfig((c) => {
   cfg = Object.assign({}, cfg, c);
