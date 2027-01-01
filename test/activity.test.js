@@ -409,6 +409,23 @@ test('with no session to be told of, no reply is gone through', async (t) => {
   assert.ok(books.walks() > 0);
 });
 
+test('with one agent on the books, its figures are the whole, added up once', async (t) => {
+  const dir = scratch(t);
+  put(dir, 'claude/p/a.jsonl', [by('1', 'claude-opus-5-6', 100, { extra: { cwd: 'C:\\dev\\alpha' } }), by('2', 'claude-haiku-5-5', 7, { ago: 3 * DAY })]);
+  const one = (await read(path.join(dir, 'claude'))).files;
+  const books = watched(one);
+  const { asOf, ready, providers, ...whole } = sum(books.state);
+  assert.deepEqual(Object.keys(providers), ['claude']);
+  assert.deepEqual(whole, providers.claude);
+  assert.equal(whole.windows[1].tokens, 107);
+  const alone = books.walks();
+  // (beside another agent's, they are added up again for the two together)
+  put(dir, `codex/${rollout('th-a')}`, [meta('th-a'), used('r1', 'th-a', [1, 0, 0, 0])]);
+  const both = watched({ ...one, ...(await readCodex(path.join(dir, 'codex'))).files });
+  assert.equal(sum(both.state).windows[1].tokens, 108);
+  assert.equal(both.walks(), 4 * alone);
+});
+
 test('saved books of the new shape are taken back, and malformed ones are not', async (t) => {
   const root = scratch(t);
   const file = put(root, 'p/a.jsonl', [by('1', 'claude-opus-5-6', 5, { extra: { cwd: 'C:\\dev\\alpha' } })]);
