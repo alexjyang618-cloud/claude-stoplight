@@ -17,6 +17,7 @@ const { shortcutOf } = require('./lib/shortcut');
 const windowsLib = require('./lib/windows');
 const desk = windowsLib.open(); // the desktop's windows and processes
 const usageLib = require('./lib/usage');
+const updateLib = require('./lib/update');
 const activityLib = require('./lib/activity');
 const dismissLib = require('./lib/dismiss');
 const endedLib = require('./lib/ended');
@@ -2832,8 +2833,7 @@ async function settingsAction(name) {
     case 'check-updates':
       return { note: await checkForUpdatesQuietly() };
     case 'install-update':
-      if (updateReady && updater) installUpdate();
-      return { note: updateReady ? '' : 'There is no update waiting.' };
+      return { note: updateReady ? installUpdate(false) : 'There is no update waiting.' };
     case 'open-data':
       shell.openPath(DATA_DIR);
       return {};
@@ -3903,12 +3903,20 @@ async function checkForUpdatesQuietly() {
   }
 }
 
-function installUpdate() {
-  if (!updater || !updateReady) return;
+// Returns a sentence saying why it was not installed, or '' when it is being;
+// `interactive` says so in a dialog as well. It is still installed when the app
+// next quits (autoInstallOnAppQuit).
+function installUpdate(interactive) {
+  if (!updater || !updateReady) return '';
   // (nothing is said here of quitting. The updater quits by app.quit(), which
   // says so, in before-quit, ahead of closing any window; and one that cannot
   // run the installer does not quit at all)
-  updater.quitAndInstall();
+  const why = updateLib.install(updater);
+  if (!why) return '';
+  livenessLog(`update: ${updateReady} was not installed (${why})`);
+  const again = `${NAME} tries again the next time it quits.`;
+  if (interactive) dialog.showMessageBox({ type: 'error', title: NAME, message: `Version ${updateReady} could not be installed.`, detail: `${why}\n\n${again}` });
+  return `It could not be installed (${why}). ${again}`;
 }
 
 // ---------------------------------------------------------------- autostart/menu
@@ -4172,7 +4180,7 @@ function buildMenu() {
     ...(agentOn('codex') ? [{ label: codexHookInstalled() ? 'Remove the Codex hook' : 'Install the Codex hook', click: () => fromMenu(toggleCodexHook) }] : []),
     { type: 'separator' },
     updateReady
-      ? { label: `Restart to install v${updateReady}`, click: installUpdate }
+      ? { label: `Restart to install v${updateReady}`, click: () => installUpdate(true) }
       : { label: 'Check for updates…', click: checkForUpdatesManually },
     { label: 'Quit', click: () => app.quit() },
   ]);
