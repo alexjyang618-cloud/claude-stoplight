@@ -1173,6 +1173,10 @@ function reconcileCodex() {
     if (!hereCodex(s) || codexWatch.thread(id) || Math.abs(now - s.lastEvent) < CODEX_GRACE_MS) continue;
     dropCodex(id, 'no thread of it is open');
   }
+  // (a thread given another name while it sits idle starts nothing and ends
+  // nothing: the list of names is looked at here too, which is one look at
+  // its date unless it has changed)
+  if ([...sessions.values(), ...removed.values()].some(hereCodex)) refreshCodexNames();
   // (every thread that is open has had its file read by now)
   if (!looked.codex) {
     looked.codex = true;
