@@ -1,6 +1,6 @@
 # Telltale
 
-A lamp in the corner of your Windows desktop that shows what your coding agents are doing, so you can tab away without losing time. It follows **Claude Code** and **Codex**: both at once, or whichever of them you use.
+A lamp in the corner of your Windows desktop that shows what your coding agents are doing, so you can tab away without losing time. It follows **Claude Code** and **Codex**: both at once, or whichever of them you use, on this computer and [in the cloud](#cloud-sessions).
 
 | Lamp | Meaning |
 |---|---|
@@ -44,6 +44,7 @@ Telltale follows whichever of the two is on this computer, and both when both ar
 |---|---|---|
 | Sessions in a terminal | Yes | Yes |
 | Sessions in the desktop app | Yes, those that run on this computer | Yes, those that run on this computer |
+| Sessions in the cloud | Yes: see [Cloud sessions](#cloud-sessions) | If you turn it on: it takes Codex's sign-in |
 | Runs in a script | `claude -p`: shown, never held for an answer | `codex exec`: shown, never held for an answer |
 | How it is followed | Hooks in its settings | Its own session files; one hook, for permission prompts |
 | Allow and deny from the panel | Yes, for as long as the prompt is up | Yes, for the first 20 seconds, while you are away from its window |
@@ -86,7 +87,36 @@ It is on by default. **Settings → Sessions → Allow and deny from the panel**
 - **A long wait**: after five minutes the lamp's housing turns red and the light blinks.
 - **Out of the way of a film or a game**, if you want: with **Settings → Widget → Hide over full-screen apps** on, the widget is hidden while a full-screen window is in front on its display. A panel you opened yourself, from the tray or by the shortcut, is not hidden; one left open by the pointer resting on it is. It comes back when that window goes, or at once when an agent needs you.
 
-**Not shown: cloud sessions.** They run on another computer, which reads none of the settings or files on yours.
+## Cloud sessions
+
+A session that runs on its maker's servers tells this computer nothing: it runs none of your hooks and writes none of the files Telltale reads. That is Claude Code on the web (a session started at claude.ai/code, on your phone, in the Claude app's cloud, or sent there with `claude --cloud`) and a Codex Cloud thread. The only one who knows of such a session is the service, so the service is asked for the list of them, and each is a row on the panel like any other: working, waiting on you, finished.
+
+- **What a row has**: the session's title, and what it is doing or asking, where the service says. Its plate has the repository and the branch it works in.
+- **A click opens its page** in your browser, which is where it is read and answered. There is nothing to allow or deny from the panel.
+- **The lamp and the notifications** take it as any session: red while it waits on you, a notification once it has waited a while, another when a long turn finishes. What was already so when Telltale started, or after hours without an answer from the service, is shown as it stands and is not announced as news.
+- **How long it is listed**: for as long as it works, and otherwise for twelve hours after anything last happened in it (the services go on listing a session for weeks). **Hide** takes one off sooner, and it is back when it is at work again or asks you something.
+- **Not listed**: a session that runs on a computer of yours and is only steered from elsewhere (Remote Control), which the computer it runs on shows; the runs of a scheduled task; and sessions you have archived.
+
+**How seldom the services are asked.** Neither says how often it may be asked, and the usage service has shown how strict an unpublished limit can be. So the list is asked for as if it had a strict one:
+
+- **One request** answers for every session. There is never a request for one session, nor for a second page.
+- **By the clock**: every 3 minutes while a cloud session is working; every 10 while one waits on you or has finished and is still listed; every 30 when there is none, which is how one started somewhere else comes to be noticed at all.
+- **On a look**: when the panel is opened and the list is more than 2 minutes old; when the widget starts or the computer wakes and it is more than 5.
+- **After you have gone to one**, for ten minutes it is asked as often as if it were working, since what you do there is what changes it.
+- **Never twice within a minute**, whatever asks. What is owed is kept on disk, so a restart is no way round it.
+- **A refusal is waited out.** Told it asks too often, the widget waits as long as the service says, or 10 minutes, doubling up to 2 hours; and for a day after, it asks half as often. A sign-in that is refused is tried again when it changes, or half an hour later; *not allowed* after 6 hours; an address that no longer answers, after a day. A dropped connection after 2 minutes, doubling up to 30.
+
+That comes to about 20 requests an hour while a cloud session works and 2 an hour when none does. When the list cannot be had (signed out, offline, refused), nothing is reported as an error: the rows stay as they were last known, and after an hour a session last seen working is no longer said to be.
+
+**Claude Code's are shown by default.** Anthropic is asked (`api.anthropic.com/v1/code/sessions`, the list Claude Code itself reads for `--teleport`) with the Claude Code sign-in from `.credentials.json`, the one the usage figures are asked for with. When that has lapsed while a cloud session is working or waiting, Claude Code renews it as it does for the figures. **Settings → Agents → Show its cloud sessions** turns it off.
+
+**Codex's are off until you turn them on**, because they cannot be had the way everything else of Codex's is. Codex on this computer has no way to list them (its `codex cloud` command went in 0.175, and its app-server knows only the threads that are here), so the list is asked of the service Codex's own cloud mode reads (`codex-cloud-backend.chatgpt.com/v1/threads`), and that wants Codex's sign-in. With the setting on, the access token is read from `%USERPROFILE%\.codex\auth.json` at the moment of each request, held for as long as the request takes, sent to that one host, and never written down or renewed: Codex renews it when it runs, and if it has not run for ten days or so the rows wait until it does. With the setting off, that file is never read. Three things are not as with Claude's:
+
+- The service says only whether a thread is at work, waiting on you, or neither. So a thread is called finished only when Telltale saw it working before, and a failed turn reads as a finished one.
+- A thread with no name goes by what it was first asked, or by its folder.
+- A click opens the page of ChatGPT's that hands the thread to the Codex app.
+
+Both lists come from services their makers have not documented. If one changes, its rows stop being brought up to date, and nothing else is affected.
 
 ## Plan usage
 
@@ -172,7 +202,7 @@ The one thing the files do not say in time is that Codex is waiting for your per
 
 ### Both
 
-The widget listens, tracks each session's state, and draws the lamp. At rest it does next to nothing: while the panel is shut the only thing that moves is the light in the lamp, which breathes while an agent is working. It takes events only from local programs like curl: a request that carries a browser's `Origin` header, or is addressed to any host but `127.0.0.1` or `localhost`, is refused, so a web page can't feed it fake sessions. It stores its own data in `%USERPROFILE%\.telltale\`. Apart from looking for its own updates, it sends nothing anywhere, with two exceptions that are yours to turn off: Anthropic's usage service is asked for the figures only it has (see below), and notifications go to your phone if you have given an address for that.
+The widget listens, tracks each session's state, and draws the lamp. At rest it does next to nothing: while the panel is shut the only thing that moves is the light in the lamp, which breathes while an agent is working. It takes events only from local programs like curl: a request that carries a browser's `Origin` header, or is addressed to any host but `127.0.0.1` or `localhost`, is refused, so a web page can't feed it fake sessions. It stores its own data in `%USERPROFILE%\.telltale\`. Apart from looking for its own updates, it sends nothing anywhere, with three exceptions that are yours to turn off: Anthropic's usage service is asked for the figures only it has (see below), each agent's service is asked for your [cloud sessions](#cloud-sessions) (Codex's only if you turn that on), and notifications go to your phone if you have given an address for that.
 
 ## Where the usage figures come from
 
@@ -210,7 +240,7 @@ claude -p /usage --setting-sources local --strict-mcp-config --no-session-persis
 
 **Its session files.** With every reply, Codex writes down the limits the service has just told it. While Codex is in use the figures are current for the reading.
 
-**Codex itself**, when what the files say has grown old. Codex has a small server built in for the programs that drive it (`codex app-server`), and it answers the question in under a second with Codex's own sign-in, which Telltale never sees: `%USERPROFILE%\.codex\auth.json` is looked for, to know whether Codex is signed in, and never read. It is asked when the widget starts or the panel is opened and the figures are more than five minutes old. While a Codex session is on the widget it is also asked unprompted once they are more than twenty minutes old, which is looked at every ten minutes and when a Claude turn ends (so usually every twenty to thirty minutes). It is never asked twice within five minutes, however often the widget is restarted. After a failure (Codex not answering, or not being found) it is left alone for ten minutes, doubling up to an hour, and a restart does not shorten that either.
+**Codex itself**, when what the files say has grown old. Codex has a small server built in for the programs that drive it (`codex app-server`), and it answers the question in under a second with Codex's own sign-in, which Telltale never sees: `%USERPROFILE%\.codex\auth.json` is looked for, to know whether Codex is signed in, and not read for this. (It is read for one thing only, and only if you ask for it: [Codex's cloud sessions](#cloud-sessions).) It is asked when the widget starts or the panel is opened and the figures are more than five minutes old. While a Codex session is on the widget it is also asked unprompted once they are more than twenty minutes old, which is looked at every ten minutes and when a Claude turn ends (so usually every twenty to thirty minutes). It is never asked twice within five minutes, however often the widget is restarted. After a failure (Codex not answering, or not being found) it is left alone for ten minutes, doubling up to an hour, and a restart does not shorten that either.
 
 ### When a figure cannot be refreshed
 
@@ -249,8 +279,8 @@ Settings is one window with its groups down the side. Every change takes effect 
 
 **Agents**
 
-- **Follow Claude Code**, and its hooks: installed or not, with a button for either.
-- **Follow Codex**, and its hook: installed or not, and whether Codex has been told to trust it.
+- **Follow Claude Code**, and its hooks: installed or not, with a button for either. **Show its cloud sessions** (on by default).
+- **Follow Codex**, and its hook: installed or not, and whether Codex has been told to trust it. **Show its cloud sessions** (off by default: see [Cloud sessions](#cloud-sessions)).
 - **Their files**: the folders each keeps its settings in, opened for you.
 
 An agent that is not on this computer cannot be turned on, and says so.
