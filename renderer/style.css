@@ -183,9 +183,18 @@ td {
 }
 .plan,
 .limit .label,
+.limit .label .of,
 .limit .pace {
   overflow: hidden;
   text-overflow: ellipsis;
+}
+/* (a further limit's window stays in sight, however long the model's name) */
+.limit .label {
+  display: flex;
+}
+.limit .label .window {
+  flex: none;
+  white-space: pre;
 }
 .limit {
   height: 22px;
@@ -320,7 +329,11 @@ td {
 
 /* The sessions go one to a row, from the lamp outward: the most urgent is the
    one nearest it. With more rows than there is room for, the rest are scrolled
-   to. */
+   to, a whole row at a time: wherever the list comes to rest, a row begins at
+   its top. (That holds in a bottom corner too, whose far end the top is: a row
+   cut there would show its buttons without its name, above another's. As many
+   whole rows as there is room for is its height, so at the lamp's end, where
+   it opens, the rows are whole as well: fitList in app.js.) */
 #list {
   /* (what its rows measure themselves from: fitList in app.js) */
   position: relative;
@@ -329,6 +342,7 @@ td {
   padding: 0 4px;
   overflow-y: auto;
   overscroll-behavior: contain;
+  scroll-snap-type: y mandatory;
 }
 .b #list { flex-direction: column-reverse; }
 #list::-webkit-scrollbar {
@@ -356,6 +370,7 @@ td {
    the middle has the rest. */
 .row {
   flex: none;
+  scroll-snap-align: start;
   display: grid;
   grid-template-columns: 17px var(--name-w, auto) minmax(0, 1fr) auto;
   grid-template-rows: 28px;

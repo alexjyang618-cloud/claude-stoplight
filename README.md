@@ -224,9 +224,10 @@ From the agents' own records on this computer: Claude Code's transcripts (the `.
 
 - **What is counted.** Every token a reply was billed for: what was sent, what came back, and what was written to and read from the prompt cache. Cache reads are most of the total, which is why a day's work runs to tens of millions.
 - **Each reply once.** Replies are told apart by their ids and counted once, however many times a record repeats them.
+- **The windows.** *24 hours* and *30 days* are counted back from now. *7 days* are today and the six days before it, as the day's work beside them is counted.
 - **Sessions.** A session counts towards a window if any reply of its was sent in it. A subagent's record belongs to the session that started it.
 - **What is read.** Only a reply's usage counts, its time, the model that gave it, the folder the session was in, and the ids that tell one reply and one session from the next. None of the text is kept. The widget keeps its own books of this (a line per reply) in `activity.json` in its data folder, so each file is read once and after that only from where the last reading stopped.
-- **When.** A few seconds after the widget starts, and each time the panel opens (at most once in 20 seconds).
+- **When.** A few seconds after the widget starts, and each time the panel opens (at most once in 20 seconds), and again when an agent is turned on or off.
 - **What is not there.** Sessions that ran somewhere else: on another computer, or in the cloud.
 
 **The day's work** (turns, time worked, waits) is counted by the widget itself as it watches the sessions, and kept as bare counts, a line a day for sixty days, in `stats.json` beside it.

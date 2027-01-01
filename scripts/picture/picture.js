@@ -75,7 +75,7 @@ app.whenReady().then(async () => {
   const f = fixtures[name](Date.now());
   await run(`(() => {
     const f = ${JSON.stringify(f)};
-    __cb.config({ scale: ${scale}, corner: ${JSON.stringify(corner)}, dimIdle: false, clickThroughIdle: false });
+    __cb.config({ scale: ${scale}, corner: ${JSON.stringify(corner)}, dimIdle: false, clickThroughIdle: false, home: 'C:\\\\Users\\\\sam' });
     __cb.state(f.state);
     __cb.usage(f.usage);
     __cb.activity(f.activity);

@@ -432,11 +432,16 @@ $('shortcut').addEventListener('keydown', (e) => {
 
 // Return keeps what has been typed, and Esc closes the window: what is still
 // being typed is kept too, as it would be on leaving the field any other way.
+const typedIn = (e) => Boolean(e) && ['number', 'text', 'range'].includes(e.type);
 document.addEventListener('keydown', (e) => {
   if (e.isComposing) return;
-  const typed = ['number', 'text', 'range'].includes(e.target.type);
-  if (settings && (e.key === 'Enter' || e.key === 'Escape') && typed) keep(e.target.id);
+  if (settings && (e.key === 'Enter' || e.key === 'Escape') && typedIn(e.target)) keep(e.target.id);
   if (e.key === 'Escape') window.close();
+});
+// Closed with its X, the window goes with the field never left, and no change
+// is ever said of it: what is in it is kept on the way out.
+window.addEventListener('beforeunload', () => {
+  if (settings && typedIn(document.activeElement)) keep(document.activeElement.id);
 });
 
 // ------------------------------------------------------------------- beginning

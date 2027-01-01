@@ -1,6 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const Pace = require('../renderer/pace.js');
+const CodexUsage = require('../lib/codex-usage.js');
 
 const HOUR = 60 * 60 * 1000;
 const DAY = 24 * HOUR;
@@ -290,4 +291,63 @@ test('the ring shows the limit that was chosen, while it has a figure', () => {
   // and only what could be a choice is taken for one
   for (const good of ['auto', 'claude:weekly', 'codex:w1440', 'claude:model']) assert.ok(Pace.isChoice(good), good);
   for (const bad of ['', 'claude', 'claude:', ':weekly', 'claude:week ly', 'CLAUDE:weekly', 7, null, undefined, {}]) assert.ok(!Pace.isChoice(bad), String(bad));
+});
+
+// a Codex plan with a further, model's own limit, as the app-server says it
+// (lib/codex-usage.js), with that one's week used up
+function plan() {
+  const window = (used, mins, leftMs) => ({ usedPercent: used, windowDurationMins: mins, resetsAt: Math.round((NOW + leftMs) / 1000) });
+  const main = { limitId: 'codex', primary: window(95, 300, HOUR), secondary: window(40, 10080, 5 * DAY) };
+  const spark = { limitId: 'gpt_spark', limitName: 'GPT-5.3-Codex-Spark', primary: window(20, 300, 4 * HOUR), secondary: window(100, 10080, 3 * DAY) };
+  return CodexUsage.fromLimits({ rateLimits: main, rateLimitsByLimitId: { codex: main, gpt_spark: spark } }, NOW).readings;
+}
+
+test("a Codex model's own limit, used up, holds nothing and is held by nothing", () => {
+  const bars = plan();
+  assert.deepEqual(bars.map((b) => b.key), ['session', 'weekly', 'gpt_spark:session', 'gpt_spark:weekly']);
+  assert.deepEqual(Pace.holders(bars, NOW), [-1, -1, -1, -1]);
+  // and the plan's week, used up, does not hold the model's five hours
+  const full = bars.map((b) => (b.key === 'weekly' ? { ...b, percent: 100 } : b));
+  assert.deepEqual(Pace.holders(full, NOW), [1, -1, -1, -1]);
+});
+
+test('every limit there is to choose for the ring is one that can be kept', () => {
+  const agents = [{ id: 'codex', name: 'Codex' }];
+  const list = Pace.choices({ agents, providers: [{ id: 'codex', bars: plan() }] });
+  assert.equal(list.length, 5);
+  for (const c of list) assert.ok(Pace.isChoice(c.value), c.value);
+  // and the one chosen is found, and kept on the list while it has no figure
+  const figures = plan().map((b) => ({ ...b, provider: 'codex' }));
+  assert.equal(Pace.chosen(figures, 'codex:gpt_spark:weekly').key, 'gpt_spark:weekly');
+  const lost = Pace.choices({ agents, providers: [], chosen: 'codex:gpt_spark:weekly' });
+  assert.deepEqual(lost[lost.length - 1], { value: 'codex:gpt_spark:weekly', label: 'Codex: gpt spark, Week (no figures now)' });
+});
+
+test("a further limit's two windows are told apart by name", () => {
+  const bars = plan();
+  assert.deepEqual(Pace.limitNames(bars), ['5 hours', 'Week', 'GPT 5.3 Co 5h', 'GPT 5.3 Co Week']);
+  // one with no other to be taken for goes by its name alone
+  assert.deepEqual(Pace.limitNames(bars.slice(0, 3)), ['5 hours', 'Week', 'GPT 5.3 Co']);
+  const list = Pace.choices({ agents: [{ id: 'codex', name: 'Codex' }], providers: [{ id: 'codex', bars }] });
+  assert.deepEqual(list.slice(1).map((c) => c.label), ['Codex: 5 hours', 'Codex: Week', 'Codex: GPT 5.3 Co 5h', 'Codex: GPT 5.3 Co Week']);
+});
+
+test("a limit named in a sentence keeps a model's capital", () => {
+  assert.equal(Pace.limitSpoken({ key: 'session', label: '5h', name: '5 hours' }), '5-hour limit');
+  assert.equal(Pace.limitSpoken({ key: 'weekly', label: 'Week', name: 'Week' }), 'week');
+  assert.equal(Pace.limitSpoken({ key: 'model', label: 'Fable', name: 'Week \u00b7 Fable' }), 'Fable week');
+  assert.equal(Pace.limitSpoken({ key: 'spend', label: 'Spend', name: 'Spend' }), 'spend');
+  assert.equal(Pace.limitSpoken({ key: 'gpt_spark:weekly', label: 'GPT 5.3 Co', name: 'GPT 5.3 Co Week' }), 'GPT 5.3 Co Week');
+});
+
+test('with none reached or running out, the ring shows the fullest', () => {
+  const r = (name, percent, pace) => ({ name, percent, pace });
+  const lasts = week(96, HOUR);
+  assert.equal(lasts.runsOutAt, null);
+  // a spend limit has no pace and is amber at 90%, but is not fuller than 96%
+  assert.equal(Pace.tone(93, null), 'amber');
+  assert.equal(Pace.tightest([r('spend', 93, null), r('week', 96, lasts)]).name, 'week');
+  assert.equal(Pace.tightest([r('week', 96, lasts), r('spend', 93, null)]).name, 'week');
+  // one that does run out still comes first
+  assert.equal(Pace.tightest([r('week', 96, lasts), r('soon', 40, week(40, 6.3 * DAY))]).name, 'soon');
 });
