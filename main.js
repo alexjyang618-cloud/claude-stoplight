@@ -1131,12 +1131,18 @@ function nameCodex(id, s) {
 
 // What is known of a Codex session beyond its file: its name, and the process
 // it is open in, which is whoever holds its lock.
+const codexHosted = new WeakSet(); // the threads whose lock's holder has been asked for and found, since each was found open
+
 function aboutCodex(id, s) {
   refreshCodexNames();
   nameCodex(id, s);
   const t = codexWatch.thread(id);
   if (t && codexLib.isScript(t.f)) s.script = true;
-  if (!t || (s.pid && running(s.pid))) return;
+  // Asked once for each time a thread is found open. The process remembered
+  // from before the widget was last shut may still be running and no longer
+  // be the one the thread is open in: closed in the desktop app, say, and
+  // taken up again in a terminal meanwhile.
+  if (!t || (codexHosted.has(t) && s.pid && running(s.pid))) return;
   let list = [];
   try {
     list = desk.holders(t.lock);
@@ -1145,6 +1151,8 @@ function aboutCodex(id, s) {
   }
   const host = list.find((p) => /^codex/.test(p.name)) || list[0];
   if (!host) return;
+  codexHosted.add(t);
+  if (s.pid === host.pid && s.pname === (host.name || null)) return;
   s.pid = host.pid;
   s.pname = host.name || null;
   s.pstart = null;
