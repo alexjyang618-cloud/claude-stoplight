@@ -606,6 +606,29 @@ test('a rollout whose compressed form cannot be read yet keeps its place on the 
   assert.equal(windows(await readCodex(dir, state))['24h'].tokens, 0);
 });
 
+test('a compressed rollout given up on is forgotten once it has gone', zstd, async (t) => {
+  const dir = scratch(t);
+  const packed = compress(put(dir, rollout('th-a'), [meta('th-a'), used('r1', 'th-a', [9, 0, 0, 0])]));
+  const good = fs.readFileSync(packed);
+  const write = (bytes) => {
+    fs.writeFileSync(packed, bytes);
+    fs.utimesSync(packed, NOW / 1000, NOW / 1000);
+  };
+  write(Buffer.alloc(good.length, 1));
+  const state = activity.createState();
+  for (let i = 0; i < 3; i++) await readCodex(dir, state);
+  // damaged, and the same each time: it is left alone for as long as it looks the same
+  write(good);
+  await readCodex(dir, state);
+  assert.equal(windows(state)['24h'].tokens, 0);
+  // taken away and put back, it is a file like any other
+  fs.rmSync(packed);
+  await readCodex(dir, state);
+  write(good);
+  await readCodex(dir, state);
+  assert.equal(windows(state)['24h'].tokens, 9);
+});
+
 test('each provider has its own figures, and together they are the whole', async (t) => {
   const dir = scratch(t);
   put(dir, 'claude/p/a.jsonl', [by('1', 'claude-opus-5-6', 100, { extra: { cwd: 'C:\\dev\\alpha' } })]);
