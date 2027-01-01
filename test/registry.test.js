@@ -261,3 +261,23 @@ test('a session resumed before the widget looked again is found in its new proce
   assert.equal(registry.successor(s, rec, () => false), null);
   assert.equal(registry.successor(s, rec, alive, 200), null);
 });
+
+test('a command left running is known from the record too: found with one, and told when it ends', () => {
+  const shell = record({ status: 'shell', statusAt: T0 - MIN });
+  const s = found(shell, T0);
+  assert.deepEqual([s.bg, s.bgSince], [[sessions.BG_UNNAMED], T0 - MIN]);
+  assert.equal(found(record({ status: 'idle', statusAt: T0 - MIN }), T0).bg, null);
+  assert.deepEqual(registry.background(heard('ready', T0), record({ status: 'shell', statusAt: T0 + SEC })), { bg: [sessions.BG_UNNAMED], bgSince: T0 + SEC });
+  // already known of, with or without its name
+  assert.equal(registry.background(s, shell), null);
+  assert.equal(registry.background(Object.assign(heard('ready', T0), { bg: ['npm run dev'] }), shell), null);
+  // it has ended
+  assert.deepEqual(registry.background(s, record({ status: 'idle', statusAt: T0 + SEC })), { bg: null, bgSince: null });
+  // one brought back from before a restart: idle since before it was last heard from says nothing
+  const back = Object.assign(heard('ready', T0), { bg: [sessions.BG_UNNAMED] });
+  assert.equal(registry.background(back, record({ status: 'idle', statusAt: T0 - SEC })), null);
+  assert.deepEqual(registry.background(back, record({ status: 'idle', statusAt: T0 + 5 * SEC })), { bg: null, bgSince: null });
+  // one a Stop named is the next Stop's to take away, and a record with no status says nothing
+  assert.equal(registry.background(Object.assign(heard('ready', T0), { bg: ['npm run dev'] }), record({ status: 'idle', statusAt: T0 + 5 * SEC })), null);
+  assert.equal(registry.background(back, record()), null);
+});

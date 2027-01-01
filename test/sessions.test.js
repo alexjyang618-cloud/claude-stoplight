@@ -717,3 +717,16 @@ test('a saved row that cannot be read is left out by itself, and the rest are br
   assert.deepEqual(S.restoreAll(rows, T0 + SEC).map(([id, s]) => [id, s.state]), [['x', 'working']]);
   for (const none of [undefined, null, 'rows', { x: good }]) assert.deepEqual(S.restoreAll(none, T0), []);
 });
+
+test('that a command was left running is kept over a restart, and not the command', () => {
+  const p = play();
+  p.at(0, 'UserPromptSubmit');
+  p.at(9, 'Stop', { background_tasks: [{ id: 'b1', type: 'shell', status: 'running', command: 'npm run dev -- --token secret' }] });
+  const saved = JSON.parse(JSON.stringify(S.serialize(p.s)));
+  assert.ok(!JSON.stringify(saved).includes('secret'));
+  const back = S.restore(saved, T0 + MIN);
+  assert.deepEqual([back.bg, back.bgSince], [[S.BG_UNNAMED], T0 + 9 * SEC]);
+  // and with none running there is none to speak of
+  p.at(10, 'Stop', { background_tasks: [] });
+  assert.equal(S.restore(JSON.parse(JSON.stringify(S.serialize(p.s))), T0 + MIN).bg, null);
+});

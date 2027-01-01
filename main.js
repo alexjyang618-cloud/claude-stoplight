@@ -1606,6 +1606,11 @@ function reconcileSessions() {
     }
     if (!rec) continue;
     if (applyRegistryName(s, rec)) changed = true;
+    const command = registry.background(s, rec);
+    if (command) {
+      Object.assign(s, command);
+      changed = true;
+    }
     const fix = registry.dialog(s, rec) || registry.drift(s, rec, now);
     if (fix) {
       const was = s.state;
