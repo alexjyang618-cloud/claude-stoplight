@@ -334,6 +334,8 @@ function restoreEnded(saved, now) {
 // it was heard from through its hooks, in a folder, and is not one of our own
 // runs of Claude Code or a script's.
 function noteEnded(id, s, label) {
+  // (a script's run of a conversation leaves what was noted of it before)
+  if (s && s.script) return;
   ended = ended.filter((e) => e.id !== id);
   if (!s || s.registryOnly || !s.cwd || !/^[\w-]{1,80}$/.test(id) || !s.used) return;
   ended.unshift({ id, label: String(label || folderName(s.cwd) || id.slice(0, 8)).slice(0, 80), cwd: s.cwd, at: Date.now(), provider: s.provider === 'codex' ? 'codex' : 'claude' });
@@ -636,7 +638,7 @@ let askCount = 0;
 function canAsk(payload) {
   if (!config.answer || sessionLib.waitKindOf(payload.tool_name) !== 'permission') return false;
   const rec = registryNow().byId.get(payload.session_id);
-  return Boolean(rec && rec.entrypoint && !/^sdk/.test(rec.entrypoint));
+  return Boolean(rec && rec.entrypoint && !registry.isScript(rec));
 }
 
 // Keep a hook's request open until there is an answer to give it. `codex`: the
@@ -744,6 +746,9 @@ function handleEvent(event, payload, ask) {
     persistSessions();
   }
   if (event === 'SessionEnd') {
+    // (a run too short for the sync to have met it is still in Claude Code's list)
+    const ending = sessions.get(id);
+    if (ending && registry.isScript(registryNow().byId.get(id))) ending.script = true;
     // (a conversation cleared or swapped for another is not one to go back to
     // by that name: /clear starts a new one, and a resumed one comes back)
     if (!endSession(id, payload.reason !== 'clear')) return;
@@ -759,11 +764,6 @@ function handleEvent(event, payload, ask) {
   // someone has typed something into it: it is a session worth remembering
   if (event === 'UserPromptSubmit' && s.asked) s.used = true;
   noteStats(before, s, now);
-  // taken up again: no longer one that has ended, and still one worth going back to
-  if (ended.some((e) => e.id === id)) {
-    ended = ended.filter((e) => e.id !== id);
-    s.used = true;
-  }
   if (!known) {
     sessions.set(id, s);
     if (reaped.has(id)) {
@@ -781,6 +781,11 @@ function handleEvent(event, payload, ask) {
     }
   }
   if (!s.pid) identifySession(id);
+  // taken up again: no longer one that has ended, and still one worth going back to
+  if (!s.script && ended.some((e) => e.id === id)) {
+    ended = ended.filter((e) => e.id !== id);
+    s.used = true;
+  }
   noteContext(id, s, event, payload);
   persistSessions();
   pushState();
@@ -1009,6 +1014,7 @@ function aboutCodex(id, s) {
   refreshCodexNames();
   nameCodex(id, s);
   const t = codexWatch.thread(id);
+  if (t && codexLib.isScript(t.f)) s.script = true;
   if (!t || (s.pid && running(s.pid))) return;
   let list = [];
   try {
@@ -1515,6 +1521,7 @@ function attachProcess(id, s, rec) {
   s.pid = rec.pid;
   s.pstart = rec.pstart;
   s.pname = names.get(rec.pid) || null;
+  s.script = registry.isScript(rec);
   if (!s.cwd && rec.cwd) s.cwd = rec.cwd;
   applyRegistryName(s, rec);
   livenessLog(`attach ${String(id).slice(0, 8)} pid=${rec.pid}`);
@@ -1707,6 +1714,7 @@ function reconcileSessions() {
         pid: rec.pid,
         pname: names.get(rec.pid) || null,
         pstart: rec.pstart,
+        script: registry.isScript(rec),
       })
     );
     livenessLog(`discover ${rec.id.slice(0, 8)} pid=${rec.pid} status=${rec.status || '?'}`);

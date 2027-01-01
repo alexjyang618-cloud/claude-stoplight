@@ -281,3 +281,9 @@ test('a command left running is known from the record too: found with one, and t
   assert.equal(registry.background(Object.assign(heard('ready', T0), { bg: ['npm run dev'] }), record({ status: 'idle', statusAt: T0 + 5 * SEC })), null);
   assert.equal(registry.background(back, record()), null);
 });
+
+test('a run in a script is told by what it was started from', () => {
+  for (const entrypoint of ['sdk-cli', 'sdk-ts', 'sdk-py']) assert.equal(registry.isScript(record({ entrypoint })), true, entrypoint);
+  for (const entrypoint of ['cli', 'claude-desktop', null, undefined]) assert.equal(registry.isScript(record({ entrypoint })), false, String(entrypoint));
+  assert.equal(registry.isScript(undefined), false);
+});

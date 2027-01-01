@@ -730,3 +730,9 @@ test('that a command was left running is kept over a restart, and not the comman
   p.at(10, 'Stop', { background_tasks: [] });
   assert.equal(S.restore(JSON.parse(JSON.stringify(S.serialize(p.s))), T0 + MIN).bg, null);
 });
+
+test('that a session is a run in a script is kept over a restart', () => {
+  const s = Object.assign(S.blank(T0), { script: true });
+  assert.equal(S.restore(JSON.parse(JSON.stringify(S.serialize(s))), T0).script, true);
+  assert.ok(!S.restore(JSON.parse(JSON.stringify(S.serialize(S.blank(T0)))), T0).script);
+});
