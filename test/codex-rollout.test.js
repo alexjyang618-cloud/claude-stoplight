@@ -30,6 +30,19 @@ test("a session says who it is, and a user's own has no parent", () => {
   assert.equal(meta({ id: null }), null);
 });
 
+test('a thread started as a subagent with nobody above it is a session of its own', () => {
+  // as T3 Code starts the Codex threads of the agents it runs
+  const own = meta({ originator: 'T3 Code', source: 'vscode', thread_source: 'subagent' });
+  assert.equal(own.sub, null);
+  assert.equal(own.source, 'vscode');
+  // one with a parent, said any way, is still that parent's
+  assert.equal(meta({ source: 'vscode', thread_source: 'subagent', parent_thread_id: 'p' }).sub.parent, 'p');
+  assert.equal(meta({ id: CHILD, source: 'vscode', thread_source: 'subagent' }).sub.parent, ROOT);
+  // and a helper of Codex's own is nobody's, parent or no
+  assert.equal(meta({ source: 'vscode', thread_source: 'guardian_review' }).sub.kind, 'guardian');
+  assert.equal(meta({ source: { subagent: 'review' }, thread_source: 'subagent' }).sub.kind, 'review');
+});
+
 test('a subagent of each kind names its parent', () => {
   const sub = (more) => meta({ id: CHILD, ...more });
   const spawn = sub({ source: { subagent: { thread_spawn: { parent_thread_id: 'mid', depth: 2, agent_path: null, agent_nickname: 'Euler', agent_role: 'explorer' } } }, thread_source: 'subagent' });
