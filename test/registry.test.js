@@ -248,3 +248,16 @@ test('a newer status that is not a wait means the dialog was answered, whoever a
   sessions.correct(s, registry.dialog(s, record({ status: 'busy', statusAt: T0 + 2 * SEC })), T0 + 2 * SEC);
   assert.equal(s.state, 'working');
 });
+
+test('a session resumed before the widget looked again is found in its new process, not ended', () => {
+  const s = Object.assign(heard('working', T0), { pid: 100 });
+  const rec = record({ pid: 200 });
+  const alive = (r) => r.pid === 200;
+  assert.equal(registry.successor(s, rec, alive), rec);
+  // there is no other: its own record left behind, or none
+  assert.equal(registry.successor(s, record({ pid: 100 }), () => true), null);
+  assert.equal(registry.successor(s, undefined, alive), null);
+  // one whose process has gone too, or that was once found not to be the session's
+  assert.equal(registry.successor(s, rec, () => false), null);
+  assert.equal(registry.successor(s, rec, alive, 200), null);
+});

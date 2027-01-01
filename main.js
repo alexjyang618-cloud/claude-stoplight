@@ -1534,7 +1534,8 @@ function refreshNames() {
 //  - drop a session whose process is gone (the same pid under a different image
 //    name means the pid was recycled; a process that started before the current
 //    boot cannot be alive — its pid survived in state.json across a reboot) or
-//    whose process has moved on to another session id (/clear, /resume);
+//    whose process has moved on to another session id (/clear, /resume), unless
+//    it has already been taken up in another process;
 //  - add live registry sessions we have never heard from (already running, or
 //    sitting idle, when the widget started), in the state the registry gives;
 //  - attach pids to sessions that still lack one;
@@ -1582,17 +1583,25 @@ function reconcileSessions() {
       const other = reg.byPid.get(s.pid);
       const replaced = Boolean(other && other.id !== id);
       if (replaced || !alive(s.pid, s.pname, s.pstart)) {
-        livenessLog(
-          `drop ${short} pid=${s.pid} was=${s.pname || '?'}` + (replaced ? ` (process moved on to ${other.id.slice(0, 8)})` : '')
-        );
-        noteEnded(id, s, sessionLabels().get(id));
-        sessions.delete(id);
-        extras.delete(id);
-        reaped.set(id, { at: now, pid: s.pid });
-        while (reaped.size > 200) reaped.delete(reaped.keys().next().value);
-        contextReads.delete(id);
-        changed = true;
-        continue;
+        // resumed since: the same session, with what has been heard of it from
+        // its new process
+        const next = registry.successor(s, rec, (r) => alive(r.pid, null, r.pstart), badPids.get(id));
+        if (next) {
+          attachProcess(id, s, next);
+          changed = true;
+        } else {
+          livenessLog(
+            `drop ${short} pid=${s.pid} was=${s.pname || '?'}` + (replaced ? ` (process moved on to ${other.id.slice(0, 8)})` : '')
+          );
+          noteEnded(id, s, sessionLabels().get(id));
+          sessions.delete(id);
+          extras.delete(id);
+          reaped.set(id, { at: now, pid: s.pid });
+          while (reaped.size > 200) reaped.delete(reaped.keys().next().value);
+          contextReads.delete(id);
+          changed = true;
+          continue;
+        }
       }
     }
     if (!rec) continue;
