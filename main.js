@@ -2634,7 +2634,7 @@ function checkLimits() {
   clearTimeout(limitsTimer);
   limitsTimer = null;
   const now = Date.now();
-  const { list, next, changed } = limitsLib.check(limitReadings(), limitsMemory, now);
+  const { list, next, changed } = limitsLib.check(limitReadings(), limitsMemory, now, agentsOn());
   if (changed) saveUsage();
   // (what comes up while notifications are held off, or turned off, is not
   // saved up for later: by then it is old news)

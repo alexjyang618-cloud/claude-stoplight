@@ -117,7 +117,7 @@ An agent with no figures yet is not listed.
 
 **Codex's figures** are those of its `/status`: the windows the plan has, known by their length (5-hour and weekly on most plans, monthly on some), and any further limits the service names.
 
-**When a limit is nearly used up, Telltale says so**: a notification at 80% and at 95% of any of them, naming the agent, with what is left and when it resets, each once per window. And when a window you had nearly used up (90% or more) resets, another, which is when you can get back to work. **Settings → Notifications → Notify about plan usage** turns these off.
+**When a limit is nearly used up, Telltale says so**: a notification at 80% and at 95% of any of them, naming the agent when both have figures, with what is left and when it resets, each once per window. (A spend limit given no reset time is warned of once, and again only after it has been back under 80%.) And when a window you had nearly used up (90% or more) resets, another, which is when you can get back to work. An agent you have turned off sends neither. **Settings → Notifications → Notify about plan usage** turns these off.
 
 **The icon by the clock says it too**: rest the pointer on the tray icon for the state and each agent's figures in a line, without opening anything.
 
