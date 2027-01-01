@@ -2940,9 +2940,9 @@ async function settingsAction(name) {
 
 // ---------------------------------------------------------------- going to a session
 
-// Bring a session's window to the front (lib/windows.js), and count what it
-// had to show as looked at. Says so on the panel when there is no window to be
-// found, rather than doing nothing.
+// Bring a session's window to the front (lib/windows.js), and once it is there
+// count what it had to show as looked at. Says so on the panel when there is no
+// window to be found, or Windows would not bring it, rather than doing nothing.
 const whereabouts = (s) => ({ pid: s.pid, folder: folderName(s.cwd) });
 
 function goToSession(id) {
@@ -2952,21 +2952,30 @@ function goToSession(id) {
     goToCloud(id, s);
     return;
   }
-  let found = false;
+  let at = null;
   try {
-    found = desk.focus(whereabouts(s));
+    at = desk.bring(whereabouts(s));
   } catch (err) {
     livenessLog(`window: ${err && err.message}`);
   }
-  livenessLog(`window: ${String(id).slice(0, 8)} pid=${s.pid || '?'} ${!found ? 'not found' : found === 'title' ? 'brought forward, by its title' : 'brought forward'}`);
-  if (found) {
+  const log = (how) => livenessLog(`window: ${String(id).slice(0, 8)} pid=${s.pid || '?'} ${how}`);
+  const say = (text) => {
+    if (!win || win.isDestroyed()) return;
+    if (!live.open) openPanel();
+    win.webContents.send('note', { id, text });
+  };
+  if (!at) {
+    log('not found');
+    say('Its window could not be found');
+    return;
+  }
+  windowsLib.cameForward(() => desk.reached(at.hwnd)).then((came) => {
+    log(`${came ? 'brought forward' : 'found, and did not come forward'}${at.sure ? '' : ', by its title'}`);
+    if (!came) say('Windows would not bring its window forward');
     // (one found by nothing but a folder's name in its title may be anything's:
     // what the session had to show has not been seen for sure)
-    if (found === 'sure') markSeen([id]);
-  } else if (win && !win.isDestroyed()) {
-    if (!live.open) openPanel();
-    win.webContents.send('note', { id, text: 'Its window could not be found' });
-  }
+    else if (at.sure) markSeen([id]);
+  });
 }
 
 // The shortcut: to whoever needs the user most, and pressed again, to the next.
