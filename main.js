@@ -1463,16 +1463,17 @@ function cloudRows(agent, rows, { news }) {
   for (const r of rows) {
     const id = cloudLib.idOf(agent, r.id);
     listed.add(id);
-    if (dismissed.has(id) && cloudLib.wakes(r, removed.get(id))) {
+    // (one that is hidden: lib/cloud.js says what its row comes to)
+    const what = dismissed.has(id) ? cloudLib.hidden(r, removed.get(id)) : null;
+    if (what === 'wake') {
       sessions.set(id, removed.get(id));
       removed.delete(id);
       dismissed.delete(id);
       changed = true;
     }
     const hidden = dismissed.has(id);
-    // (what the service could not be asked about for an hour is not how a
-    // hidden one stands: it would be back for "beginning" what it never left off)
-    if (hidden && r.stale && removed.has(id)) continue;
+    // (not how it stands: no copy is brought to it, and none is made of it)
+    if (what === 'pass') continue;
     const map = hidden ? removed : sessions;
     const known = map.get(id) || null;
     const before = hidden ? null : statsLib.mark(known);

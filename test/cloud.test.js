@@ -358,6 +358,30 @@ test('a session taken off the widget comes back only for work begun or a questio
   assert.equal(K.isCloud('0b1f6e52-aaaa-bbbb-cccc-000000000000'), false);
 });
 
+test('a hidden session still at work is not back after a start for the hour its service could not be asked in', () => {
+  // hidden while it worked; the computer is shut down for the night, and the
+  // copy kept of the session out of sight is gone with it
+  const saved = K.serialize(answered([rowOf({ state: 'working', at: NOW - 10 * HOUR })], NOW - 9 * HOUR));
+  const books = K.restore(saved, NOW);
+  const [old] = K.rowsNow(books, NOW);
+  assert.equal(old.stale, true);
+  // what is shown at the start is not how it stands, and nothing is made of it
+  assert.equal(K.hidden(old, undefined), 'pass');
+  // (made a copy of, it would be back for going on with what it never left off)
+  assert.equal(K.wakes(K.row(rowOf({ state: 'working', at: NOW }), NOW), K.take(null, old, { provider: 'claude', now: NOW, news: false }).session), true);
+  // the service answers: it is at work, as it was, and that is the copy
+  const [r] = K.onSuccess(books, NOW + MIN, [rowOf({ state: 'working', at: NOW })]);
+  assert.equal(K.hidden(r, undefined), 'keep');
+  const kept = K.take(null, r, { provider: 'claude', now: NOW + MIN, news: false }).session;
+  assert.equal(K.hidden(K.row(rowOf({ state: 'working', at: NOW + 3 * MIN }), NOW + 4 * MIN), kept), 'keep');
+  // nor is a copy there already brought to a row like that
+  assert.equal(K.hidden(old, kept), 'pass');
+  // and it is back when it asks something, or begins again after it is seen to end
+  assert.equal(K.hidden(K.row(rowOf({ state: 'waiting', at: NOW + 5 * MIN, since: NOW + 5 * MIN }), NOW + 6 * MIN), kept), 'wake');
+  const done = K.take(kept, K.row(rowOf({ state: 'finished', at: NOW + 5 * MIN }), NOW + 6 * MIN), { provider: 'claude', now: NOW + 6 * MIN, news: false }).session;
+  assert.equal(K.hidden(K.row(rowOf({ state: 'working', at: NOW + 9 * MIN }), NOW + 9 * MIN), done), 'wake');
+});
+
 test('where the service has no word for finished, one seen at work and then idle has finished', () => {
   const { session: s } = took(null, {}, { now: NOW - 10 * MIN });
   s.turnStart = NOW - 10 * MIN;
