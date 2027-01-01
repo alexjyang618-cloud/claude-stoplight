@@ -7,7 +7,7 @@ const path = require('path');
 const os = require('os');
 const G = require('./renderer/geometry.js'); // the opened widget's shape, shared with the page
 const Pace = require('./renderer/pace.js'); // what a limit is called, and which one the lamp's ring may be set to
-const { readJson, writeJson, bringOver } = require('./lib/files');
+const { readJson, writeFile, writeJson, bringOver } = require('./lib/files');
 const sessionLib = require('./lib/sessions');
 const registry = require('./lib/registry');
 const contextLib = require('./lib/context');
@@ -2361,7 +2361,6 @@ function switchAgent(agent) {
   pushState();
   pushUsage();
   // (its files are added to the books, or taken off them)
-  activityAt = 0;
   refreshActivity('open');
   if (on) refreshUsage('startup');
 }
@@ -2702,8 +2701,6 @@ function activityRoots() {
   if (agentOn('codex')) roots.push({ dir: CODEX_SESSIONS, provider: 'codex' }, { dir: CODEX_ARCHIVED, provider: 'codex' });
   return roots;
 }
-let activityBusy = false;
-let activityAt = 0;
 
 function loadActivity() {
   activityState = activityLib.restore(readJson(ACTIVITY_PATH), Date.now());
@@ -2727,35 +2724,30 @@ function pushActivity() {
   win.webContents.send('activity', Object.assign({}, activityNow(), { work: statsLib.summary(statsState, Date.now()) }));
 }
 
+// Looked at one reading at a time, and not too often (lib/activity.js: reader).
+const activityReader = activityLib.reader({
+  state: () => activityState,
+  roots: activityRoots,
+  spacing: ACTIVITY_SPACING_MS,
+  // (a line per reply: written as it is, not laid out for reading, and in one
+  // step, so that quitting part way through leaves the books as they were)
+  keep: (saved) => writeFile(ACTIVITY_PATH, JSON.stringify(saved)),
+  told: (read) => {
+    if (read) {
+      activitySum = null;
+      sessionTotals = null;
+    }
+    pushActivity();
+    // (the plates show each session's tokens and branch: they are looked up again)
+    pushState();
+  },
+  failed: (err) => livenessLog(`activity: could not be read or kept (${err && err.message})`),
+});
+
 async function refreshActivity(reason) {
-  if (activityBusy) return;
-  // the windows move on even when nothing new was written
-  // (a clock put back since must not hold it up: hence either way round)
-  if (reason !== 'startup' && Math.abs(Date.now() - activityAt) < ACTIVITY_SPACING_MS) {
-    pushActivity();
-    return;
-  }
-  activityBusy = true;
   const started = Date.now();
-  try {
-    const r = await activityLib.refresh(activityState, { roots: activityRoots(), now: started });
-    if (reason === 'startup') {
-      livenessLog(`activity: ${r.files} transcript(s) on the books, ${Math.round(r.read / 1024)} KB read in ${Date.now() - started} ms`);
-    }
-    // (a line per reply: written as it is, not laid out for reading)
-    if (r.changed) {
-      await fs.promises.mkdir(DATA_DIR, { recursive: true });
-      await fs.promises.writeFile(ACTIVITY_PATH, JSON.stringify(activityLib.serialize(activityState)));
-    }
-  } catch (err) {
-    livenessLog(`activity: could not be read (${err && err.message})`);
-  } finally {
-    activityAt = Date.now();
-    activityBusy = false;
-    activitySum = null;
-    sessionTotals = null;
-    pushActivity();
-  }
+  const r = await activityReader.look();
+  if (reason === 'startup' && r) livenessLog(`activity: ${r.files} transcript(s) on the books, ${Math.round(r.read / 1024)} KB read in ${Date.now() - started} ms`);
 }
 
 // ---------------------------------------------------------------- plan usage
@@ -3967,11 +3959,7 @@ function runSmoke() {
     // where Claude Code keeps its transcripts (the run writes one)
     projects: CLAUDE_PROJECTS,
     // as the widget would look at them when the tile opens
-    readActivity: async () => {
-      while (activityBusy) await new Promise((resolve) => setTimeout(resolve, 50));
-      activityAt = 0;
-      await refreshActivity('open');
-    },
+    readActivity: () => activityReader.look(true),
     openSettings: async () => {
       openSettings();
       if (settingsWin.webContents.isLoading()) await new Promise((resolve) => settingsWin.webContents.once('did-finish-load', resolve));

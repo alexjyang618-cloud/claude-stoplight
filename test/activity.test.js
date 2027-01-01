@@ -702,3 +702,71 @@ test("the last 7 days are today and the six before it, as the day's work counts 
   assert.deepEqual(s.models.map((m) => m.name), ['Opus 5.6']);
   assert.equal(s.projects[0].tokens, 1);
 });
+
+// both agents' folders, with a reply in each, and a reader over whichever of
+// them are turned on, whose clock is the test's
+function followed(t) {
+  const root = scratch(t);
+  put(root, 'claude/p/a.jsonl', [reply('1', HOUR, [1, 0, 0, 0])]);
+  put(root, 'codex/rollout-2026-11-29T10-00-00-th-a.jsonl', [meta('th-a'), used('r1', 'th-a', [10, 0, 0, 0])]);
+  const it = { root, state: activity.createState(), on: ['claude', 'codex'], now: NOW, kept: [], told: [], failed: [], full: false };
+  it.reader = activity.reader({
+    state: () => it.state,
+    roots: () => it.on.map((provider) => ({ dir: path.join(root, provider), provider })),
+    keep: (saved) => {
+      if (it.full) throw new Error('the disk is full');
+      it.kept.push(Object.values(saved.files).map((r) => r.provider).sort());
+    },
+    told: (read) => it.told.push(read),
+    failed: (err) => it.failed.push(err.message),
+    spacing: 20 * 1000,
+    clock: () => it.now,
+  });
+  return it;
+}
+const tokens = (it) => windows(it.state)['24h'].tokens;
+
+test('an agent turned off while the books are being read is not left on them', async (t) => {
+  const it = followed(t);
+  const first = it.reader.look();
+  it.on = ['claude'];
+  const again = it.reader.look(); // as the switch asks
+  await Promise.all([first, again]);
+  assert.equal(tokens(it), 1);
+  // what was read with it is neither kept nor shown
+  assert.deepEqual(it.kept, [['claude']]);
+  assert.deepEqual(it.told, [true]);
+});
+
+test('the books are looked at again only after a while, unless what is read has changed', async (t) => {
+  const it = followed(t);
+  // (the first reading asked for twice, as when the panel is opened before the start's own)
+  await it.reader.look();
+  fs.appendFileSync(path.join(it.root, 'claude/p/a.jsonl'), `${reply('2', HOUR, [100, 0, 0, 0])}\n`);
+  await it.reader.look();
+  assert.deepEqual([tokens(it), it.told], [11, [true, false]]);
+  it.now += 20 * 1000;
+  await it.reader.look();
+  assert.equal(tokens(it), 111);
+  // a clock put back does not hold it up
+  it.now -= HOUR;
+  await it.reader.look();
+  assert.equal(it.told.at(-1), true);
+  it.on = ['codex'];
+  await it.reader.look();
+  assert.equal(tokens(it), 10);
+  // and it can be told to read now
+  fs.appendFileSync(path.join(it.root, 'codex/rollout-2026-11-29T10-00-00-th-a.jsonl'), `${used('r2', 'th-a', [1000, 0, 0, 0])}\n`);
+  await it.reader.look(true);
+  assert.equal(tokens(it), 1010);
+});
+
+test('books that could not be written are written at the next reading', async (t) => {
+  const it = followed(t);
+  it.full = true;
+  await it.reader.look();
+  assert.deepEqual([it.kept, it.failed, it.told], [[], ['the disk is full'], [true]]);
+  it.full = false;
+  await it.reader.look(true); // nothing new in any transcript
+  assert.deepEqual(it.kept, [['claude', 'codex']]);
+});
