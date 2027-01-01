@@ -3090,8 +3090,11 @@ function checkLimits() {
   clearTimeout(limitsTimer);
   limitsTimer = null;
   const now = Date.now();
-  const { list, next, changed } = limitsLib.check(limitReadings(), limitsMemory, now, agentsOn());
-  if (changed) saveUsage();
+  const readings = limitReadings();
+  // (a limit there is no figure of any more has no reset to be told of)
+  const retired = limitsLib.retire(limitsMemory, readings.map((r) => r.id || r.key), agentsOn());
+  const { list, next, changed } = limitsLib.check(readings, limitsMemory, now, agentsOn());
+  if (changed || retired) saveUsage();
   // (what comes up while notifications are held off, or turned off, is not
   // saved up for later: by then it is old news)
   if (config.notifyUsage && !snoozed() && Notification.isSupported()) {

@@ -155,6 +155,36 @@ test('an agent that is no longer followed is not said to have reset', () => {
   assert.strictEqual(limits.check([], only, NOW + MIN, ['claude']).next, null);
 });
 
+test('a limit that is no more is not said to have reset', () => {
+  const held = (list) => list.map((r) => r.id || r.key);
+  const memory = limits.createMemory();
+  const all = [reading('model', 96, HOUR), reading('weekly', 96, HOUR), reading('spark:weekly', 96, HOUR, { id: 'codex:spark:weekly', label: 'Spark' })];
+  assert.strictEqual(limits.check(all, memory, NOW).list.length, 3);
+  assert.strictEqual(limits.retire(memory, held(all)), false);
+  // another plan: the endpoint's next answer has no limit for the model, and Codex's no Spark
+  const left = [all[1]];
+  assert.strictEqual(limits.retire(memory, held(left)), true);
+  assert.strictEqual(limits.retire(memory, held(left)), false);
+  // the week is still waited for, and it alone is told of
+  let r = limits.check(left, memory, NOW + MIN);
+  assert.strictEqual(r.next, NOW + HOUR);
+  r = limits.check(left, memory, NOW + HOUR + MIN);
+  assert.deepStrictEqual(r.list.map((a) => a.title), ['Weekly limit has reset']);
+  // One gone for a moment and back in the same window is not warned of again,
+  // and is said to have reset after all.
+  const flap = limits.createMemory();
+  const week = [reading('weekly', 96, HOUR, { id: 'codex:weekly' })];
+  limits.check(week, flap, NOW);
+  assert.strictEqual(limits.retire(flap, []), true);
+  assert.deepStrictEqual(limits.check(week, flap, NOW + MIN).list, []);
+  assert.deepStrictEqual(limits.check([], flap, NOW + HOUR + MIN).list.map((a) => a.kind), ['reset']);
+  // (of an agent that is not followed nothing is held, and nothing is made of that here)
+  const off = limits.createMemory();
+  limits.check(week, off, NOW);
+  assert.strictEqual(limits.retire(off, [], ['claude']), false);
+  assert.strictEqual(off['codex:weekly'].peak, 96);
+});
+
 test('a reset time put back a little, read just after the old one passed, is not a reset', () => {
   const memory = limits.createMemory();
   limits.check(by(reading('session', 95, HOUR)), memory, NOW);
