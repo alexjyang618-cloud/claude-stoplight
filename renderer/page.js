@@ -80,6 +80,39 @@
   // What a click on it does, as its plate says.
   const cloudOpens = (s) => (s.wait ? 'Answer it on its page: a click opens it in the browser.' : 'A click opens it in the browser.');
 
+  // What the word beside the resting lamp is about, the first of these that
+  // there is:
+  //   'asked'     the user is waited for
+  //   'stopped'   a turn stopped on an error
+  //   'finished'  turns have finished and not been looked at (`unread` of them)
+  //   'wait'      a limit is used up, and it is known when it resets
+  //   'limit'     anything else there is to say of a limit at red
+  //   ''          nothing
+  // `lim` is the limit at red that most wants saying, if any is.
+  function restAbout(lamp, unread, lim) {
+    if (lamp === 'permission') return 'asked';
+    if (lamp === 'failed') return 'stopped';
+    if (unread > 0) return 'finished';
+    if (!lim) return '';
+    return lim.percent >= 100 && lim.resetsAt ? 'wait' : 'limit';
+  }
+
+  // Reset times this close are the same window's (lib/limits.js has the same).
+  const SAME_WINDOW_MS = 5 * 60 * 1000;
+
+  // That a limit is used up is news once. Its line is said in full until it
+  // has been looked at; from then on, for as long as that window lasts, the
+  // wait is a timer beside the lamp and no line (which would stand there for
+  // hours, or days). Is it the timer now? Only the wait for a reset is ever;
+  // and only of a limit whose window's length is known (`span`, in ms), since
+  // the timer's ring is the share of it still to wait. `seen` is the reset
+  // time of the window in which the line was looked at here, if it was;
+  // `lim.looked` is main saying that it was, before this page was loaded.
+  function timed(about, lim, seen) {
+    if (about !== 'wait' || !(lim.span > 0)) return false;
+    return Boolean(lim.looked) || Math.abs(seen - lim.resetsAt) <= SAME_WINDOW_MS;
+  }
+
   // A folder as it is said: the user's own folder is written ~, so a path on
   // show says no more about them than it must. (C:\Users\name\dev\x is
   // ~\dev\x.) `home` is their folder as main has it: another's, or
@@ -155,5 +188,5 @@
     return most > 0 && next.length ? Math.max(0, Math.min(...next) - most) : 0;
   }
 
-  return { SEEN_MS, lightOf, mix, tint, lampNames, whereCloud, cloudAbout, whoseSaid, whoseSpoken, cloudSpoken, cloudOpens, tildePath, look, rowOrder, reveal, endSpace };
+  return { SEEN_MS, lightOf, mix, tint, lampNames, restAbout, timed, whereCloud, cloudAbout, whoseSaid, whoseSpoken, cloudSpoken, cloudOpens, tildePath, look, rowOrder, reveal, endSpace };
 });

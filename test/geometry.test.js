@@ -226,7 +226,9 @@ test('the dial is inside the housing at rest and is the lamp\'s edge when opened
   assert.equal(G.DIAL_FROM - 90, 90 - (G.DIAL_FROM + G.DIAL_SWEEP - 360));
   assert.ok(css.includes(`stroke-dasharray: ${G.DIAL_SWEEP} ${360 - G.DIAL_SWEEP};`));
   assert.ok(html.includes(`<g id="dial" transform="rotate(${G.DIAL_FROM} ${G.LAMP_R} ${G.LAMP_R})"`));
-  assert.equal((html.match(/pathLength="360"/g) || []).length, 2);
+  // (measured in degrees: the dial's two, and the timer's ring)
+  assert.equal((html.match(/<circle id="dial-(?:track|arc)"[^>]* pathLength="360"/g) || []).length, 2);
+  assert.equal((html.match(/pathLength="360"/g) || []).length, 3);
 });
 
 test('the dial\'s arc is as long as what has been used, and anything used is seen', () => {
@@ -434,4 +436,93 @@ test('the one light is changed for the lights at once, opening and shutting, so 
   for (const selector of ['.open:not(.lamp-off) #light-dot', '#lights', '.open #lights']) assert.ok(!rule(selector).includes('transition'), selector);
   // (what joins them is drawn as they are)
   assert.match(css, /\.light,\s*\.join \{/);
+});
+
+test('the timer is the lesser gauge beside the dial, in a housing as round about it as about the lamp, and is drawn to those measurements', () => {
+  const out = G.TIMER_R + G.TIMER_W / 2; // to its outer edge
+  const dial = G.DIAL_REST_R + G.DIAL_W / 2;
+  // smaller than the dial, so much that it would go inside it, and no heavier
+  assert.ok(out < G.DIAL_REST_R - G.DIAL_W / 2);
+  assert.ok(G.TIMER_W <= G.DIAL_W);
+  // clear of the dial, and as far from the housing's far end as the lamp is from the near one
+  assert.ok(G.TIMER_OUT - out - dial >= 4);
+  assert.equal(G.REST_TIMED_W, G.TIMER_OUT + 2 * G.REST_R);
+  assert.equal(px('#rest.timed', 'width'), G.REST_TIMED_W);
+  assert.equal(G.REST_TIMED_W % 4, 0);
+  // drawn where the resting lamp is, and moved out along the housing: away from the screen's edge
+  for (const [side, prop] of [['.r', 'right'], ['.l', 'left'], ['.b', 'bottom'], ['.t', 'top']]) assert.equal(px(`${side} #timer`, prop), px(`${side} #lamp`, prop), side);
+  assert.equal(px('#timer', 'width'), 2 * G.LAMP_R);
+  assert.ok(css.includes(`.r #timer-gauge { transform: translate(-${G.TIMER_OUT}px, 0) scale(1); }`));
+  assert.ok(css.includes(`.l #timer-gauge { transform: translate(${G.TIMER_OUT}px, 0) scale(1); }`));
+  // its ring and its track, and a hand from the middle to the ring
+  for (const id of ['timer-track', 'timer-arc']) assert.ok(html.includes(`<circle id="${id}" cx="${G.LAMP_R}" cy="${G.LAMP_R}" r="${G.TIMER_R}"`), id);
+  assert.ok(html.includes(`<line id="timer-hand" x1="${G.LAMP_R}" y1="${G.LAMP_R}" x2="${G.LAMP_R}" y2="${G.LAMP_R - G.TIMER_R}"/>`));
+  // (the ring starts at twelve o'clock: a circle is drawn from three)
+  assert.ok(html.includes(`pathLength="360" transform="rotate(-90 ${G.LAMP_R} ${G.LAMP_R})"/>`));
+  assert.equal(px('#timer-hand', 'stroke-width'), G.TIMER_W);
+});
+
+test('the timer goes in behind the lamp: to where the opened lamp is, cut off at the lamp\'s own edge all the way', () => {
+  const moved = G.MARGIN + G.OPEN_INSET - G.LAMP_INSET; // how far the lamp goes in from the corner as it opens
+  // it ends at the opened lamp's middle, smaller, and so well inside the lamp
+  for (const [corner, x, y] of [['.r.b', -moved, -moved], ['.l.b', moved, -moved], ['.r.t', -moved, moved], ['.l.t', moved, moved]]) {
+    const to = new RegExp(`${corner.replace(/\./g, '\\.')}\\.open #timer-gauge \\{ transform: translate\\((-?\\d+)px, (-?\\d+)px\\) scale\\(([\\d.]+)\\); \\}`).exec(css);
+    assert.ok(to, corner);
+    assert.deepEqual([Number(to[1]), Number(to[2])], [x, y], corner);
+    assert.ok(Number(to[3]) * (G.TIMER_R + G.TIMER_W / 2) < G.DIAL_OPEN_R - G.DIAL_W / 2, corner);
+  }
+  // the edge it is cut off at is the dial's outer one, at rest and opened, where the lamp is
+  assert.equal(px('#timer-lamp', 'r'), G.DIAL_REST_R + G.DIAL_W / 2);
+  assert.equal(px('.open #timer-lamp', 'r'), G.DIAL_OPEN_R + G.DIAL_W / 2);
+  assert.ok(html.includes(`<circle id="timer-lamp" cx="${G.LAMP_R}" cy="${G.LAMP_R}" r="${G.DIAL_REST_R + G.DIAL_W / 2}" fill="#000"/>`));
+  assert.equal(px('#timer-lamp', 'cx'), G.LAMP_R);
+  assert.equal(px('#timer-lamp', 'cy'), G.LAMP_R);
+  assert.equal(px('.r.open #timer-lamp', 'cx'), G.LAMP_R - moved);
+  assert.equal(px('.l.open #timer-lamp', 'cx'), G.LAMP_R + moved);
+  assert.equal(px('.b.open #timer-lamp', 'cy'), G.LAMP_R - moved);
+  assert.equal(px('.t.open #timer-lamp', 'cy'), G.LAMP_R + moved);
+  // and it goes and grows in the time the lamp and its dial do, both ways
+  const timing = (selector, prop) => {
+    for (const m of css.matchAll(/(?:^|\n)([^\n{}@][^{}]*)\{([^}]*)\}/g)) {
+      if (!m[1].split(',').some((sel) => sel.trim() === selector)) continue;
+      const t = new RegExp(`transition:[^;]*\\b${prop} ([\\d.]+s [^,;]+)`).exec(m[2]);
+      if (t) return t[1];
+    }
+    return assert.fail(`no transition of ${prop} for ${selector}`);
+  };
+  for (const prop of ['cx', 'cy']) {
+    assert.equal(timing('#timer-lamp', prop), timing('#lamp', 'right'));
+    assert.equal(timing('.open #timer-lamp', prop), timing('#root.open #lamp', 'right'));
+  }
+  assert.equal(timing('#timer-lamp', 'r'), timing('#dial circle', 'r'));
+  assert.equal(timing('.open #timer-lamp', 'r'), timing('.open #dial circle', 'r'));
+});
+
+test('the timer\'s ring is as long as the share of the window that is still to wait', () => {
+  const HOUR = 60 * 60 * 1000;
+  const now = Date.UTC(2027, 0, 1, 12);
+  const of = (left, all = 5 * HOUR) => G.timer(now + left, now, all);
+  assert.equal(of(5 * HOUR), 360);
+  assert.equal(of(2.5 * HOUR), 180);
+  assert.equal(of(1.25 * HOUR), 90);
+  // (a week's is a week's)
+  assert.equal(of(3 * 24 * HOUR, 7 * 24 * HOUR), 153);
+  // nothing once the reset has come, or where there is no telling
+  assert.equal(of(0), 0);
+  assert.equal(of(-HOUR), 0);
+  for (const none of [0, -1, NaN, undefined, null]) assert.equal(G.timer(now + HOUR, now, none), 0, String(none));
+  assert.equal(G.timer(null, now, 5 * HOUR), 0);
+  assert.equal(G.timer(NaN, now, 5 * HOUR), 0);
+  // a reset further off than a whole window is the whole ring
+  assert.equal(of(5 * HOUR + 4 * 60 * 1000), 360);
+  // it moves in steps too small to see, so that it is not drawn again for nothing: and only ever back
+  let last = 360;
+  for (let left = 5 * HOUR; left >= 0; left -= 60 * 1000) {
+    const arc = of(left);
+    assert.equal(arc % G.TIMER_STEP, 0);
+    assert.ok(arc <= last && last - arc <= G.TIMER_STEP, String(left));
+    last = arc;
+  }
+  assert.equal(last, 0);
+  assert.ok((G.TIMER_STEP / 360) * 2 * Math.PI * G.TIMER_R * 2 < 1);
 });

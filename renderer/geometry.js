@@ -63,6 +63,31 @@
     return Math.max(least, Math.round((used / 100) * DIAL_SWEEP * 10) / 10);
   }
 
+  // The timer that stands beside the resting lamp while a limit that is used up
+  // waits for its reset: a ring from twelve o'clock round the way the hands
+  // go, as long as the share of the limit's window that is still to wait, and
+  // a hand from its middle to its end. It is drawn as the dial is, over a
+  // track, and is plainly the lesser of the two: smaller, and a step finer.
+  const TIMER_R = 7; // to the middle of its line
+  const TIMER_W = 2; // how thick its line is
+  const TIMER_OUT = 28; // its middle from the lamp's, along the housing
+  // The housing with the timer in it: as round about the timer at one end as
+  // about the lamp at the other.
+  const REST_TIMED_W = 2 * REST_R + TIMER_OUT;
+  // It moves on this many degrees at a time: less than a pixel of its ring at
+  // twice the size, so it is drawn again only when it would be seen to have moved.
+  const TIMER_STEP = 3;
+
+  // How long the timer's ring is, in degrees: the whole of it when all of the
+  // window is still to wait, and nothing once the reset has come (or where
+  // there is no telling how long the window is).
+  function timer(resetsAt, now, windowMs) {
+    if (!(windowMs > 0)) return 0;
+    const left = (resetsAt - now) / windowMs;
+    if (!(left > 0)) return 0;
+    return Math.min(360, Math.round((left * 360) / TIMER_STEP) * TIMER_STEP);
+  }
+
   // Where the lights of an opened lamp go: one for each session, in the lamp's
   // own box of 40 by 40, as [{ x, y, r }]. One alone is the light the lamp has
   // at rest; two stand side by side; more go round in a ring, the first at the
@@ -420,6 +445,12 @@
     LIGHT_R,
     LIGHT_LOW_R,
     dial,
+    TIMER_R,
+    TIMER_W,
+    TIMER_OUT,
+    REST_TIMED_W,
+    TIMER_STEP,
+    timer,
     LIGHTS_MAX,
     lights,
     hollow,

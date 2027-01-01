@@ -156,3 +156,49 @@ test('the one light\'s colour leaves the ink it has on a red housing straight fo
   // and a colour with no hue in it has no way round to go: it is mixed straight too
   assert.deepEqual(Page.tint([255, 255, 255], [42, 146, 71], 0.5), Page.mix([255, 255, 255], [42, 146, 71], 0.5));
 });
+
+test('what is said beside the resting lamp is the first of: a wait for the user, a stop, turns finished, and then a limit at red', () => {
+  const HOUR = 60 * 60 * 1000;
+  const spent = { percent: 100, resetsAt: 1e12 + HOUR };
+  assert.equal(Page.restAbout('permission', 2, spent), 'asked');
+  assert.equal(Page.restAbout('failed', 2, spent), 'stopped');
+  assert.equal(Page.restAbout('ready', 2, spent), 'finished');
+  assert.equal(Page.restAbout('working', 0, spent), 'wait');
+  assert.equal(Page.restAbout('off', 0, spent), 'wait');
+  // a limit that is used up and does not say when it resets is not a wait for anything; nor is one only nearly full
+  assert.equal(Page.restAbout('off', 0, { percent: 100, resetsAt: null }), 'limit');
+  assert.equal(Page.restAbout('off', 0, { percent: 97, resetsAt: 1e12 + HOUR }), 'limit');
+  assert.equal(Page.restAbout('ready', 0, null), '');
+});
+
+test('only the wait for a reset gives way to the timer, and only once its line has been looked at', () => {
+  const MIN = 60 * 1000;
+  const at = Date.UTC(2027, 0, 1, 17);
+  const lim = { percent: 100, resetsAt: at, span: 300 * MIN };
+  // said in full first
+  assert.equal(Page.timed('wait', lim, undefined), false);
+  // looked at, in this window (its reset time may be said a little differently from one reading to the next)
+  assert.equal(Page.timed('wait', lim, at), true);
+  assert.equal(Page.timed('wait', lim, at - 2 * MIN), true);
+  // whatever else is said is said as it was, looked at or not
+  for (const about of ['asked', 'stopped', 'finished', 'limit', '']) assert.equal(Page.timed(about, lim, at), false, about);
+});
+
+test('the next window of the same limit says its line in full again', () => {
+  const HOUR = 60 * 60 * 1000;
+  const at = Date.UTC(2027, 0, 1, 17);
+  const next = { percent: 100, resetsAt: at + 5 * HOUR, span: 5 * HOUR };
+  assert.equal(Page.timed('wait', next, at), false);
+  assert.equal(Page.timed('wait', next, at + 5 * HOUR), true);
+});
+
+test('that main says the line was looked at is enough, as it is after a restart', () => {
+  const lim = { percent: 100, resetsAt: Date.UTC(2027, 0, 1, 17), span: 5 * 60 * 60 * 1000, looked: true };
+  assert.equal(Page.timed('wait', lim, undefined), true);
+  assert.equal(Page.timed('limit', lim, undefined), false);
+});
+
+test('a limit whose window has no known length keeps its line, there being no share of it to draw', () => {
+  const at = Date.UTC(2027, 0, 1, 17);
+  assert.equal(Page.timed('wait', { percent: 100, resetsAt: at, span: 0, looked: true }, at), false);
+});

@@ -48,6 +48,7 @@ const footEl = $('foot');
 const plate = $('plate');
 const restEl = $('rest');
 const wordEl = $('word');
+const timerEl = $('timer');
 const lampEl = $('lamp');
 
 const LAMP_LABEL = {
@@ -216,21 +217,25 @@ function limitSaid(lim) {
   return (data.agents || []).length > 1 && lim.key !== 'model' ? `${lim.agent} ${limitSpoken(lim)}` : limitSpoken(lim);
 }
 
+// the turns that have finished and not yet been looked at
+const unreadNow = () => data.sessions.filter((s) => s.unread).length;
+
 // The word beside the resting lamp, the first of these that there is: how long
 // the user has been waited for; that a turn stopped on an error; that turns
 // have finished and not yet been looked at; and, of the limit that is at red
 // (the most pressing of them: reddestNow), when it will be full, or once it
 // is, for how long it is used up. That need not be the limit the dial shows,
-// which is the one that binds first, at red or not.
-function restWord(now, held, lim) {
-  if (data.lamp === 'permission') return `Needs you ${fmtClock(held)}`;
-  if (data.lamp === 'failed') return 'Stopped';
-  const done = data.sessions.filter((s) => s.unread).length;
-  if (done) return done > 1 ? `${done} finished` : 'Finished';
-  if (!lim) return '';
+// which is the one that binds first, at red or not. (`about`: which of them it
+// is, as page.js has it: restAbout.)
+function restWord(about, now, held, lim) {
+  if (about === 'asked') return `Needs you ${fmtClock(held)}`;
+  if (about === 'stopped') return 'Stopped';
+  if (about === 'finished') return unreadNow() > 1 ? `${unreadNow()} finished` : 'Finished';
+  if (!about) return '';
   // (it begins the line)
   const name = upper(limitSaid(lim));
-  if (lim.percent >= 100) return lim.resetsAt ? `${name} used up for ${fmtUntil(lim.resetsAt, now)}` : `${name} used up`;
+  if (about === 'wait') return `${name} used up for ${fmtUntil(lim.resetsAt, now)}`;
+  if (lim.percent >= 100) return `${name} used up`;
   // (nearly full in a window's first moments, there is no saying when yet)
   return lim.pace && lim.pace.runsOutAt ? `${name} full in ${fmtUntil(lim.pace.runsOutAt, now)}` : `${name} at ${lim.percent}%`;
 }
@@ -347,6 +352,10 @@ function readings(bars, now) {
       pace,
       // how much of its window has passed; null when there is no telling
       elapsed: pace ? pace.elapsed : null,
+      // how long its window is, in ms; 0 when there is no telling
+      span: Pace.span(b),
+      // main says the line that it is used up was looked at, in this window
+      looked: !rolled && Boolean(b.looked),
       // The limit that holds it, if one does: "week". It cannot run out or be
       // used until that one resets, so it wants no attention of its own, and
       // nothing is said of where it leads.
@@ -1358,6 +1367,7 @@ function setExpanded(next, pin) {
     }
     expanded = next;
     if (expanded) openAt = ticks() + (stillness.matches ? 0 : G.OPEN_MS);
+    if (expanded) lookAtWait();
     panel.inert = !expanded; // shut, its rows are out of the keyboard's reach too
     // (opened from the tray, the pointer is somewhere else: off the foot already)
     footArmed = expanded && !hovering;
@@ -1634,6 +1644,47 @@ const stillness = window.matchMedia('(prefers-reduced-motion: reduce)');
 // (asked for while a light is blinking, it stops at once)
 stillness.addEventListener('change', () => render());
 
+// ----------------------------------------------------------------- the timer
+
+// That a limit is used up is said in full beside the resting lamp, and stays
+// said until it has been looked at: until the panel has been opened on it, by
+// the pointer, the tray icon or the shortcut. From when the panel shuts, a
+// timer stands in the housing in place of the line (page.js: timed), for as
+// long as that window of the limit lasts; the next one is said in full again.
+// Kept here while the page lasts, and by main across a restart (lib/limits.js).
+const lookedAt = new Map(); // a limit -> the reset of the window its line was looked at in
+const limitId = (lim) => `${lim.provider}:${lim.key}`;
+
+// Whether the housing at rest has the timer in it and not the line. It is as
+// it was when the panel opened until the panel has shut: the housing is still
+// fading as the panel opens, and the line that has just been looked at must
+// not be gone from it before it has.
+let restTimed = false;
+
+// The panel has just opened. If what stood beside the lamp was the line that
+// a limit is used up, that line has been looked at.
+function lookAtWait() {
+  const lim = reddestNow(Date.now());
+  if (Page.restAbout(data.lamp, unreadNow(), lim) !== 'wait' || restTimed) return;
+  lookedAt.set(limitId(lim), lim.resetsAt);
+  window.telltale.looked({ agent: lim.provider, key: lim.key, resetsAt: lim.resetsAt });
+}
+
+const timerArc = $('timer-arc');
+const timerHand = $('timer-hand');
+
+// The timer, of this limit: its ring as long as the share of the limit's
+// window that is still to wait, and its hand at the ring's end (geometry.js
+// says how long; style.css draws it, and puts it behind the lamp while the
+// panel is open). None when there is no wait to show.
+function drawTimer(lim, now) {
+  if (timerEl.hasAttribute('hidden') === Boolean(lim)) timerEl.toggleAttribute('hidden', !lim);
+  if (!lim) return;
+  const arc = G.timer(lim.resetsAt, now, lim.span);
+  setAttr(timerArc, 'stroke-dasharray', `${arc} 360`);
+  setAttr(timerHand, 'transform', `rotate(${arc} ${G.LAMP_R} ${G.LAMP_R})`);
+}
+
 // -------------------------------------------------------------------- render
 
 // What would bring sessions, when there are none.
@@ -1674,13 +1725,22 @@ function render() {
   );
   setBlink(urgent && !expanded && !stillness.matches);
 
-  const word = restWord(now, held, red);
+  const about = Page.restAbout(data.lamp, unreadNow(), red);
+  const line = restWord(about, now, held, red);
+  // The wait for a limit's reset is a timer once its line has been looked at:
+  // in the housing at rest, and behind the lamp while the panel is open.
+  const timed = Page.timed(about, red, red && lookedAt.get(limitId(red)));
+  if (!expanded) restTimed = timed;
+  const word = timed && restTimed ? '' : line;
   setText(wordEl, word);
   restEl.classList.toggle('said', Boolean(word));
+  restEl.classList.toggle('timed', timed && restTimed);
+  drawTimer(timed ? red : null, now);
   if (!expanded) root.style.setProperty('--rest-w', `${restEl.offsetWidth}px`);
-  // in words: the state, whose it is, and the limit the dial shows
+  // in words: the state, whose it is, and the limit the dial shows; and what
+  // the timer stands for, which it says only to the eye
   const names = Page.lampNames(data.lamp, data.sessions);
-  const label = `${LAMP_LABEL[data.lamp]}${names.length ? `: ${names.join(', ')}` : ''}${lim ? `. ${upper(limitSaid(lim))} at ${lim.percent}%` : ''}`;
+  const label = `${LAMP_LABEL[data.lamp]}${names.length ? `: ${names.join(', ')}` : ''}${lim ? `. ${upper(limitSaid(lim))} at ${lim.percent}%` : ''}${timed ? `. ${line}` : ''}`;
   setAttr(lampEl, 'aria-label', label);
   setAttr(footEl, 'aria-label', label);
   setText(listNone, listHint());

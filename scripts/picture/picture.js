@@ -6,17 +6,22 @@
 //   npx electron scripts/picture/picture.js --out <file.png> [--fixture calm]
 //     [--view open|rest] [--hot '{"usage":"claude"}' | '{"id":"s-Home"}' | '{"foot":true}']
 //     [--theme dark|light] [--corner br|bl|tr|tl] [--scale 1] [--eval "<js run in the page>"]
+//     [--media <feature>=<value>]   (forced-colors=active, prefers-reduced-motion=reduce)
 //     [--describe]   (also prints the eval's result, and a short account of the page)
 //     [--root <checkout>]   (another checkout's renderer/, a worktree's say)
 //     [--count 12] [--mix mixed|urgent|working|ready]   (of the fixture crowd: how many sessions, and which)
-//     [--at <ms>]   (the panel as it is that long after it began to open, and held there)
+//     [--at <ms>]   (the panel as it is that long after it began to open, or what the eval set moving that long after it began, and held there)
 //
 // The fixtures are in fixtures.js beside this file: calm, busy, working, done,
-// stale, empty, solo, cloud, crowd; their sessions are named s-<label> (a cloud
-// one cloud:<agent>:<label>). --hot is what the
+// stale, spent, waiting, empty, solo, cloud, crowd; their sessions are named
+// s-<label> (a cloud one cloud:<agent>:<label>). --hot is what the
 // pointer is on, which brings out its plate. --eval runs once the fixture is in
 // and the panel is open: the page's callbacks are in __cb (__cb.usage({...}),
-// __cb.state({...})), and pointAt is switched off, so setHot does its work. The
+// __cb.state({...})), and pointAt is switched off, so setHot does its work.
+// --at is for a picture of something part way: the panel's opening, or every
+// transition and animation the eval has started (setExpanded(true), say, from
+// --view rest), is stopped at that many ms from its beginning (tools.js:
+// freeze). The
 // picture is the whole window, on a backdrop the colour of a dark or light
 // desktop, at the display's own scale.
 const { app, BrowserWindow, nativeTheme } = require('electron');
@@ -57,6 +62,11 @@ app.whenReady().then(async () => {
     if (message && !message.startsWith('Electron Security Warning')) logs.push(message);
   });
   await win.loadFile(path.join(root, 'renderer', 'index.html'));
+  if (a.media) {
+    const [feature, value] = String(a.media).split('=');
+    win.webContents.debugger.attach('1.3');
+    await win.webContents.debugger.sendCommand('Emulation.setEmulatedMedia', { features: [{ name: feature, value }] });
+  }
   const run = (js) => win.webContents.executeJavaScript(js, true);
   const f = fixtures[name](Date.now(), a);
   await run(`(() => {
@@ -77,7 +87,9 @@ app.whenReady().then(async () => {
   } else await wait(400);
   let said;
   if (a.eval) {
-    said = await run(`(async () => { ${String(a.eval)} })()`);
+    // (asking for what is moving has the page start it: so it is all there to be stopped)
+    const stop = a.at === undefined ? '' : `; ${freeze(Number(a.at) || 0)}`;
+    said = await run(`(async () => { ${String(a.eval)}${stop} })()`);
     await wait(500);
   }
   win.showInactive();
@@ -94,4 +106,8 @@ app.whenReady().then(async () => {
     console.log(JSON.stringify({ said, page, logs, size: image.getSize() }, null, 1));
   } else if (logs.length) console.log(JSON.stringify({ logs }));
   app.exit(0);
+}).catch((err) => {
+  // (a page that is broken must not leave this waiting for ever)
+  console.error((err && err.stack) || err);
+  app.exit(1);
 });
