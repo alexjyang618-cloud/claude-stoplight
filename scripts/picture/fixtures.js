@@ -35,7 +35,6 @@ function session(now, o) {
       state: 'ready',
       rank: 3,
       since: now - 40 * 1000,
-      lastEvent: now - 40 * 1000,
       cwd: `C:\\Users\\sam\\dev\\${o.label}`,
       stopped: false,
       tool: null,
@@ -57,7 +56,6 @@ function session(now, o) {
       unread: false,
       branch: null,
       tokens: null,
-      replies: null,
       cloud: null,
     },
     o

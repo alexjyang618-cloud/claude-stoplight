@@ -584,7 +584,6 @@ function sessionList() {
       return Object.assign(sessionLib.view(id, s, labels.get(id)), extras.get(id), {
         branch: branchOf(s.cwd),
         tokens: total ? total.tokens : null,
-        replies: total ? total.replies : null,
       });
     })
     .sort((a, b) => a.rank - b.rank || a.since - b.since);
@@ -2014,7 +2013,7 @@ function registryNow() {
 
 // May this record's process be taken for the session's own?
 function attachable(id, s, rec) {
-  return Boolean(rec) && !s.pid && !s.noPid && badPids.get(id) !== rec.pid;
+  return Boolean(rec) && !s.pid && badPids.get(id) !== rec.pid;
 }
 
 function identifySession(id) {
@@ -2298,7 +2297,6 @@ function installHooks(interactive, quiet) {
       return false;
     }
   }
-  const existed = fs.existsSync(CLAUDE_SETTINGS);
   // (only what is ours is replaced: lib/hooks.js)
   hooksLib.install(settings, claudeKit());
   try {
@@ -2422,7 +2420,6 @@ function installCodexHook(interactive, quiet) {
       outdated = codexTrust.hashes({ text: readText(CODEX_CONFIG), file: CODEX_HOOKS, places: hooksLib.places(settings) });
     }
   }
-  const existed = fs.existsSync(CODEX_HOOKS);
   // no hook is put in that has nothing to run
   if (!writeCodexScript()) {
     say(`${CODEX_SCRIPT} could not be written, so the hook was not installed.`);
@@ -2701,7 +2698,6 @@ function sendConfigToWidget() {
     win.webContents.send('config', {
       scale: scale(),
       dimIdle: !!config.dimIdle,
-      clickThroughIdle: !!config.clickThroughIdle,
       corner,
       dial: Pace.isChoice(config.dial) ? config.dial : Pace.AUTO,
       // (a path in it is written ~ on the page)
@@ -4842,7 +4838,6 @@ function runSmoke() {
         smokeCloud.skew += ms;
       },
       look: (reason) => Promise.all([...cloudWatches.values()].filter((watch) => watch.running()).map((watch) => watch.look(reason))),
-      follow: followCloud,
       opened: () => smokeCloud.opened.slice(),
       books: (agent) => (cloudWatches.has(agent) ? cloudLib.serialize(cloudWatches.get(agent).state()) : null),
       set(agent, on) {
@@ -4876,11 +4871,6 @@ function runSmoke() {
     showUsage: (on) => {
       config.statusLineShow = on;
     },
-    hideFullscreen: (on) => {
-      config.hideFullscreen = on;
-      watchFullscreen();
-    },
-    visible: () => win.isVisible(),
     // what the menus would offer
     menuLabels: (id) => (id ? buildSessionMenu(id) : buildMenu()).items.map((item) => item.label),
     openMenu: (id) => popUp(buildSessionMenu(id)),

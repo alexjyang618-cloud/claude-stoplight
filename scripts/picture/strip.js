@@ -71,7 +71,7 @@ app.whenReady().then(async () => {
   });
   await win.loadFile(path.join(root, 'renderer', 'index.html'));
   const run = (js) => win.webContents.executeJavaScript(js, true);
-  await run(`__cb.config({ scale: ${scale}, corner: ${JSON.stringify(corner)}, dimIdle: false, clickThroughIdle: false, home: 'C:\\\\Users\\\\sam' }); pointAt = () => {}; document.body.style.cssText = 'overflow: visible; transform: translate(${-x}px, ${-y}px)'; document.fonts.ready.then(() => undefined)`);
+  await run(`__cb.config({ scale: ${scale}, corner: ${JSON.stringify(corner)}, dimIdle: false, home: 'C:\\\\Users\\\\sam' }); pointAt = () => {}; document.body.style.cssText = 'overflow: visible; transform: translate(${-x}px, ${-y}px)'; document.fonts.ready.then(() => undefined)`);
   // holds a working light at one moment of its breath, when that is asked for
   const held = breath === null ? '' : `for (const a of document.getAnimations()) if (a.animationName === 'breathe') { a.pause(); a.currentTime = ${breath} * 2400; }`;
   const rows = [];
