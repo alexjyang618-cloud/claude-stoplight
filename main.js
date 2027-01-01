@@ -1768,53 +1768,22 @@ function livenessLog(msg) {
   } catch {}
 }
 
-// Windows FILETIME (100 ns ticks since 1601, as a decimal string) -> epoch ms
-function filetimeToMs(v) {
-  try {
-    const t = BigInt(String(v));
-    if (t <= 0n) return null;
-    return Number(t / 10000n) - 11644473600000;
-  } catch {
-    return null;
-  }
-}
-
 // Claude Code's process registry: ~/.claude/sessions/<pid>.json, one file per
 // running process, rewritten when its session id or idle/busy status changes
-// and removed when the process exits normally.
+// and removed when the process exits normally. What is made of each file, and
+// which record is a session's, is lib/registry.js's (record, index).
 function readSessionRegistry() {
-  const byId = new Map();
-  const byPid = new Map();
+  const records = [];
   let names = [];
   try {
     names = fs.readdirSync(CLAUDE_SESSIONS_DIR);
-  } catch {
-    return { byId, byPid };
-  }
+  } catch {}
   for (const name of names) {
     if (!/^\d+\.json$/.test(name)) continue;
-    const j = readJson(path.join(CLAUDE_SESSIONS_DIR, name));
-    if (!j || typeof j.sessionId !== 'string' || !Number.isInteger(j.pid) || j.pid <= 0) continue;
-    const rec = {
-      id: j.sessionId,
-      pid: j.pid,
-      cwd: typeof j.cwd === 'string' && j.cwd ? j.cwd : null,
-      startedAt: typeof j.startedAt === 'number' ? j.startedAt : null,
-      pstart: process.platform === 'win32' ? filetimeToMs(j.procStart) : null, // (another clock elsewhere)
-      status: typeof j.status === 'string' ? j.status : null,
-      statusAt: typeof j.statusUpdatedAt === 'number' ? j.statusUpdatedAt : null,
-      entrypoint: typeof j.entrypoint === 'string' ? j.entrypoint : null, // what it was started from
-      waitingFor: typeof j.waitingFor === 'string' ? j.waitingFor : null,
-      name: typeof j.name === 'string' && j.name.trim() ? j.name.trim() : null,
-      nameSource: typeof j.nameSource === 'string' ? j.nameSource : null,
-    };
-    // a process that ended without tidying up leaves its file behind, and the
-    // session resumed since has another: the one started last is the session's
-    const other = byId.get(rec.id);
-    if (!other || (rec.startedAt || 0) >= (other.startedAt || 0)) byId.set(rec.id, rec);
-    byPid.set(rec.pid, rec);
+    const rec = registry.record(readJson(path.join(CLAUDE_SESSIONS_DIR, name)), process.platform);
+    if (rec) records.push(rec);
   }
-  return { byId, byPid };
+  return registry.index(records);
 }
 
 function attachProcess(id, s, rec) {
