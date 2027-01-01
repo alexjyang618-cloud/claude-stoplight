@@ -38,6 +38,7 @@ const tipLib = require('./lib/tip');
 const cloudLib = require('./lib/cloud');
 const cloudWatchLib = require('./lib/cloud-watch');
 const cloudClaude = require('./lib/cloud-claude');
+const cloudCodex = require('./lib/cloud-codex');
 
 // Software rendering: drops the GPU process / shared textures, a big chunk of
 // the app's memory footprint. Plenty for a tiny widget with CSS animations.
@@ -74,7 +75,8 @@ const CLAUDE_SETTINGS = path.join(CLAUDE_DIR, 'settings.json');
 // has been moved
 const CLAUDE_CONFIG = process.env.CLAUDE_CONFIG_DIR || SMOKE ? path.join(CLAUDE_DIR, '.claude.json') : path.join(os.homedir(), '.claude.json');
 // Codex's folder: its hooks, the trust its user has given them, whether it is
-// signed in (the file is looked for, never read), its sessions as it writes
+// signed in (the file is looked for, and read only to ask after its cloud
+// sessions, when its user has asked for those), its sessions as it writes
 // them, and the names it has given them.
 const CODEX_DIR = process.env.CODEX_HOME || own('codex', path.join(os.homedir(), '.codex'));
 const CODEX_HOOKS = path.join(CODEX_DIR, 'hooks.json');
@@ -118,6 +120,7 @@ const DEFAULTS = {
   claude: true, // follow Claude Code, where it is installed
   codex: true, // and Codex
   claudeCloud: true, // and the sessions of Claude Code's that run in the cloud (lib/cloud.js)
+  codexCloud: false, // and Codex's: only at its user's word, since it takes Codex's sign-in (lib/cloud-codex.js)
 };
 const AGENTS = ['claude', 'codex'];
 const AGENT_NAMES = { claude: 'Claude', codex: 'Codex' };
@@ -260,6 +263,7 @@ function loadConfig() {
   config.shortcut = shortcutOf(config.shortcut, DEFAULTS.shortcut);
   for (const agent of AGENTS) config[agent] = config[agent] !== false;
   config.claudeCloud = config.claudeCloud !== false;
+  config.codexCloud = config.codexCloud === true;
   config.codexStale = Array.isArray(config.codexStale) ? config.codexStale.filter((h) => typeof h === 'string').slice(-20) : [];
 }
 
@@ -1312,7 +1316,7 @@ function flushCloud() {
 
 // A scripted run has no service to ask: it is given answers by the script, and
 // a clock the script moves (lib/smoke.js).
-const smokeCloud = { answers: {}, skew: 0 };
+const smokeCloud = { answers: {}, skew: 0, opened: [] };
 const cloudNow = () => Date.now() + (SMOKE ? smokeCloud.skew : 0);
 
 function cloudFetch(agent) {
@@ -1342,10 +1346,23 @@ const CLOUDS = {
       if (Date.now() >= usageState.renewAt) renewSignIn('timer');
     },
   }),
+  // Codex's sign-in, read here and nowhere else in the widget, and only while
+  // its user has asked for its cloud sessions (lib/cloud-codex.js says why).
+  // Codex renews it when it runs; the widget never does.
+  codex: () => ({
+    credentials() {
+      if (SMOKE) return smokeCloud.answers.codex ? { token: 'scripted', account: 'scripted', expired: false } : null;
+      return cloudCodex.credentials(readJson(CODEX_AUTH), Date.now());
+    },
+    request: (c) => cloudCodex.request({ token: c.token, account: c.account, version: app.getVersion() }),
+    read: cloudCodex.rows,
+    hosts: [cloudCodex.HOST],
+    renew() {},
+  }),
 };
 const cloudWatches = new Map(); // agent -> the watch kept on its service
 
-const cloudOn = (agent) => Object.hasOwn(CLOUDS, agent) && agentOn(agent) && config[`${agent}Cloud`] !== false;
+const cloudOn = (agent) => Object.hasOwn(CLOUDS, agent) && agentOn(agent) && config[`${agent}Cloud`] === true;
 
 // Follow each agent's cloud sessions, or stop following them, as it stands now.
 function followCloud() {
@@ -1378,7 +1395,7 @@ function followCloud() {
     watch.stop();
     // turned off, what was known of them is not kept for a later day. (An
     // agent that is only not there just now may be back.)
-    if (config[`${agent}Cloud`] === false || config[agent] === false) watch.forget();
+    if (config[`${agent}Cloud`] !== true || config[agent] === false) watch.forget();
     livenessLog(`${agent} cloud: no longer followed`);
     let changed = false;
     for (const map of [sessions, removed]) {
@@ -1450,7 +1467,9 @@ function goToCloud(id, s) {
     if (win && !win.isDestroyed()) win.webContents.send('note', { id, text: 'It has no page to open' });
     return;
   }
-  shell.openExternal(url).catch((err) => livenessLog(`cloud: its page could not be opened (${err && err.message})`));
+  // (a scripted run opens nothing: it notes what would have been)
+  if (SMOKE) smokeCloud.opened.push(url);
+  else shell.openExternal(url).catch((err) => livenessLog(`cloud: its page could not be opened (${err && err.message})`));
   livenessLog(`cloud: ${String(id).slice(0, 24)} opened in the browser`);
   markSeen([id]);
   const watch = cloudWatches.get(s.provider);
@@ -2663,7 +2682,7 @@ function applySettings(next) {
   config.pruneHours = savedLib.number(next.pruneHours, 1, 168, was.pruneHours);
   config.idleHours = savedLib.number(next.idleHours, 0, 168, was.idleHours);
   config.notifyAfterSec = savedLib.number(next.notifyAfterSec, 0, 3600, was.notifyAfterSec);
-  for (const key of ['statusLine', 'statusLineShow', 'usageRenew', 'dimIdle', 'clickThroughIdle', 'hideFullscreen', 'notify', 'notifySound', 'notifyDone', 'notifyUsage', 'answer', 'claudeCloud']) {
+  for (const key of ['statusLine', 'statusLineShow', 'usageRenew', 'dimIdle', 'clickThroughIdle', 'hideFullscreen', 'notify', 'notifySound', 'notifyDone', 'notifyUsage', 'answer', 'claudeCloud', 'codexCloud']) {
     config[key] = flag(key, Boolean(was[key]));
   }
   if (THEMES.includes(next.theme)) config.theme = next.theme;
@@ -2693,6 +2712,7 @@ function applySettings(next) {
   if (config.sizePct !== was.sizePct) applyWidgetSize();
   if (typeof next.autostart === 'boolean' && next.autostart !== autostartEnabled()) setAutostart(next.autostart);
   if (config.hideFullscreen !== was.hideFullscreen) watchFullscreen();
+  if (config.claudeCloud !== was.claudeCloud || config.codexCloud !== was.codexCloud) followCloud();
   sendConfigToWidget();
   pushState();
 }
@@ -2753,6 +2773,9 @@ function settingsForPage() {
     codexTrust: agentPresent('codex') ? codexTrustNow() : 'none',
     // the sessions that run in the cloud: shown or not
     claudeCloud: config.claudeCloud !== false,
+    codexCloud: config.codexCloud === true,
+    // (Codex keeps its sign-in in a file only when it is signed in with ChatGPT in the usual way)
+    codexSignedIn: agentPresent('codex') && fs.existsSync(CODEX_AUTH),
     name: NAME,
     port: config.port,
     portNote,
@@ -4367,6 +4390,24 @@ function runSmoke() {
     // sessions that have ended and can be taken up again, by name, and what would be typed for each
     resumable: () => ended.map((e) => e.label),
     resumeCommands: () => ended.map((e) => terminalLib.resumeCommand(e.id, e.provider)),
+    // the cloud sessions: the answers a service would give, a clock to move,
+    // and the pages a click would have opened
+    cloud: {
+      answer(agent, body, status = 200, headers = {}) {
+        smokeCloud.answers[agent] = body === null ? null : { body, status, headers };
+      },
+      pass(ms) {
+        smokeCloud.skew += ms;
+      },
+      look: (reason) => Promise.all([...cloudWatches.values()].filter((watch) => watch.running()).map((watch) => watch.look(reason))),
+      follow: followCloud,
+      opened: () => smokeCloud.opened.slice(),
+      books: (agent) => (cloudWatches.has(agent) ? cloudLib.serialize(cloudWatches.get(agent).state()) : null),
+      set(agent, on) {
+        config[`${agent}Cloud`] = on;
+        followCloud();
+      },
+    },
     // Codex, which the run brings in part way through: its folder, and what
     // the widget has made of it
     codex: {
