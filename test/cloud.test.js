@@ -466,6 +466,32 @@ test('a waiting one says what it wants, and since when it has asked', () => {
   assert.equal(r.said, null);
 });
 
+test('one held for leave, which says no time of asking, is one wait whatever else happens in it', () => {
+  const held = (at) => C.rows({ data: [claudeRow({ worker_status: 'requires_action', status_bucket: 'blocked', last_event_at: iso(at), external_metadata: {} })] });
+  const [first] = held(NOW - 9 * MIN);
+  assert.equal(first.wants, 'permission');
+  // (no time is made up for it: lib/cloud.js counts from when it was first seen to wait)
+  assert.equal(first.since, null);
+  const books = K.createState();
+  const config = { notify: true, notifyAfterSec: 30, notifyDone: true };
+  const key = (s) => alerts.wanted([['c', s]], { names: new Map(), config, up: new Map(), now: NOW }).list.map((a) => a.key).join();
+  let s = K.take(null, K.onSuccess(books, NOW - 12 * MIN, C.rows({ data: [claudeRow({ worker_status: 'running', status_bucket: 'working' })] }))[0], { provider: 'claude', now: NOW - 12 * MIN, news: false }).session;
+  s = K.take(s, K.onSuccess(books, NOW - 8 * MIN, held(NOW - 9 * MIN))[0], { provider: 'claude', now: NOW - 8 * MIN, news: true }).session;
+  const wait = s.wait;
+  const told = key(s);
+  assert.equal(s.since, NOW - 9 * MIN);
+  // something else happens in it, twice, while it is still held
+  for (const at of [NOW - 5 * MIN, NOW - 2 * MIN]) {
+    const [r] = K.onSuccess(books, at + MIN, held(at));
+    // (hidden while it waited, it is not back for that)
+    assert.equal(K.wakes(r, s), false);
+    s = K.take(s, r, { provider: 'claude', now: at + MIN, news: true }).session;
+    assert.equal(s.wait, wait);
+    assert.equal(s.since, NOW - 9 * MIN);
+    assert.equal(key(s), told);
+  }
+});
+
 test('sessions on a computer of the user\'s, archived ones and scheduled runs are left out', () => {
   const data = [
     claudeRow({ id: 'cse_bridge', environment_kind: 'bridge' }),
