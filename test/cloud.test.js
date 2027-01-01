@@ -533,6 +533,18 @@ test('sessions on a computer of the user\'s, archived ones and scheduled runs ar
   assert.equal(C.rows({ error: 'gone' }), null);
 });
 
+test('one the service lists as failed is a row that stopped, and is not left out with the archived', () => {
+  const [r] = C.rows({ data: [claudeRow({ status: 'failed', status_bucket: undefined, status_line: 'The container could not be started' })] });
+  assert.equal(r.state, 'failed');
+  assert.equal(r.failure, 'stopped');
+  assert.equal(r.said, 'The test passes now.');
+  // seen at work and then listed so, it has stopped, and the lamp flinches
+  const { session: s } = took(null, {}, { now: NOW - 5 * MIN });
+  const out = K.take(s, K.row(r, NOW), { provider: 'claude', now: NOW, news: true });
+  assert.equal(out.react, 'flinch');
+  assert.equal(s.failure, 'stopped');
+});
+
 test('where it works is found however the answer says it', () => {
   const where = (more) => {
     const [r] = C.rows({ data: [claudeRow(more)] });
