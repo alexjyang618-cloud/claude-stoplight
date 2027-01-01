@@ -114,7 +114,7 @@
   // The one of these figures ([{ percent, pace, held }]) that binds first. It
   // is what the lamp's ring shows. One at its limit comes before any that is
   // not; then the one that runs out soonest, of those that run out before
-  // they reset; then the fullest. One that is held by another (see holders)
+  // they reset; then the fullest, whatever its colour. One that is held by another (see holders)
   // gives way to every one that is not: it is the other that binds. How old a
   // figure is does not come into it: what is used of a window only grows
   // until it resets, so an old 71% still binds before a new 9%. Returns null
@@ -124,10 +124,9 @@
     // [how pressing, and among those as pressing, which first]
     const weigh = (r) => {
       if (r.held) return [-1, r.percent];
-      if (r.percent >= 100) return [3, 0];
-      const t = tone(r.percent, r.pace);
-      if (t && r.pace && r.pace.runsOutAt) return [2, -r.pace.runsOutAt];
-      return [t ? 1 : 0, r.percent];
+      if (r.percent >= 100) return [2, 0];
+      if (r.pace && r.pace.runsOutAt) return [1, -r.pace.runsOutAt];
+      return [0, r.percent];
     };
     let best = null;
     let most = null;

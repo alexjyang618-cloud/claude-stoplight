@@ -339,3 +339,15 @@ test("a limit named in a sentence keeps a model's capital", () => {
   assert.equal(Pace.limitSpoken({ key: 'spend', label: 'Spend', name: 'Spend' }), 'spend');
   assert.equal(Pace.limitSpoken({ key: 'gpt_spark:weekly', label: 'GPT 5.3 Co', name: 'GPT 5.3 Co Week' }), 'GPT 5.3 Co Week');
 });
+
+test('with none reached or running out, the ring shows the fullest', () => {
+  const r = (name, percent, pace) => ({ name, percent, pace });
+  const lasts = week(96, HOUR);
+  assert.equal(lasts.runsOutAt, null);
+  // a spend limit has no pace and is amber at 90%, but is not fuller than 96%
+  assert.equal(Pace.tone(93, null), 'amber');
+  assert.equal(Pace.tightest([r('spend', 93, null), r('week', 96, lasts)]).name, 'week');
+  assert.equal(Pace.tightest([r('week', 96, lasts), r('spend', 93, null)]).name, 'week');
+  // one that does run out still comes first
+  assert.equal(Pace.tightest([r('week', 96, lasts), r('soon', 40, week(40, 6.3 * DAY))]).name, 'soon');
+});
