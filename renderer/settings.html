@@ -82,6 +82,12 @@
             </span>
             <button type="button" class="act" id="hooks" data-does="toggle-hooks" data-says="hooks-said" aria-labelledby="hooks hooks-name" aria-describedby="hooks-note"></button>
           </div>
+          <label class="row sub" id="claudeCloud-row">
+            <span class="text"><span id="claudeCloud-name">Show its cloud sessions</span>
+              <small id="claudeCloud-note">Those that run on Anthropic's servers (Claude Code on the web). Anthropic is asked for their list with Claude Code's sign-in: every few minutes while one is working, every ten to thirty minutes otherwise, and when you open the panel.</small>
+            </span>
+            <input type="checkbox" id="claudeCloud" aria-labelledby="claudeCloud-name" aria-describedby="claudeCloud-note">
+          </label>
           <label class="row">
             <span class="text"><span id="codexOn-name">Follow Codex</span>
               <small id="codexOn-note"></small>
@@ -97,6 +103,12 @@
             </span>
             <button type="button" class="act" id="codexHook" data-does="toggle-codex-hook" data-says="codexHook-said" aria-labelledby="codexHook codexHook-name" aria-describedby="codexHook-note"></button>
           </div>
+          <label class="row sub" id="codexCloud-row">
+            <span class="text"><span id="codexCloud-name">Show its cloud sessions</span>
+              <small id="codexCloud-note"></small>
+            </span>
+            <input type="checkbox" id="codexCloud" aria-labelledby="codexCloud-name" aria-describedby="codexCloud-note">
+          </label>
           <div class="row">
             <span class="text"><span id="agentFiles-name">The agents' files</span>
               <small class="note">

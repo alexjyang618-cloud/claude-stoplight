@@ -24,6 +24,13 @@ const CODEX_HOOK_NOTE = {
   disabled: 'Installed, but turned off in Codex.',
 };
 
+// What is said of Codex's cloud sessions: what turning them on agrees to, or
+// that there is no sign-in to ask with.
+const CODEX_CLOUD_NOTE = {
+  ready: "Those that run on OpenAI's servers. Off until you turn it on, because OpenAI is asked for their list with Codex's own sign-in, which Telltale otherwise never reads. OpenAI does not say how a turn ended, so one is shown as finished only if it was seen at work.",
+  signedOut: 'Codex is not signed in on this computer, so there is nothing to ask OpenAI with.',
+};
+
 // each control, and the setting it is
 const FIELDS = {
   size: 'sizePct',
@@ -42,6 +49,8 @@ const FIELDS = {
   usageRenew: 'usageRenew',
   claudeOn: 'claude',
   codexOn: 'codex',
+  claudeCloud: 'claudeCloud',
+  codexCloud: 'codexCloud',
   answer: 'answer',
   idle: 'idleHours',
   prune: 'pruneHours',
@@ -164,6 +173,13 @@ function show(s) {
   $('codexHook').textContent = s.codexHook ? 'Remove' : 'Install';
   $('codexHook-note').textContent = CODEX_HOOK_NOTE[s.codexHook ? s.codexTrust : 'none'] || CODEX_HOOK_NOTE.none;
   $('codexHook-note').classList.toggle('warn', !s.codexHook || s.codexTrust === 'untrusted' || s.codexTrust === 'disabled');
+  // each one's cloud sessions, which mean something only while it is followed.
+  // Codex's need its sign-in: with none they cannot be turned on, though what
+  // was turned on before can still be turned off.
+  $('claudeCloud-row').hidden = !claudeOn;
+  $('codexCloud-row').hidden = !codexOn;
+  $('codexCloud').disabled = !s.codexSignedIn && !s.codexCloud;
+  $('codexCloud-note').textContent = CODEX_CLOUD_NOTE[s.codexSignedIn ? 'ready' : 'signedOut'];
   // what is only Claude Code's to offer
   for (const id of ['statusLine', 'usageRenew']) $(id).disabled = !claudeOn;
 
