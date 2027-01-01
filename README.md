@@ -302,7 +302,7 @@ The scripted run is also there to use by hand: start the app with `TELLTALE_SMOK
 
 To run a second copy beside an installed one, point `TELLTALE_DATA_DIR`, `CLAUDE_CONFIG_DIR` and `CODEX_HOME` at scratch folders and give it another port in its `config.json`.
 
-If port `47615` clashes with something on your machine, pick a different port in Settings.
+If port `47615` clashes with something on your machine, pick a different port in Settings. The new one is listened on before anything is changed: if it cannot be had either, Telltale stays on the one it was using, and the page says so.
 
 ## License
 

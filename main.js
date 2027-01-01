@@ -8,6 +8,7 @@ const os = require('os');
 const G = require('./renderer/geometry.js'); // the opened widget's shape, shared with the page
 const Pace = require('./renderer/pace.js'); // what a limit is called, and which one the lamp's ring may be set to
 const { readJson, writeFile, writeJson, backup, bringOver } = require('./lib/files');
+const { takeOver } = require('./lib/listen');
 const sessionLib = require('./lib/sessions');
 const registry = require('./lib/registry');
 const contextLib = require('./lib/context');
@@ -1288,8 +1289,9 @@ function salvagePayload(text) {
   return payload;
 }
 
-function startServer() {
-  server = http.createServer((req, res) => {
+// what hears the hooks, not yet listening
+function hookServer() {
+  return http.createServer((req, res) => {
     const url = req.url || '';
     // What was registered under the widget's old name is still heard: a session
     // that started before the hooks were rewritten goes on posting there.
@@ -1368,6 +1370,10 @@ function startServer() {
     });
     req.on('error', () => {});
   });
+}
+
+function startServer() {
+  server = hookServer();
   server.on('error', (err) => {
     // (a scripted run has nobody to read a dialog: it says so in the log, and ends)
     if (err.code === 'EADDRINUSE' && SMOKE) {
@@ -1388,11 +1394,18 @@ function startServer() {
   server.listen(config.port, '127.0.0.1');
 }
 
-function restartServer() {
-  try {
-    if (server) server.close();
-  } catch {}
-  startServer();
+// Move to another port, as asked in the settings. Says whether it could be had:
+// where not, the one in use goes on being listened on (lib/listen.js).
+async function takePort(port) {
+  const next = hookServer();
+  const err = await takeOver(server, next, port);
+  if (err) {
+    livenessLog(`port ${port} could not be opened (${err.code || err.message}); still on ${config.port}`);
+    return false;
+  }
+  next.on('error', (e) => livenessLog(`server error: ${e && e.message}`));
+  server = next;
+  return true;
 }
 
 // ---------------------------------------------------------------- liveness
@@ -2258,6 +2271,7 @@ function openSettings() {
     settingsWin.focus();
     return;
   }
+  portNote = '';
   settingsWin = new BrowserWindow({
     parent: ownerWin,
     width: SETTINGS_W,
@@ -2300,6 +2314,29 @@ function applyTheme() {
   nativeTheme.themeSource = config.theme;
 }
 
+// One change from the settings page at a time. A new port is listened on before
+// anything is made of it: nothing is saved, and no hook rewritten, for one that
+// cannot be had.
+let settingsTurn = Promise.resolve();
+let portNote = ''; // why the last port asked for was not taken, for the page
+
+function saveSettings(next) {
+  const turn = settingsTurn.then(async () => {
+    const port = clampInt(next.port, 1024, 65535, config.port);
+    let kept = next;
+    if (port !== config.port) {
+      const had = await takePort(port);
+      portNote = had ? '' : `Port ${port} could not be opened (another program may be using it), so ${NAME} is still on ${config.port}.`;
+      if (!had) kept = Object.assign({}, next, { port: config.port });
+    }
+    applySettings(kept);
+    return settingsForPage();
+  });
+  settingsTurn = turn.catch(() => {});
+  return turn;
+}
+
+// (a port in `next` that differs from the one set is already being listened on)
 function applySettings(next) {
   const was = Object.assign({}, config);
   const flag = (key, dflt) => (typeof next[key] === 'boolean' ? next[key] : dflt);
@@ -2323,14 +2360,13 @@ function applySettings(next) {
   if (config.theme !== was.theme) applyTheme();
   if (config.shortcut !== was.shortcut) setShortcut();
   const portChanged = config.port !== was.port;
-  if (portChanged) restartServer();
   if (!config.answer) for (const ask of [...asks.keys()]) letGo(ask);
   // hooks embed the port in their URL, and one of them whether it waits
   if ((portChanged || config.answer !== was.answer) && agentOn('claude') && hooksInstalled()) installHooks(false);
   // Codex's has it in its script, so the line Codex's user agreed to stands
   if (portChanged && agentOn('codex') && codexHookInstalled()) {
-    writeCodexScript();
-    if (!codexHookComplete()) installCodexHook(false);
+    if (!writeCodexScript()) dialog.showErrorBox(NAME, `${CODEX_SCRIPT} could not be written, so Codex's hook still calls port ${was.port}. It is written again when ${NAME} next starts.`);
+    else if (!codexHookComplete()) installCodexHook(false);
   }
   for (const agent of AGENTS) if (config[agent] !== was[agent]) switchAgent(agent);
   // so does the status line command, and whether what comes back is shown
@@ -2391,6 +2427,7 @@ function settingsForPage() {
     codexTrust: agentPresent('codex') ? codexTrustNow() : 'none',
     name: NAME,
     port: config.port,
+    portNote,
     sizePct: config.sizePct,
     pruneHours: config.pruneHours,
     idleHours: config.idleHours,
@@ -3795,10 +3832,7 @@ ipcMain.on('settings:choosing', (_e, on) => {
   if (on) globalShortcut.unregisterAll();
   else setShortcut();
 });
-ipcMain.handle('settings:save', (_e, s) => {
-  applySettings(s && typeof s === 'object' ? s : {});
-  return settingsForPage();
-});
+ipcMain.handle('settings:save', (_e, s) => saveSettings(s && typeof s === 'object' ? s : {}));
 
 // ------------------------------------------------------------- first things
 

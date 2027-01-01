@@ -120,6 +120,11 @@ function show(s) {
     else if (!busy(id)) write(id);
   }
   $('sizeVal').textContent = `${$('size').value}%`;
+  // why a port asked for was not taken, and the field back to the one in use
+  if ($('port-said').textContent !== (s.portNote || '')) {
+    $('port-said').textContent = s.portNote || '';
+    if (s.portNote) write('port');
+  }
   showDial(s);
   for (const b of themes) {
     const on = b.value === (s.theme || 'system');
@@ -242,7 +247,8 @@ function keep(id) {
   }
   written[id] = value;
   if (e.type !== 'range') e.value = value;
-  if (value !== settings[key]) save({ [key]: value });
+  // (what was said of the last port asked for goes with the asking of another)
+  if (value !== settings[key]) save(id === 'port' ? { port: value, portNote: '' } : { [key]: value });
 }
 
 for (const id of Object.keys(FIELDS)) {

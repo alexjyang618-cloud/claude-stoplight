@@ -211,9 +211,12 @@
           </label>
           <label class="row">
             <span class="text"><span id="port-name">Port</span>
-              <small id="port-note">Changing it rewrites the hooks.</small>
+              <small class="note">
+                <span id="port-note">Changing it rewrites the hooks.</span>
+                <span class="said" id="port-said" role="status"></span>
+              </small>
             </span>
-            <span class="control"><input type="number" id="port" min="1024" max="65535" aria-labelledby="port-name" aria-describedby="port-note"></span>
+            <span class="control"><input type="number" id="port" min="1024" max="65535" aria-labelledby="port-name" aria-describedby="port-note port-said"></span>
           </label>
         </section>
 
