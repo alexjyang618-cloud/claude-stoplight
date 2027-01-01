@@ -360,6 +360,7 @@ function loadSessions() {
   const saved = readJson(STATE_PATH);
   dismissed = dismissLib.restore(saved && saved.dismissed, Date.now());
   ended = restoreEnded(saved && saved.ended, Date.now());
+  codexWaits = codexLib.waitsKept(saved && saved.codexWaits);
   if (saved && Array.isArray(saved.sessions)) {
     const now = Date.now();
     const back = (rows) => sessionLib.restoreAll(rows, now).filter(([, s]) => s.pid || now - s.lastEvent <= RESTORE_UNVERIFIED_MS);
@@ -403,6 +404,8 @@ function forget(id) {
   extras.delete(id);
   codexRestored.delete(id);
   codexHistory.delete(id);
+  codexWaits.delete(id);
+  codexLeft.delete(id);
 }
 
 // A session is over, whether it was on the widget or hidden from it: noted, to
@@ -451,7 +454,7 @@ function flushSessions() {
   // (a cloud session is not kept here: what was last known of it is in the books of its service)
   const rows = (map) => [...map].filter(([, s]) => !s.cloud).map(([id, s]) => [id, sessionLib.serialize(s)]);
   try {
-    writeJson(STATE_PATH, { sessions: rows(sessions), hidden: rows(removed), dismissed: [...dismissed], ended });
+    writeJson(STATE_PATH, { sessions: rows(sessions), hidden: rows(removed), dismissed: [...dismissed], ended, codexWaits: codexWaitsNow() });
   } catch {}
 }
 
@@ -881,7 +884,49 @@ const hereCodex = (s) => s.provider === 'codex' && !s.cloud;
 // sessions first met in what was read as history: what ended then is not news
 const codexHistory = new Set();
 const codexRestored = new Map(); // session id -> { unreadAt, lastEvent } as it was remembered, while its history is read
+// session id -> when it was last heard from before any of its history was read
+// (0 for one first met there), and whether a subagent's history is news, by
+// its follower: see codexTook
+const codexLeft = new Map();
+const codexTells = new WeakMap();
+// thread id -> what was kept of a request for permission it had up when the
+// widget was last shut (lib/codex-sessions.js: waitKept), until it is found
+let codexWaits = new Map();
 let codexPushTimer = null;
+
+// The requests that are up now, to be kept over a restart: those kept from the
+// last one whose threads have not been found yet (once the locks have been
+// looked at, a thread not found is not open), and those of the threads being
+// followed that their sessions show as waiting. (One that Codex's own reviewer
+// is still looking at is not shown, and not kept.)
+function codexWaitsNow() {
+  const list = looked.codex ? [] : [...codexWaits];
+  for (const t of codexWatch.threads()) {
+    const s = sessions.get(t.session) || removed.get(t.session);
+    const who = s && codexLib.isAgent(t.f) ? s.agents.get(t.thread) : s;
+    const kept = who && who.wait ? codexLib.waitKept(t.f, who.wait.since) : null;
+    if (kept) list.push([t.thread, kept]);
+  }
+  return list;
+}
+
+// A thread has been found whose request was up when the widget was last shut.
+// Codex's hook does not say so again: if its history shows the request still
+// unanswered, it is waited for as it was, to be answered in Codex's own window.
+function codexAskedStill(t) {
+  const kept = codexWaits.get(t.thread);
+  if (!codexWaits.delete(t.thread)) return;
+  const still = codexLib.askedStill(t.f, kept);
+  if (!still) return;
+  const known = sessions.get(t.session) || removed.get(t.session);
+  const last = known ? known.lastEvent : 0;
+  livenessLog(`codex: ${t.thread.slice(0, 8)} is still asking leave for ${still[1].tool_name}, as it was when the widget was shut`);
+  applyCodex(t.session, still[0], still[1], Math.min(kept.since, Date.now()), null, true);
+  // (it has been waiting since it asked, and was last heard from when it was)
+  const s = sessions.get(t.session) || removed.get(t.session);
+  if (s) s.lastEvent = Math.max(s.lastEvent, last);
+  watchCodexWaits();
+}
 
 // (a file is read many lines at a time: the page is told once)
 function codexChanged() {
@@ -897,8 +942,12 @@ function codexChanged() {
 // `replay`: it was written before the session was being followed.
 function applyCodex(id, event, payload, now, ask, replay) {
   if (dismissed.has(id)) {
-    // one the user took off the widget stays off until it is put to use
-    if (dismissLib.hidden(event, payload, sessionLib.BLOCKED, { replay, at: now, removedAt: dismissed.get(id) }) !== 'wake') {
+    // One the user took off the widget stays off until it is put to use: by
+    // something written after it was taken off. That is asked of a line read
+    // as it is written as much as of one read over: the file is looked at
+    // every second or so, and a call written a moment before the row was
+    // removed is read a moment after.
+    if (dismissLib.hidden(event, payload, sessionLib.BLOCKED, { replay: true, at: codexLib.writtenBy(event, now), removedAt: dismissed.get(id) }) !== 'wake') {
       keepHidden(id, event, payload, now, ask);
       return null;
     }
@@ -932,9 +981,10 @@ function applyCodex(id, event, payload, now, ask, replay) {
 // A thread's file has moved on. If a request of its is being held for the
 // panel and the call it is about has come back as still running, Codex has
 // stopped waiting for it: it is let go of, so that Codex asks in its own
-// window, which is what stops its clock.
+// window, which is what stops its clock. (Another call made alongside, come
+// back as still running, says nothing of the one that is asked about.)
 function codexMoved(t, out) {
-  if (!out.running) return;
+  if (!out.yielded) return;
   for (const [ask, a] of [...asks]) {
     if (!a.codex || a.codex.t !== t) continue;
     livenessLog(`codex: ${ask} is let go of, Codex has stopped waiting for it`);
@@ -958,7 +1008,20 @@ function codexTook(t, out, rec, { replay }) {
     const known = sessions.get(id) || removed.get(id);
     if (known) codexRestored.set(id, { unreadAt: known.unreadAt, lastEvent: known.lastEvent });
   }
-  for (const [event, payload] of out.events || []) {
+  // A subagent's history, read over, is news only while it is still at work,
+  // or where its end is the first that is heard of its session's turn being
+  // over (lib/codex-sessions.js: agentTells). That is told by when the session
+  // was last heard from before any history of its was read, and is decided
+  // once for all of a thread's history.
+  const had = sessions.get(id) || removed.get(id) || null;
+  const last = had ? had.lastEvent : 0;
+  if (replay && (!had || !codexLeft.has(id))) codexLeft.set(id, last);
+  if (replay && !own && !codexTells.has(t.f)) {
+    const above = codexWatch.thread(id);
+    codexTells.set(t.f, codexLib.agentTells(t.f, above && above.f, { left: codexLeft.get(id), lastEvent: last }));
+  }
+  const events = replay && !own && !codexTells.get(t.f) ? [] : out.events || [];
+  for (const [event, payload] of events) {
     // its subagents that are still at work when its turn ends, as Claude Code
     // lists them, with the commands it left running
     if (event === 'Stop' && own) {
@@ -974,6 +1037,8 @@ function codexTook(t, out, rec, { replay }) {
   const s = sessions.get(id) || removed.get(id);
   if (!s) return;
   if (!own) {
+    // (what a subagent did before it was followed is not when its session was last heard from)
+    if (replay && s.lastEvent < last) s.lastEvent = last;
     // what a subagent was told to do is its task
     const a = out.asked ? s.agents.get(t.thread) : null;
     if (a && !a.what) {
@@ -1003,6 +1068,7 @@ function codexTook(t, out, rec, { replay }) {
 // A thread is being followed from here on.
 function codexFound(t) {
   livenessLog(`codex: following ${t.thread.slice(0, 8)}${codexLib.isAgent(t.f) ? ' (a subagent)' : ''}`);
+  codexAskedStill(t);
   if (!codexLib.isSession(t.f)) return;
   const s = sessions.get(t.thread) || removed.get(t.thread);
   if (!s) return;
@@ -1093,12 +1159,18 @@ function nameCodex(id, s) {
 
 // What is known of a Codex session beyond its file: its name, and the process
 // it is open in, which is whoever holds its lock.
+const codexHosted = new WeakSet(); // the threads whose lock's holder has been asked for and found, since each was found open
+
 function aboutCodex(id, s) {
   refreshCodexNames();
   nameCodex(id, s);
   const t = codexWatch.thread(id);
   if (t && codexLib.isScript(t.f)) s.script = true;
-  if (!t || (s.pid && running(s.pid))) return;
+  // Asked once for each time a thread is found open. The process remembered
+  // from before the widget was last shut may still be running and no longer
+  // be the one the thread is open in: closed in the desktop app, say, and
+  // taken up again in a terminal meanwhile.
+  if (!t || (codexHosted.has(t) && s.pid && running(s.pid))) return;
   let list = [];
   try {
     list = desk.holders(t.lock);
@@ -1107,6 +1179,8 @@ function aboutCodex(id, s) {
   }
   const host = list.find((p) => /^codex/.test(p.name)) || list[0];
   if (!host) return;
+  codexHosted.add(t);
+  if (s.pid === host.pid && s.pname === (host.name || null)) return;
   s.pid = host.pid;
   s.pname = host.name || null;
   s.pstart = null;
@@ -1123,6 +1197,10 @@ function reconcileCodex() {
     if (!hereCodex(s) || codexWatch.thread(id) || Math.abs(now - s.lastEvent) < CODEX_GRACE_MS) continue;
     dropCodex(id, 'no thread of it is open');
   }
+  // (a thread given another name while it sits idle starts nothing and ends
+  // nothing: the list of names is looked at here too, which is one look at
+  // its date unless it has changed)
+  if ([...sessions.values(), ...removed.values()].some(hereCodex)) refreshCodexNames();
   // (every thread that is open has had its file read by now)
   if (!looked.codex) {
     looked.codex = true;
@@ -1148,6 +1226,9 @@ function followCodex() {
   }
   codexStarted = on;
   if (on) {
+    // (one that was asking for leave when the widget was shut may have been
+    // asking ever since: it is looked at again however long ago that was)
+    codexWatch.expect([...codexWaits.keys(), ...theirs().filter((id) => (sessions.get(id) || removed.get(id)).state === 'permission')]);
     codexWatch.start();
     return;
   }
@@ -1187,6 +1268,11 @@ async function codexHook(event, payload, res) {
     const thread = typeof payload.agent_id === 'string' && payload.agent_id ? payload.agent_id.toLowerCase() : id;
     if (thread === id) codexWatch.know(id, payload.transcript_path);
     const known = codexWatch.thread(thread);
+    // What its process is running, looked at before Codex is told anything:
+    // answered at once, it may ask its user and be allowed before anything
+    // else here has been looked at, and the command is then one that was not
+    // there (see watchCodexWaits).
+    const before = codexPrograms(id);
     if (!config.answer || (known && !codexOffer(known, payload))) nothing();
     // the call it is about is the last thing in the file: read up to it
     const t = await codexWatch.find(thread);
@@ -1196,7 +1282,9 @@ async function codexHook(event, payload, res) {
     }
     // (a subagent's is shown with its session, which may not have been come to yet)
     if (!codexWatch.thread(t.session)) await codexWatch.find(t.session);
-    const got = codexLib.asked(t.f, payload, came);
+    // (with another thread at work there, what was running says nothing of this one)
+    const alone = codexLib.worksAlone(t, codexWatch.threads(), (session) => (sessions.get(session) || {}).pid);
+    const got = codexLib.asked(t.f, payload, came, alone ? before : null);
     if (got.skip || got.over) return nothing();
     const session = t.session;
     const now = Date.now();
@@ -1281,9 +1369,24 @@ function watchCodexFront() {
 // which for a long command is minutes later. But a command that has been
 // allowed is a program started by the session's process: one that was not
 // there when the request came, and is still there a moment later, is taken
-// for the answer. Only where that process has one session at work: with two,
-// there is no telling whose command it is.
+// for the answer (lib/codex-sessions.js: runsSince; what was there when it
+// came is looked at as its hook is taken, before Codex can have asked anyone:
+// see codexHook). Only where that process has one thread at work: with two,
+// a session's own subagents among them, there is no telling whose command it
+// is (lib/codex-sessions.js: worksAlone), and the file is waited for.
 let codexWaitTimer = null;
+
+// The programs a session's process has running now: their ids, or null when
+// there is no telling.
+function codexPrograms(id) {
+  const s = sessions.get(id);
+  if (!s || !s.pid || !desk.available) return null;
+  try {
+    return windowsLib.childrenOf(desk.processes(), s.pid);
+  } catch {
+    return null;
+  }
+}
 
 function codexWaiting() {
   return codexWatch.threads().filter((t) => t.f.awaited && ![...asks.values()].some((a) => a.codex && a.codex.t === t));
@@ -1304,24 +1407,20 @@ function watchCodexWaits() {
       const s = sessions.get(id);
       const w = t.f.awaited;
       if (!s || !s.pid) continue;
-      const others = codexWatch.threads().some((o) => o !== t && o.f.turn && o.session !== id && (sessions.get(o.session) || {}).pid === s.pid);
-      if (others) continue;
+      if (!codexLib.worksAlone(t, codexWatch.threads(), (session) => (sessions.get(session) || {}).pid)) {
+        // (what was seen of its programs is let go of: one another thread
+        // started meanwhile would pass for its own once that thread is done)
+        w.before = null;
+        w.since = null;
+        continue;
+      }
       try {
         procs = procs || desk.processes();
       } catch {
         return;
       }
       const now = Date.now();
-      const children = windowsLib.childrenOf(procs, s.pid);
-      if (!w.before) {
-        // (the hook's own shell is among them, and goes)
-        w.before = new Set(children);
-        w.since = new Map();
-        continue;
-      }
-      for (const pid of [...w.since.keys()]) if (!children.includes(pid)) w.since.delete(pid);
-      for (const pid of children) if (!w.before.has(pid) && !w.since.has(pid)) w.since.set(pid, now);
-      if (![...w.since.values()].some((at) => now - at >= CODEX_RUNNING_MS)) continue;
+      if (!codexLib.runsSince(w, windowsLib.childrenOf(procs, s.pid), now, CODEX_RUNNING_MS)) continue;
       const over = codexLib.answered(t.f);
       livenessLog(`codex: ${id.slice(0, 8)} is running what it asked about`);
       if (over) applyCodex(id, over[0], over[1], now, null, false);

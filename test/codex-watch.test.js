@@ -526,3 +526,134 @@ test('a thread being followed is followed again after a reset, however long it h
   await h.w.sync();
   assert.equal(h.w.thread(A), null);
 });
+
+test('a thread that is expected is followed however long it has been quiet', async () => {
+  const h = home();
+  const long = NOW - 30 * 86400000;
+  for (const id of [A, B]) {
+    h.write(id, meta(id, {}, long) + started(long) + called(long + 1000, 'c1', 'npm publish'));
+    h.lock(id);
+  }
+  // (as one is that was asking for leave when the widget was last shut)
+  h.w.expect([A.toUpperCase(), 7]);
+  await h.w.sync();
+  assert.deepEqual(h.take().filter((e) => e[0] === 'found'), [['found', A]]);
+  assert.equal(h.w.thread(A).f.turn, 't1');
+  assert.equal(h.w.thread(B), null);
+  // and only the once: closed, and opened again, it is a thread like any other
+  h.lock(A, false);
+  await h.w.sync();
+  h.lock(A);
+  await h.w.sync();
+  assert.equal(h.w.thread(A), null);
+});
+
+test('a file a hook pointed at that is not there is not looked for in place of the one that is', async () => {
+  // The hook of a thread that was closed before it could be followed. Its file
+  // is put away since, and the thread is taken up again in a later one.
+  const h = home();
+  h.write(A, meta(A) + started(NOW, 'old'));
+  h.w.know(A, h.file(A));
+  h.lock(A, false);
+  await h.w.sync();
+  assert.equal(h.w.thread(A), null);
+  fs.unlinkSync(h.file(A));
+  h.write(A, meta(A) + started(NOW, 'new'), '31');
+  h.lock(A);
+  h.now += 5000;
+  await h.w.sync();
+  assert.equal(h.w.thread(A).file, h.file(A, '31'));
+  assert.equal(h.w.thread(A).f.turn, 'new');
+
+  // And one whose thread is open all the while: the file it named has gone,
+  // and the thread is found by the folders, as any other is.
+  const g = home();
+  g.lock(B);
+  g.w.know(B, g.file(B));
+  await g.w.sync();
+  assert.equal(g.w.thread(B), null);
+  g.write(B, meta(B) + started(NOW, 'new'), '31');
+  g.now += 2500;
+  await g.w.sync();
+  assert.equal(g.w.thread(B).file, g.file(B, '31'));
+});
+
+test('a thread found while a look at the locks is under way is not let go of by that look', async () => {
+  const h = home();
+  h.write(A, meta(A) + started(NOW));
+  h.lock(A);
+  // The look lists the locks, and is then held up reading A's file.
+  const { stat, readdir } = fs.promises;
+  const locks = path.join(h.dir, 'thread-writer-locks');
+  let letIn;
+  let listed;
+  const shut = new Promise((resolve) => (letIn = resolve));
+  const listing = new Promise((resolve) => (listed = resolve));
+  fs.promises.stat = async (file, ...rest) => {
+    if (file === h.file(A)) await shut;
+    return stat(file, ...rest);
+  };
+  fs.promises.readdir = async (dir, ...rest) => {
+    const list = await readdir(dir, ...rest);
+    if (dir === locks) listed();
+    return list;
+  };
+  try {
+    const looking = h.w.sync();
+    await listing;
+    // B is opened meanwhile, and asks for permission: its hook has it found
+    h.write(B, meta(B) + started(NOW) + called(NOW, 'c1', 'npm publish'));
+    h.lock(B);
+    h.w.know(B, h.file(B));
+    assert.equal((await h.w.find(B)).thread, B);
+    letIn();
+    await looking;
+  } finally {
+    letIn();
+    Object.assign(fs.promises, { stat, readdir });
+  }
+  // the look did not see B's lock, and that is no sign that it has been let go of
+  assert.deepEqual(h.take().filter((e) => e[0] === 'gone'), []);
+  assert.equal(h.w.thread(B).f.turn, 't1');
+  assert.equal(h.w.threads().length, 2);
+  // and once it has been, the next look says so
+  h.lock(B, false);
+  await h.w.sync();
+  assert.deepEqual(h.take().filter((e) => e[0] === 'gone'), [['gone', B]]);
+});
+
+test('the watch on the locks is let go of when their folder has gone, and set again once it is back', async () => {
+  const h = home();
+  const locks = path.join(h.dir, 'thread-writer-locks');
+  const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  // (a watch of the test's own: what it is told, and whether it is closed)
+  const watch = fs.watch;
+  const made = [];
+  fs.watch = (dir, opts, listener) => {
+    const w = { dir, listener, closed: false, on() {}, close() { w.closed = true; } };
+    made.push(w);
+    return w;
+  };
+  try {
+    await h.w.start();
+    assert.deepEqual(made.map((w) => [w.dir, w.closed]), [[locks, false]]);
+    // a lock made or removed is a change in the folder, and the watch holds
+    made[0].listener('rename', `${A}.lock`);
+    assert.equal(made[0].closed, false);
+    // The folder itself deleted: Windows gives no error for that, only this
+    // same event without end for as long as the watch is held.
+    fs.rmSync(locks, { recursive: true });
+    made[0].listener('rename', 'thread-writer-locks');
+    assert.equal(made[0].closed, true);
+    // it is not watched while it is away, and is again at the first look after it is back
+    await wait(450);
+    assert.equal(made.length, 1);
+    fs.mkdirSync(locks);
+    h.w.soon();
+    await wait(450);
+    assert.deepEqual(made.map((w) => w.closed), [true, false]);
+  } finally {
+    h.w.stop();
+    fs.watch = watch;
+  }
+});
