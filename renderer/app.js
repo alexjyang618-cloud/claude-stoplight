@@ -721,7 +721,7 @@ function renderList(now) {
   fitList();
   if (heir) {
     heir.focus({ preventScroll: true });
-    if (listEl.contains(heir)) heir.scrollIntoView({ block: 'nearest' });
+    if (listEl.contains(heir)) revealRow(heir);
   }
   // A button that has moved since it was last drawn (a session before it has
   // gone, or changed its size) is one the pointer did not go to: it has to be
@@ -759,6 +759,19 @@ function fitList() {
   }
   const most = all <= room ? '' : `${Math.max(G.CELL, fits)}px`;
   if (listEl.style.maxHeight !== most) listEl.style.maxHeight = most;
+  // (in a top corner the far end is the bottom, and may want a little space
+  // after it to be a place the list can rest: page.js, endSpace. In a bottom
+  // corner it is the top of the list, where a row begins as it is.)
+  const space = most && !up ? `${Page.endSpace(laidRows(), Math.max(G.CELL, fits))}px` : '';
+  if (listEl.style.paddingBottom !== space) listEl.style.paddingBottom = space;
+}
+
+const laidRows = () => [...listEl.children].map((row) => ({ top: row.offsetTop, height: row.offsetHeight }));
+
+// A row that has the keyboard is brought into sight, whole.
+function revealRow(row) {
+  const to = Page.reveal(laidRows(), [...listEl.children].indexOf(row), listEl.scrollTop, listEl.clientHeight);
+  if (to !== null) listEl.scrollTop = to;
 }
 
 // Where in the list the panel is, when there is more of it than shows. Drawn
@@ -1280,7 +1293,7 @@ document.addEventListener('keydown', (e) => {
     const to = at < 0 ? listEl.firstElementChild || footEl : all[at + (e.key === 'ArrowUp' ? -1 : 1)];
     if (!to) return;
     to.focus({ preventScroll: true });
-    if (listEl.contains(to)) to.scrollIntoView({ block: 'nearest' });
+    if (listEl.contains(to)) revealRow(to);
   }
 });
 

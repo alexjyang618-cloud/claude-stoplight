@@ -63,5 +63,32 @@
     return [...sessions].sort((a, b) => rank(a) - rank(b) || a.since - b.since);
   }
 
-  return { SEEN_MS, lightOf, lampNames, tildePath, look, rowOrder };
+  // The list of sessions rests only where a row begins at its top (style.css).
+  // These are for the two places that has to be worked out. `rows` are
+  // [{ top, height }] as they are laid out, in any order, and `room` is how much
+  // of the list shows.
+
+  // Where the list has to stand for row `i` to be in sight, all of it, from
+  // where it stands now (`from`); null when it is already. Brought into sight as
+  // anything else is, flush with the far edge, it would then move to the
+  // nearest row's top, which may put it out again.
+  function reveal(rows, i, from, room) {
+    const row = rows[i];
+    if (row.top >= from - 1 && row.top + row.height <= from + room + 1) return null;
+    const least = row.top + row.height - room;
+    // (one taller than the room, or above it: its own top)
+    if (row.top < from || least > row.top) return row.top;
+    return Math.min(...rows.map((r) => r.top).filter((top) => top >= least - 1 && top <= row.top));
+  }
+
+  // How much space is wanted after the last row of a list that runs downwards,
+  // for its end to be a place it can rest: without it, scrolled as far as it
+  // goes, the row at its top is cut.
+  function endSpace(rows, room) {
+    const most = Math.max(...rows.map((r) => r.top + r.height)) - room;
+    const next = rows.map((r) => r.top).filter((top) => top >= most - 1);
+    return most > 0 && next.length ? Math.max(0, Math.min(...next) - most) : 0;
+  }
+
+  return { SEEN_MS, lightOf, lampNames, tildePath, look, rowOrder, reveal, endSpace };
 });

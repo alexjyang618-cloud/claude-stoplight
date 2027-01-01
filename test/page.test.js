@@ -60,3 +60,30 @@ test('a row keeps its place when it has been seen, until it is put to use', () =
   assert.deepEqual(order([s('asks', 0, 90), s('done', 2, 80)], seen), ['asks', 'done']);
   assert.deepEqual(order([s('older', 4, 10), s('done', 4, 70)], seen), ['older', 'done']);
 });
+
+// rows of a list from its top down, as high as they are said to be
+const laid = (...heights) => heights.map((height, i) => ({ top: heights.slice(0, i).reduce((a, b) => a + b, 0), height }));
+
+test('a row is brought into sight by a move to where a row begins', () => {
+  const rows = laid(121, 28, 28, 28, 28, 28);
+  assert.equal(Page.reveal(rows, 0, 0, 121), null);
+  // the next one down: the first row's top would leave it out, so the list goes to its own
+  assert.equal(Page.reveal(rows, 1, 0, 121), 121);
+  // from there the next three are in sight, and the fifth takes one row more
+  assert.equal(Page.reveal(rows, 4, 121, 121), null);
+  assert.equal(Page.reveal(rows, 5, 121, 121), 149);
+  // upwards, the row's own top
+  assert.equal(Page.reveal(rows, 0, 177, 121), 0);
+  // and one taller than there is room for starts at its top
+  assert.equal(Page.reveal(rows, 0, 0, 60), 0);
+});
+
+test('a list can rest at its end with a whole row at its top', () => {
+  // 261 high with 121 showing: the end is at 140, between rows at 121 and 149
+  assert.equal(Page.endSpace(laid(121, 28, 28, 28, 28, 28), 121), 9);
+  // rows all alike come out even, and one that does not scroll wants nothing
+  assert.equal(Page.endSpace(laid(28, 28, 28, 28), 56), 0);
+  assert.equal(Page.endSpace(laid(28, 28), 224), 0);
+  // a last row taller than the room is read to its end as it is
+  assert.equal(Page.endSpace(laid(28, 121), 56), 0);
+});
