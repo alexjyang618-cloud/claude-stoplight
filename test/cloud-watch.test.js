@@ -375,6 +375,31 @@ test('a request that could not be put on record leaves the rows to grow old all 
   assert.deepEqual(h.told.at(-1), { ids: ['a:idle'], news: false });
 });
 
+test('signed in as another, the sessions held are no longer shown, and the list is asked for no sooner', async (t) => {
+  const h = harness();
+  t.after(() => h.watch.stop());
+  h.creds = { token: 'tok-one', expired: false, who: 'account-a' };
+  h.answer.body = { data: [{ id: 'a', state: 'waiting' }] };
+  await h.watch.start();
+  // the same account with its sign-in renewed keeps its rows
+  h.t += MIN;
+  h.creds = { token: 'tok-two', expired: false, who: 'account-a' };
+  await h.watch.look('timer');
+  assert.deepEqual(h.told.at(-1).ids, ['a:waiting']);
+  h.t += 2 * MIN;
+  h.creds = { token: 'tok-three', expired: false, who: 'account-b' };
+  h.answer.body = { data: [{ id: 'b' }] };
+  await h.watch.look('timer');
+  assert.equal(h.calls.length, 1);
+  assert.deepEqual(h.told.at(-1), { ids: [], news: false });
+  assert.equal(h.saves.at(-1).rows.length, 0);
+  assert.equal(h.watch.due(), START + cloud.IDLE_MS);
+  // asked as it would have been anyway (the panel is opened, and the answer is old), the other's are shown, as how things stand
+  await h.watch.look('open');
+  assert.equal(h.calls.length, 2);
+  assert.deepEqual(h.told.at(-1), { ids: ['b:working'], news: false });
+});
+
 test('stopped, it asks nothing more; and what is saved is what it starts from', async (t) => {
   const h = harness();
   h.answer.body = { data: [{ id: 'a', state: 'waiting' }] };

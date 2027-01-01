@@ -162,6 +162,29 @@ test('a renewed sign-in ends no wait but one for the sign-in itself', () => {
   assert.equal(K.decide(forbidden, { now: NOW + 20 * MIN, reason: 'open', token: 'tok-two', expired: false }).fetch, true);
 });
 
+test('signed in as another, the rows held are the other\'s and go, and nothing is asked the sooner for it', () => {
+  const s = answered([rowOf({ state: 'waiting' })]);
+  // (with none on record there is no telling whose they are: they stay)
+  assert.equal(K.claim(s, 'account-a'), false);
+  assert.equal(s.rows.length, 1);
+  assert.match(s.ownerTag, /^[0-9a-f]{12}$/);
+  assert.equal(JSON.stringify(K.serialize(s)).includes('account-a'), false);
+  // the same account, and a sign-in that does not say whose it is, change nothing
+  for (const who of ['account-a', ' account-a ', null, undefined, '', 7]) assert.equal(K.claim(s, who), false);
+  assert.equal(s.rows.length, 1);
+  const due = K.nextLook(s, NOW + MIN);
+  assert.equal(K.claim(s, 'account-b'), true);
+  assert.deepEqual(s.rows, []);
+  // when it was last answered stands, so it is asked no sooner than with none listed
+  assert.equal(s.lastOkAt, NOW);
+  assert.ok(K.nextLook(s, NOW + MIN) >= due);
+  assert.equal(ask(s, NOW + MIN + 1000, 'timer').fetch, false);
+  // and whose they are survives a restart
+  const back = K.restore(JSON.parse(JSON.stringify(K.serialize(s))), NOW + MIN);
+  assert.equal(K.claim(back, 'account-b'), false);
+  assert.equal(K.restore({ ownerTag: 'not a tag' }, NOW).ownerTag, null);
+});
+
 test('books that are there and cannot be read are no way round a wait', () => {
   const s = K.restore(K.unread(NOW), NOW);
   assert.equal(ask(s, NOW + 2 * MIN, 'startup').why, 'backing off');

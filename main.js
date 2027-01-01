@@ -1371,7 +1371,9 @@ const CLOUDS = {
       if (SMOKE) return smokeCloud.answers.claude ? { token: 'scripted', expired: false } : null;
       const json = readJson(CLAUDE_CREDENTIALS);
       const c = usageLib.credentials(json, Date.now());
-      return c.token ? Object.assign(c, { org: cloudClaude.orgOf(json) }) : null;
+      const org = cloudClaude.orgOf(json);
+      // (the organisation is whose the list is: signed in to another, it is another list)
+      return c.token ? Object.assign(c, { org, who: org }) : null;
     },
     request: (c) => cloudClaude.request({ token: c.token, org: c.org, version: app.getVersion() }),
     read: cloudClaude.rows,
@@ -1387,7 +1389,9 @@ const CLOUDS = {
   codex: () => ({
     credentials() {
       if (SMOKE) return smokeCloud.answers.codex ? { token: 'scripted', account: 'scripted', expired: false } : null;
-      return cloudCodex.credentials(readJson(CODEX_AUTH), Date.now());
+      const c = cloudCodex.credentials(readJson(CODEX_AUTH), Date.now());
+      // (the account the request is made for is whose the list is)
+      return c && Object.assign(c, { who: c.account });
     },
     request: (c) => cloudCodex.request({ token: c.token, account: c.account, version: app.getVersion() }),
     read: cloudCodex.rows,
