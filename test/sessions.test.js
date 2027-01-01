@@ -736,3 +736,11 @@ test('that a session is a run in a script is kept over a restart', () => {
   assert.equal(S.restore(JSON.parse(JSON.stringify(S.serialize(s))), T0).script, true);
   assert.ok(!S.restore(JSON.parse(JSON.stringify(S.serialize(S.blank(T0)))), T0).script);
 });
+
+test('the model and the room there is are kept over a restart, and how full it was is read afresh', () => {
+  const s = Object.assign(S.blank(T0), { context: { model: 'Opus 5.6', percent: 41, tokens: 82000, size: 200000, exact: true } });
+  const back = () => S.restore(JSON.parse(JSON.stringify(S.serialize(s))), T0).context;
+  assert.deepEqual(back(), { model: 'Opus 5.6', percent: null, tokens: null, size: 200000 });
+  s.context = null;
+  assert.equal(back(), null);
+});

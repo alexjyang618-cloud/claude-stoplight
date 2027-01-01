@@ -1685,6 +1685,12 @@ function reconcileSessions() {
     }
     // (what a hidden one is doing is put right when it is back)
     if (removed.has(id)) continue;
+    // one brought back from before a restart has its transcript read now, as one
+    // just found has, and not only at its next hook
+    if (!contextReads.has(id)) {
+      contextReads.set(id, { file: null, at: 0, busy: false });
+      readContext(id);
+    }
     const fix = registry.dialog(s, rec) || registry.drift(s, rec, now);
     if (fix) {
       const was = s.state;
