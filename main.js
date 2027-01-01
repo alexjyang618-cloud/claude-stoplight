@@ -3396,7 +3396,7 @@ function checkFullscreen() {
   const lamp = sessionLib.lamp(sessions.values());
   const needed = lamp === 'permission' || lamp === 'failed';
   let covered = false;
-  if (config.hideFullscreen && !needed && !live.open && !menuUp) {
+  if (config.hideFullscreen && windowsLib.mayHide({ needed, menu: Boolean(menuUp), pinned: live.pinned })) {
     try {
       covered = desk.fullscreenOver(win.getNativeWindowHandle());
     } catch (err) {

@@ -156,3 +156,11 @@ test('a full-screen window covers its display exactly; the desktop, our own and 
   assert.equal(W.isFullscreen(null, 9), false);
   assert.equal(W.isFullscreen(front({ rect: { left: 0, top: 0, right: 0, bottom: 0 }, display: { left: 0, top: 0, right: 0, bottom: 0 } }), 9), false);
 });
+
+test('a panel opened only by the pointer resting on it does not keep the widget over a full-screen app', () => {
+  assert.equal(W.mayHide({ needed: false, menu: false, pinned: false }), true);
+  // what does: an agent waiting on the user, a menu up, a panel they opened themselves
+  assert.equal(W.mayHide({ needed: true, menu: false, pinned: false }), false);
+  assert.equal(W.mayHide({ needed: false, menu: true, pinned: false }), false);
+  assert.equal(W.mayHide({ needed: false, menu: false, pinned: true }), false);
+});
