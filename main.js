@@ -3732,7 +3732,11 @@ function buildMenu() {
       label: 'Start with Windows',
       type: 'checkbox',
       checked: autostartEnabled(),
-      click: (item) => setAutostart(item.checked),
+      // (an open settings page sends all it shows with its next change: it is to show this)
+      click: (item) => {
+        setAutostart(item.checked);
+        refreshSettingsPage();
+      },
     },
     ...(agentOn('claude') ? [{ label: hooksInstalled() ? 'Remove Claude Code hooks' : 'Install Claude Code hooks', click: () => toggleHooks(true) }] : []),
     ...(agentOn('codex') ? [{ label: codexHookInstalled() ? 'Remove the Codex hook' : 'Install the Codex hook', click: () => toggleCodexHook(true) }] : []),
