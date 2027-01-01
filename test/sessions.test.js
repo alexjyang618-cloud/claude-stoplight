@@ -375,11 +375,25 @@ test('a request that can be answered here carries which it is and all of what it
   const e = S.view('x', asked(null, 0, edit, 'q3'), 'x').wait;
   assert.equal(e.subject, 'main.js (+1 \u22122)');
   assert.equal(e.full, 'C:\\dev\\main.js\n\n\u2212 a\n\u2212 b\n+ c');
-  const big = { tool_name: 'Write', tool_input: { file_path: 'a.txt', content: 'line\n'.repeat(3000) } };
+  // one of a few hundred lines is still all there
+  const big = { tool_name: 'Write', tool_input: { file_path: 'a.txt', content: 'line\n'.repeat(2000) } };
   const b = S.view('x', asked(null, 0, big, 'q4'), 'x').wait;
-  assert.deepEqual([b.subject, b.more, b.full.length], ['a.txt (+3000)', false, 4001]);
+  assert.deepEqual([b.subject, b.more, b.ask, b.full.length], ['a.txt (+2000)', false, 'q4', 'a.txt\n\n'.length + 2000 * '+ line\n'.length - 1]);
   // and a server's tool is everything it was given
   assert.equal(S.view('x', asked(null, 0, { tool_name: 'mcp__github__merge', tool_input: { pr: 7 } }, 'q5'), 'x').wait.full, '{\n  "pr": 7\n}');
+});
+
+test('a request that is not all there to be read is not one to answer from here', () => {
+  const edit = (content) => ({ tool_name: 'Write', tool_input: { file_path: 'a.txt', content }, permission_suggestions: [SUGGESTED] });
+  const patch = (command) => ({ tool_name: 'Edit', tool_subject: 'a.txt', tool_input: { command } }); // (Codex's)
+  for (const payload of [edit(`${'line\n'.repeat(4000)}and the last`), patch('+ line\n'.repeat(4000)), bash('y'.repeat(5000)), { tool_name: 'Write' }]) {
+    const s = asked(null, 0, payload, 'q1');
+    const w = S.view('x', s, 'x').wait;
+    // it says so, and the hook it came by has nothing to wait for
+    assert.deepEqual([w.more, w.ask, w.always, S.openAsks(s), s.state], [true, null, null, [], 'permission']);
+  }
+  // an edit may be longer than a command, whoever's it is
+  assert.equal(S.view('x', asked(null, 0, patch('+ line\n'.repeat(2000)), 'q1'), 'x').wait.more, false);
 });
 
 test('nothing that could matter is left out of a request without saying so', () => {
@@ -401,7 +415,7 @@ test('nothing that could matter is left out of a request without saying so', () 
   assert.equal(full('MultiEdit', { file_path: 'a.js', edits: [{ old_string: 'x', new_string: 'y' }, { old_string: 'p', new_string: 'q', replace_all: true }] }).text, 'a.js\nreplace_all: true\n\n\u2212 x\n\u2212 p\n+ y\n+ q');
   // one too big to be taken in whole comes with no input at all
   const w = S.view('x', asked(null, 0, { tool_name: 'Write' }, 'q1'), 'x').wait;
-  assert.deepEqual([w.ask, w.full, w.more], ['q1', null, true]);
+  assert.deepEqual([w.ask, w.full, w.more], [null, null, true]);
 });
 
 test('answered, the session goes back to work; answered again, nothing happens', () => {

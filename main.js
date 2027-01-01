@@ -1081,11 +1081,10 @@ async function codexHook(event, payload, res) {
     const ask = hwnd ? holdAsk(res, payload, { t, hwnd }) : null;
     livenessLog(`codex: ${session.slice(0, 8)} asks leave for ${got.event[1].tool_name}${ask ? `, held for the panel as ${ask}` : ', answered in its own window'}`);
     applyCodex(session, got.event[0], got.event[1], now, ask, false);
-    if (ask) sweepAsks(); // in case nothing came of it
-    else {
-      nothing();
-      watchCodexWaits();
-    }
+    // (let go of at once if nothing came of it, or it is too long to be read on the panel)
+    if (ask) sweepAsks();
+    else nothing();
+    if (!asks.has(ask)) watchCodexWaits();
   } catch (err) {
     livenessLog(`codex: the hook's request could not be taken (${err && err.message})`);
     nothing();
@@ -1362,7 +1361,9 @@ function startServer() {
         livenessLog(`event ${match[1]}: ${err && err.message}`);
       }
       if (ask) {
-        sweepAsks(); // in case nothing came of it
+        // in case nothing came of it, or it is too long to be read on the
+        // panel: then it has no buttons there, and its hook returns at once
+        sweepAsks();
         return;
       }
       // what a hook that waits prints is read as its answer: it gets nothing
