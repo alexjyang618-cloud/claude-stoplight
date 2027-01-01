@@ -621,3 +621,39 @@ test('a thread found while a look at the locks is under way is not let go of by 
   await h.w.sync();
   assert.deepEqual(h.take().filter((e) => e[0] === 'gone'), [['gone', B]]);
 });
+
+test('the watch on the locks is let go of when their folder has gone, and set again once it is back', async () => {
+  const h = home();
+  const locks = path.join(h.dir, 'thread-writer-locks');
+  const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  // (a watch of the test's own: what it is told, and whether it is closed)
+  const watch = fs.watch;
+  const made = [];
+  fs.watch = (dir, opts, listener) => {
+    const w = { dir, listener, closed: false, on() {}, close() { w.closed = true; } };
+    made.push(w);
+    return w;
+  };
+  try {
+    await h.w.start();
+    assert.deepEqual(made.map((w) => [w.dir, w.closed]), [[locks, false]]);
+    // a lock made or removed is a change in the folder, and the watch holds
+    made[0].listener('rename', `${A}.lock`);
+    assert.equal(made[0].closed, false);
+    // The folder itself deleted: Windows gives no error for that, only this
+    // same event without end for as long as the watch is held.
+    fs.rmSync(locks, { recursive: true });
+    made[0].listener('rename', 'thread-writer-locks');
+    assert.equal(made[0].closed, true);
+    // it is not watched while it is away, and is again at the first look after it is back
+    await wait(450);
+    assert.equal(made.length, 1);
+    fs.mkdirSync(locks);
+    h.w.soon();
+    await wait(450);
+    assert.deepEqual(made.map((w) => w.closed), [true, false]);
+  } finally {
+    h.w.stop();
+    fs.watch = watch;
+  }
+});
