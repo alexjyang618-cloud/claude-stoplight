@@ -158,20 +158,18 @@ test('a session just heard from does not put back the window before the one that
     assert.equal(usage.applyStatusLine(s, say(88, ended), { now, fresh: true, activeAt: now }), false);
     assert.deepEqual([bar(now).percent, bar(now).resetsAt, bar(now).asOf], [23, open, T0]);
   }
-  // One that ends sooner and is still open may be the same window with its
-  // end moved: like a lower figure, it is believed once sessions just heard
-  // from have said nothing else for a while.
+  // nor is it taken from a session that has sat idle
+  assert.equal(usage.applyStatusLine(s, say(88, ended), { now: T0 + 31 * MIN, fresh: false, activeAt: T0 - HOUR }), false);
+  // One that ends sooner and is still open is another matter: it may be the
+  // same window with its end brought forward, and a session just heard from
+  // is believed about it at once, as it always was.
   const sooner = open - HOUR;
-  let now = T0 + 40 * MIN;
-  assert.equal(usage.applyStatusLine(s, say(30, sooner), { now, fresh: true, activeAt: now }), false);
-  assert.equal(bar(now).resetsAt, open);
-  // (another session says the held one again: the doubt is over)
-  assert.equal(usage.applyStatusLine(s, say(31, open), { now: now + MIN, fresh: true, activeAt: now + MIN }), true);
-  now += 2 * MIN;
-  assert.equal(usage.applyStatusLine(s, say(30, sooner), { now, fresh: true, activeAt: now }), false);
-  now += usage.LOWER_STANDS_MS;
+  const now = T0 + 40 * MIN;
   assert.equal(usage.applyStatusLine(s, say(30, sooner), { now, fresh: true, activeAt: now }), true);
   assert.deepEqual([bar(now).percent, bar(now).resetsAt], [30, sooner]);
+  // (with the window held over as well, a session just heard from is believed as before)
+  const late = sooner + MIN;
+  assert.equal(usage.applyStatusLine(s, say(5, sooner - 5 * HOUR), { now: late, fresh: true, activeAt: late }), true);
 });
 
 test('reset times five minutes apart are one window, and a millisecond more are two', () => {
