@@ -351,3 +351,13 @@ test('with none reached or running out, the ring shows the fullest', () => {
   // one that does run out still comes first
   assert.equal(Pace.tightest([r('week', 96, lasts), r('soon', 40, week(40, 6.3 * DAY))]).name, 'soon');
 });
+
+test('a window is as long as its figure says, or as long as its kind is; and there is no telling of one that is neither', () => {
+  assert.equal(Pace.span({ key: 'session' }), 5 * HOUR);
+  assert.equal(Pace.span({ key: 'weekly' }), 7 * DAY);
+  assert.equal(Pace.span({ key: 'model' }), 7 * DAY);
+  assert.equal(Pace.span({ key: 'codex_x:session', windowMs: 3 * HOUR }), 3 * HOUR);
+  assert.equal(Pace.span({ key: 'session', windowMs: 3 * HOUR }), 3 * HOUR);
+  assert.equal(Pace.span({ key: 'spend' }), 0);
+  assert.equal(Pace.span(null), 0);
+});

@@ -61,6 +61,7 @@ td {
 #panel,
 #plate,
 #rest,
+#timer,
 #lamp {
   position: absolute;
 }
@@ -637,6 +638,10 @@ td {
 .t #rest { top: 16px; }
 .r #rest.said { padding: 0 42px 0 15px; }
 .l #rest.said { padding: 0 15px 0 42px; }
+/* (with the timer in it and no word: as wide as the two of them) */
+#rest.timed {
+  width: 64px;
+}
 /* (once it has faded it is not there at all: what is only unseen is still
    dragged by, and with a word in it the housing reaches over the buttons of a
    session that is asking) */
@@ -664,8 +669,88 @@ td {
 
 /* quiet mode: fade when idle */
 .dim:not(.open) #rest,
+.dim:not(.open) #timer,
 .dim:not(.open) #lamp {
   opacity: 0.5;
+}
+
+/* ----------------------------------------------------------------- the timer */
+
+/* That a limit is used up is said in full beside the lamp until it has been
+   looked at. After that the wait for its reset, which may be days, is a timer
+   in the housing and no line: a ring from twelve o'clock, as long as the share
+   of the limit's window that is still to wait, and a hand to its end (app.js
+   sets how long, in degrees). It is a gauge like the dial, drawn the same way
+   over a track, and plainly the lesser of the two.
+
+   It is drawn where the resting lamp is, and moved out along the housing from
+   there. When the panel opens it slides back in behind the lamp, growing
+   smaller as it goes, as a lesser gauge is put away behind the main one; and
+   comes out again when the panel shuts. */
+#timer {
+  /* What the ring and its hand are drawn in: the red the dial has for a limit
+     that is used up. (var(--ink) here would have it in ink.) */
+  --timer: var(--red);
+  width: 40px;
+  height: 40px;
+  overflow: visible;
+  pointer-events: none;
+}
+.r #timer { right: 14px; }
+.l #timer { left: 14px; }
+.b #timer { bottom: 14px; }
+.t #timer { top: 14px; }
+#timer-track,
+#timer-arc,
+#timer-hand {
+  fill: none;
+  stroke-width: 2px;
+}
+#timer-track {
+  stroke: var(--track);
+}
+#timer-arc,
+#timer-hand {
+  stroke: var(--timer);
+}
+#timer-hand {
+  stroke-linecap: round;
+}
+#timer-gauge {
+  transform-box: view-box;
+  transform-origin: 20px 20px;
+  transition: transform 0.17s var(--ease);
+}
+.r #timer-gauge { transform: translate(-28px, 0) scale(1); }
+.l #timer-gauge { transform: translate(28px, 0) scale(1); }
+/* (to where the opened lamp's middle is) */
+.open #timer-gauge {
+  transition: transform 0.3s var(--iris);
+}
+.r.b.open #timer-gauge { transform: translate(-4px, -4px) scale(0.7); }
+.l.b.open #timer-gauge { transform: translate(4px, -4px) scale(0.7); }
+.r.t.open #timer-gauge { transform: translate(-4px, 4px) scale(0.7); }
+.l.t.open #timer-gauge { transform: translate(4px, 4px) scale(0.7); }
+/* The lamp's own edge, which the timer is cut off at: it goes where the lamp
+   goes and grows as the dial does, in the same time (see the lamp, below). */
+#timer-lamp {
+  cx: 20px;
+  cy: 20px;
+  r: 14.5px;
+  transition: cx 0.17s var(--ease), cy 0.17s var(--ease), r 0.17s var(--ease);
+}
+.open #timer-lamp {
+  r: 20px;
+  transition: cx 0.38s var(--iris), cy 0.38s var(--iris), r 0.38s var(--iris);
+}
+.r.open #timer-lamp { cx: 16px; }
+.l.open #timer-lamp { cx: 24px; }
+.b.open #timer-lamp { cy: 16px; }
+.t.open #timer-lamp { cy: 24px; }
+/* (and once it is behind the lamp it is not drawn at all) */
+.open #timer {
+  visibility: hidden;
+  transition: visibility 0s linear 0.3s;
 }
 
 /* ------------------------------------------------------------------ the lamp */
@@ -1105,7 +1190,10 @@ td {
   .light,
   #light-dot,
   #light-ping,
-  #dial circle {
+  #dial circle,
+  #timer circle,
+  #timer line,
+  #timer rect {
     forced-color-adjust: none;
   }
   .prov.hot,
@@ -1137,7 +1225,10 @@ td {
   #lamp,
   #light-dot,
   #dial,
-  #dial circle {
+  #dial circle,
+  #timer,
+  #timer-gauge,
+  #timer-lamp {
     transition: none !important;
   }
   .lamp-working #light-dot,

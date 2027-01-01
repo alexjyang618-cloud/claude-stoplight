@@ -193,3 +193,55 @@ test('a limit that gains or loses its reset time does not say the same mark agai
   assert.deepStrictEqual(limits.check([open], memory, NOW).list, []);
   assert.deepStrictEqual(limits.check([dated], memory, NOW).list, []);
 });
+
+test("that a used-up limit's line has been looked at is kept with its window, across a restart, and not into the next", () => {
+  const memory = limits.createMemory();
+  const ends = NOW + 2 * HOUR;
+  limits.check(by(reading('session', 100, 2 * HOUR)), memory, NOW);
+  assert.strictEqual(limits.looked(memory, 'session', ends), false);
+  // looked at: news once
+  assert.strictEqual(limits.look(memory, 'session', ends), true);
+  assert.strictEqual(limits.look(memory, 'session', ends), false);
+  assert.strictEqual(limits.looked(memory, 'session', ends), true);
+  // (a reset time said a little differently is the same window)
+  assert.strictEqual(limits.looked(memory, 'session', ends + 2 * MIN), true);
+  // nothing read since, and a restart: still so, and nothing is said twice
+  const back = limits.restore(JSON.parse(JSON.stringify(memory)));
+  assert.deepStrictEqual(back, memory);
+  assert.strictEqual(limits.looked(back, 'session', ends), true);
+  assert.deepStrictEqual(limits.check({}, back, NOW + HOUR).list, []);
+  assert.strictEqual(limits.looked(back, 'session', ends), true);
+  // the window over, it is forgotten: the next one used up is news again
+  limits.check({}, back, ends + 1000);
+  assert.strictEqual(back.session.looked, undefined);
+  limits.check(by(reading('session', 100, 7 * HOUR, { asOf: ends + 2 * HOUR })), back, ends + 2 * HOUR);
+  assert.strictEqual(limits.looked(back, 'session', NOW + 7 * HOUR), false);
+  assert.strictEqual(limits.looked(back, 'session', ends), false);
+});
+
+test('a newer window read before the old one has passed is not one that was looked at', () => {
+  const memory = limits.createMemory();
+  limits.check(by(reading('weekly', 100, 2 * HOUR)), memory, NOW);
+  limits.look(memory, 'weekly', NOW + 2 * HOUR);
+  // (main asks before it has taken the new reading in, and after)
+  assert.strictEqual(limits.looked(memory, 'weekly', NOW + 170 * HOUR), false);
+  limits.check(by(reading('weekly', 100, 170 * HOUR)), memory, NOW + MIN);
+  assert.strictEqual(limits.looked(memory, 'weekly', NOW + 170 * HOUR), false);
+});
+
+test('a look is kept only with a window that is remembered, and each agent\'s apart', () => {
+  const memory = limits.createMemory();
+  assert.strictEqual(limits.look(memory, 'session', NOW + HOUR), false);
+  assert.deepStrictEqual(memory, {});
+  limits.check([reading('session', 100, HOUR), reading('session', 100, 3 * HOUR, { id: 'codex:session', who: 'Codex' })], memory, NOW);
+  // not of another window, nor with no reset time, nor with nonsense for one
+  assert.strictEqual(limits.look(memory, 'session', NOW + 4 * HOUR), false);
+  assert.strictEqual(limits.look(memory, 'session', null), false);
+  assert.strictEqual(limits.look(memory, 'session', NaN), false);
+  assert.strictEqual(limits.look(memory, 'codex:session', NOW + 3 * HOUR), true);
+  assert.strictEqual(limits.looked(memory, 'codex:session', NOW + 3 * HOUR), true);
+  assert.strictEqual(limits.looked(memory, 'session', NOW + HOUR), false);
+  // and nonsense on disk is not a look
+  assert.strictEqual(limits.restore({ session: { name: 'x', window: 0, peak: 0, told: 0, looked: true } }).session.looked, undefined);
+  assert.strictEqual(limits.restore({ session: { name: 'x', window: NOW, peak: 0, told: 0, looked: 'yes' } }).session.looked, undefined);
+});

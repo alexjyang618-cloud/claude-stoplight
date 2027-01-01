@@ -3058,6 +3058,9 @@ function snooze(how) {
 let limitsMemory = limitsLib.createMemory();
 let limitsTimer = null;
 
+// What a figure is remembered under: Codex's under a name of their own.
+const limitId = (agent, key) => (agent === 'codex' ? `codex:${key}` : key);
+
 // The figures of every agent followed. Codex's are remembered under a name of
 // their own, and with both there, each says whose it is.
 function limitReadings() {
@@ -3066,7 +3069,7 @@ function limitReadings() {
   const both = claude.length > 0 && codex.length > 0;
   return [
     ...claude.map((r) => (both ? Object.assign({}, r, { who: AGENT_NAMES.claude }) : r)),
-    ...codex.map((r) => Object.assign({}, r, { id: `codex:${r.key}` }, both ? { who: AGENT_NAMES.codex } : null)),
+    ...codex.map((r) => Object.assign({}, r, { id: limitId('codex', r.key) }, both ? { who: AGENT_NAMES.codex } : null)),
   ];
 }
 const limitsSaid = []; // the titles of the last few, for the scripted run to read
@@ -3248,17 +3251,20 @@ function planOf(json) {
 }
 
 // What the panel draws: for each agent that is followed and has any, its
-// figures and its plan.
+// figures and its plan. (And of a figure, that the line which says for how
+// long it is used up has been looked at, so that a page loaded since then
+// does not say it again: lib/limits.js.)
 function usageNow() {
   const now = Date.now();
   const providers = [];
+  const known = (agent, bars) => bars.map((b) => (limitsLib.looked(limitsMemory, limitId(agent, b.key), b.resetsAt) ? Object.assign(b, { looked: true }) : b));
   if (agentOn('claude')) {
     const { bars } = usageLib.snapshot(usageState, now);
-    if (bars.length) providers.push({ id: 'claude', name: AGENT_NAMES.claude, plan: claudePlan, bars });
+    if (bars.length) providers.push({ id: 'claude', name: AGENT_NAMES.claude, plan: claudePlan, bars: known('claude', bars) });
   }
   if (agentOn('codex')) {
     const { bars, plan } = codexUsageLib.snapshot(codexUsage, now);
-    if (bars.length) providers.push({ id: 'codex', name: AGENT_NAMES.codex, plan, bars });
+    if (bars.length) providers.push({ id: 'codex', name: AGENT_NAMES.codex, plan, bars: known('codex', bars) });
   }
   return { providers };
 }
@@ -4276,6 +4282,11 @@ function markSeen(ids) {
   persistSessions();
   pushState();
 }
+// the line that says for how long a limit is used up has been looked at
+ipcMain.on('widget:looked', (_e, limit) => {
+  const l = limit && typeof limit === 'object' ? limit : {};
+  if (limitsLib.look(limitsMemory, limitId(String(l.agent), String(l.key)), Number(l.resetsAt))) saveUsage();
+});
 ipcMain.on('widget:session-menu', (_e, id) => {
   sessionMenuAt = Date.now();
   if (sessions.has(String(id))) popUp(buildSessionMenu(String(id)));

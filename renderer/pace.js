@@ -29,6 +29,9 @@
   const TOLERANCE = 3;
   const NEAR = 90; // a figure this high is nearly at its limit
 
+  // How long a figure's window is, in ms; 0 when there is no telling.
+  const span = (bar) => (bar && (bar.windowMs > 0 ? bar.windowMs : WINDOW_MS[bar.key])) || 0;
+
   // bar: { key, percent, resetsAt, windowMs }. Returns null when there is no telling: a
   // window with no reset time (one that has not begun), or one that has reset.
   //
@@ -45,7 +48,7 @@
   //              pace and that is before the reset; null otherwise, once it is
   //              already there, and until settled
   function of(bar, now) {
-    const windowMs = bar ? (bar.windowMs > 0 ? bar.windowMs : WINDOW_MS[bar.key]) : 0;
+    const windowMs = span(bar);
     if (!windowMs || !bar.resetsAt || !Number.isFinite(bar.percent)) return null;
     const left = bar.resetsAt - now;
     if (!(left > 0) || left > windowMs + SLACK_MS) return null;
@@ -97,7 +100,6 @@
   // held.
   function holders(list, now) {
     const all = list || [];
-    const span = (b) => (b.windowMs > 0 ? b.windowMs : WINDOW_MS[b.key]) || 0;
     const plain = (b) => Boolean(b) && !isFurther(b.key) && b.key !== 'model' && b.key !== 'spend' && span(b) > 0;
     return all.map((b, i) => {
       let by = -1;
@@ -240,5 +242,5 @@
     return (list || []).find((r) => r && choiceOf(r.provider, r.key) === choice) || null;
   }
 
-  return { WINDOW_MS, TOLERANCE, NEAR, AUTO, of, tone, holders, tightest, reddest, limitName, limitNames, limitSpoken, isChoice, choices, chosen };
+  return { WINDOW_MS, TOLERANCE, NEAR, AUTO, span, of, tone, holders, tightest, reddest, limitName, limitNames, limitSpoken, isChoice, choices, chosen };
 });
