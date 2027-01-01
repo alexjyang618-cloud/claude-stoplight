@@ -1008,6 +1008,31 @@ test('a saved row that cannot be read is left out by itself, and the rest are br
   for (const none of [undefined, null, 'rows', { x: good }]) assert.deepEqual(S.restoreAll(none, T0), []);
 });
 
+test('a tool call in the middle of a turn moves only the times of what is kept, and anything a user would miss moves more', () => {
+  const p = play();
+  const removed = [];
+  const kept = () => S.standing({ sessions: [['x', S.serialize(p.s)]], dismissed: removed, ended: [] });
+  const moved = (does) => {
+    const was = kept();
+    does();
+    return kept() !== was;
+  };
+  p.at(0, 'UserPromptSubmit', { prompt: 'go' });
+  assert.equal(moved(() => p.at(5, 'PreToolUse', bash('npm test'))), false);
+  assert.equal(moved(() => p.at(9, 'PostToolUse', bash('npm test'))), false);
+  assert.equal(moved(() => p.at(10, 'PermissionRequest', bash('npm publish'))), true);
+  assert.equal(moved(() => p.at(30, 'PostToolUse', bash('npm publish'))), true);
+  assert.equal(moved(() => p.at(40, 'SubagentStart', agent('a1'))), false); // (the turn is what is at work)
+  assert.equal(moved(() => p.at(50, 'Stop', running('a1'))), true);
+  assert.equal(moved(() => p.at(55, 'PreToolUse', agent('a1', bash('ls')))), false);
+  assert.equal(moved(() => p.at(60, 'SubagentStop', agent('a1'))), true);
+  p.at(61, 'UserPromptSubmit', NOTICE);
+  assert.equal(moved(() => p.at(90, 'Stop', running())), true);
+  // looked at, and taken off the widget
+  assert.equal(moved(() => (p.s.unreadAt = null)), true);
+  assert.equal(moved(() => removed.push(['x', T0])), true);
+});
+
 test('that a command was left running is kept over a restart, and not the command', () => {
   const p = play();
   p.at(0, 'UserPromptSubmit');

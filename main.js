@@ -442,21 +442,58 @@ function keepHidden(id, event, payload, at, ask) {
   persistSessions();
 }
 
+// What changes is written down within PERSIST_MS: a session begun, ended or
+// taken off, a request, a turn that ended, a result looked at. Should the
+// widget die before then it is lost. When each session was last heard from is
+// another matter: that moves with every tool call, a write (which the main
+// process stands still for) would come of each, and what goes by it goes by
+// minutes. With nothing else changed it is written at most this often.
+const PERSIST_MS = 400;
+const PERSIST_TIMES_MS = 10 * 1000;
 let persistTimer = null;
+let persistTimesTimer = null;
+let persisted = ''; // how things stood when they were last written (lib/sessions.js: standing)
+
 function persistSessions() {
   if (persistTimer) return;
-  persistTimer = setTimeout(flushSessions, 400);
+  persistTimer = setTimeout(() => {
+    persistTimer = null;
+    const state = stateNow();
+    if (sessionLib.standing(state) !== persisted) writeState(state);
+    else if (!persistTimesTimer) persistTimesTimer = setTimeout(flushSessions, PERSIST_TIMES_MS);
+  }, PERSIST_MS);
 }
 
 function flushSessions() {
-  if (!persistTimer) return;
-  clearTimeout(persistTimer);
-  persistTimer = null;
+  if (persistTimer || persistTimesTimer) writeState(stateNow());
+}
+
+function stateNow() {
   // (a cloud session is not kept here: what was last known of it is in the books of its service)
   const rows = (map) => [...map].filter(([, s]) => !s.cloud).map(([id, s]) => [id, sessionLib.serialize(s)]);
+  return { sessions: rows(sessions), hidden: rows(removed), dismissed: [...dismissed], ended, codexWaits: codexWaitsNow() };
+}
+
+function writeState(state) {
+  clearTimeout(persistTimer);
+  clearTimeout(persistTimesTimer);
+  persistTimer = null;
+  persistTimesTimer = null;
   try {
-    writeJson(STATE_PATH, { sessions: rows(sessions), hidden: rows(removed), dismissed: [...dismissed], ended, codexWaits: codexWaitsNow() });
-  } catch {}
+    writeJson(STATE_PATH, state);
+    persisted = sessionLib.standing(state);
+  } catch {
+    persisted = '';
+  }
+}
+
+// What was waiting a moment to be written is written now: the widget is being
+// shut, or Windows is.
+function flushAll() {
+  flushSessions();
+  flushUsage();
+  flushStats();
+  flushCloud();
 }
 
 // ---------------------------------------------------------------- aggregation
@@ -2775,6 +2812,9 @@ function createWindow() {
     event.preventDefault();
     win.webContents.send('shut');
   });
+  // (Windows is shutting down, or its user is signing out. The app is not told
+  // of it in any other way: it does not quit, it is ended.)
+  win.on('session-end', flushAll);
   win.on('closed', () => {
     win = null;
   });
@@ -4983,11 +5023,7 @@ if (!app.requestSingleInstanceLock()) {
   });
   app.on('will-quit', () => {
     globalShortcut.unregisterAll();
-    // what was waiting a moment to be written is written now
-    flushSessions();
-    flushUsage();
-    flushStats();
-    flushCloud();
+    flushAll();
   });
   app.on('window-all-closed', () => app.quit());
 }
