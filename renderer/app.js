@@ -172,7 +172,9 @@ function words(s) {
 function stateSaid(s, now) {
   const ms = Math.max(0, now - s.since);
   if (s.wait || s.state === 'permission') return `Needs you ${fmtClock(ms)}`;
-  if (s.state === 'working' || s.compacting) return `Working ${fmtClock(ms)}`;
+  if (s.state === 'working') return `Working ${fmtClock(ms)}`;
+  // (asked for between two turns, it is counted by itself: the session has been ready for longer)
+  if (s.compacting) return `Working ${fmtClock(Math.max(0, now - s.compactingSince))}`;
   const word = s.failure ? 'Stopped' : s.unread ? 'Finished' : 'Ready';
   if (ms < MIN) return `${word} just now`;
   return word === 'Ready' ? `Ready ${fmtDur(ms)}` : `${word} ${fmtDur(ms)} ago`;

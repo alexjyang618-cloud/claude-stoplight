@@ -549,9 +549,11 @@ test('while a conversation is being compacted it says so, and nothing else chang
   p.at(70, 'PreCompact');
   S.correct(p.s, { main: 'ready', since: T0 + 71 * SEC }, T0 + 71 * SEC); // Esc
   assert.equal(p.view().compacting, false);
-  // by hand between two turns, it stays ready
-  p.at(80, 'PreCompact', { trigger: 'manual' });
-  assert.deepEqual([p.view().compacting, p.lamp()], [true, 'ready']);
+  // by hand between two turns, it stays ready, and what is counted is the compacting
+  p.at(3 * 3600, 'PreCompact', { trigger: 'manual' });
+  assert.deepEqual([p.view().compacting, p.lamp(), p.view().since, p.view().compactingSince], [true, 'ready', T0 + 71 * SEC, T0 + 3 * 3600 * SEC]);
+  p.at(3 * 3600 + 20, 'PostCompact', { trigger: 'manual' });
+  assert.deepEqual([p.view().compacting, p.view().since, p.view().compactingSince], [false, T0 + 71 * SEC, null]);
 });
 
 test('what was last asked, and what came of it, are kept until the next prompt', () => {

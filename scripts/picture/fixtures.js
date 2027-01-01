@@ -52,6 +52,7 @@ function session(now, o) {
       turnMs: null,
       mode: null,
       compacting: false,
+      compactingSince: null,
       context: null,
       unread: false,
       branch: null,
