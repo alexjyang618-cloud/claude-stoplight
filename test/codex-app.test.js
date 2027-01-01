@@ -1,7 +1,12 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { spawn } = require('child_process');
 const { EventEmitter } = require('events');
 const app = require('../lib/codex-app');
+const { launcher } = require('../lib/renew');
 
 const NPM = 'C:\\Users\\Al\\AppData\\Roaming\\npm';
 const PKG = `${NPM}\\node_modules\\@openai\\codex\\node_modules\\@openai`;
@@ -168,6 +173,45 @@ test('one that never answers is stopped, and what it says after that is not hear
   child.say({ id: 1, result: {} });
   assert.equal(child.sent.length, 1);
   child.emit('close', null, 'SIGTERM');
+});
+
+// Behind an npm .cmd what is started is cmd.exe, and what hangs is the program
+// under it, which takes no notice of its stdin being closed.
+test('one that never answers is stopped with everything it started', { skip: process.platform !== 'win32' && 'Windows only' }, async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'telltale-codex-'));
+  const alive = (pid) => {
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  let pid = 0;
+  try {
+    const script = path.join(dir, 'worker.js');
+    const out = path.join(dir, 'pid');
+    // (ends by itself in the end, so that a failure here leaves nothing behind)
+    fs.writeFileSync(script, `require('fs').writeFileSync(${JSON.stringify(out)}, String(process.pid)); setTimeout(() => {}, 30000);`);
+    const shim = path.join(dir, 'codex.cmd');
+    fs.writeFileSync(shim, `@echo off\r\n"${process.execPath}" "${script}" %*\r\n`);
+    const l = launcher(shim, 'win32', process.env, app.ARGS);
+    const r = await app.ask(l, { spawn, env: process.env, cwd: dir, version: '3.0.0', timeoutMs: 3000 });
+    assert.deepEqual(r, { ok: false, why: 'it did not answer in 3 s' });
+    pid = Number(fs.readFileSync(out, 'utf8'));
+    for (let tries = 0; tries < 100 && alive(pid); tries += 1) await new Promise((resolve) => setTimeout(resolve, 50));
+    assert.equal(alive(pid), false, 'the program under the shim was left running');
+  } finally {
+    if (pid && alive(pid)) process.kill(pid);
+    for (let tries = 0; tries < 40; tries += 1) {
+      try {
+        fs.rmSync(dir, { recursive: true, force: true });
+        break;
+      } catch {
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+    }
+  }
 });
 
 test('one that cannot be started is reported, not thrown', async () => {

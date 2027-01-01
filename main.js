@@ -17,8 +17,10 @@ const { shortcutOf } = require('./lib/shortcut');
 const windowsLib = require('./lib/windows');
 const desk = windowsLib.open(); // the desktop's windows and processes
 const usageLib = require('./lib/usage');
+const updateLib = require('./lib/update');
 const activityLib = require('./lib/activity');
 const dismissLib = require('./lib/dismiss');
+const endedLib = require('./lib/ended');
 const savedLib = require('./lib/saved');
 const statusline = require('./lib/statusline');
 const renewal = require('./lib/renew');
@@ -152,7 +154,6 @@ const THEMES = ['system', 'light', 'dark'];
 const CLAUDE_SESSIONS_DIR = path.join(CLAUDE_DIR, 'sessions');
 const LIVENESS_MS = 20 * 1000;
 const SYNC_DEBOUNCE_MS = 400; // after a change in the sessions folder
-const REAP_GUARD_MS = 2 * 60 * 1000; // events from a just-reaped id disable its pid tracking
 // While the widget was down it may have missed SessionEnd, so on load a record
 // with no process to verify is only restored if it was heard from recently; a
 // live session comes back by itself on its next hook event or the first sync.
@@ -236,8 +237,9 @@ let settingsWin = null;
 let config = Object.assign({}, DEFAULTS);
 // session_id -> what it is doing and which process it is (lib/sessions.js: blank)
 const sessions = new Map();
-// session_id -> { at, pid }: when syncSessions dropped it, and which process it
-// had found gone (guards against a wrong pid flapping)
+// session_id -> { at, pid, closed }: when it went, and which process it had:
+// one syncSessions found gone (guards against a wrong pid flapping), or, with
+// `closed`, one that said itself that it was over (lib/ended.js)
 const reaped = new Map();
 // session_id -> a process the registry named for it that turned out not to be its own
 const badPids = new Map();
@@ -359,16 +361,16 @@ function restoreEnded(saved, now) {
     .slice(0, ENDED_MAX);
 }
 
-// A session is over. Only one that was really used is worth going back to:
-// it was heard from through its hooks, in a folder, and is not one of our own
-// runs of Claude Code or a script's.
+// A session is over: noted, if it is one worth going back to (lib/ended.js).
 function noteEnded(id, s, label) {
-  // (a script's run of a conversation leaves what was noted of it before)
-  if (s && s.script) return;
-  ended = ended.filter((e) => e.id !== id);
-  if (!s || s.registryOnly || !s.cwd || !/^[\w-]{1,80}$/.test(id) || !s.used) return;
-  ended.unshift({ id, label: String(label || folderName(s.cwd) || id.slice(0, 8)).slice(0, 80), cwd: s.cwd, at: Date.now(), provider: s.provider === 'codex' ? 'codex' : 'claude' });
-  ended = ended.slice(0, ENDED_MAX);
+  ended = endedLib.note(ended, id, s, label || folderName(s.cwd) || id.slice(0, 8), Date.now(), ENDED_MAX);
+}
+
+// And it is remembered for a while that it has gone, and from which process.
+function noteGone(id, gone) {
+  reaped.delete(id); // (so that the one longest gone is the first to be forgotten)
+  reaped.set(id, gone);
+  while (reaped.size > 200) reaped.delete(reaped.keys().next().value);
 }
 
 // Nothing more is kept of a session: on the widget, or hidden from it.
@@ -784,8 +786,10 @@ function handleEvent(event, payload, ask) {
   }
   if (event === 'SessionEnd') {
     // (a run too short for the sync to have met it is still in Claude Code's list)
-    const ending = sessions.get(id);
-    if (ending && registry.isScript(registryNow().byId.get(id))) ending.script = true;
+    const ending = sessions.get(id) || removed.get(id);
+    const rec = registryNow().byId.get(id);
+    if (ending && registry.isScript(rec)) ending.script = true;
+    noteGone(id, { at: now, pid: (ending && ending.pid) || (rec && rec.pid) || null, closed: true });
     // (a conversation cleared or swapped for another is not one to go back to
     // by that name: /clear starts a new one, and a resumed one comes back)
     if (!endSession(id, payload.reason !== 'clear')) return;
@@ -794,6 +798,7 @@ function handleEvent(event, payload, ask) {
     return;
   }
   const known = sessions.get(id) || null;
+  if (!known && endedLib.late(event, reaped.get(id), now)) return;
   const before = statsLib.mark(known);
   const r = sessionLib.onEvent(known, event, payload, now, ask);
   if (!r) return;
@@ -808,9 +813,10 @@ function handleEvent(event, payload, ask) {
       // record was not its own, or it has been resumed in a new one. That
       // process is never taken for its own again (pruneHours still applies
       // while it has none); any other the registry comes to name is tracked
-      // like any session's.
+      // like any session's. (One that said itself that it was over has been
+      // taken up again, and may be in the same process.)
       const was = reaped.get(id);
-      if (now - was.at < REAP_GUARD_MS) {
+      if (!was.closed && now - was.at < endedLib.GUARD_MS) {
         badPids.set(id, was.pid);
         while (badPids.size > 200) badPids.delete(badPids.keys().next().value);
       }
@@ -1933,8 +1939,7 @@ function reconcileSessions() {
             `drop ${short} pid=${s.pid} was=${s.pname || '?'}` + (replaced ? ` (process moved on to ${other.id.slice(0, 8)})` : '')
           );
           endSession(id);
-          reaped.set(id, { at: now, pid: s.pid });
-          while (reaped.size > 200) reaped.delete(reaped.keys().next().value);
+          noteGone(id, { at: now, pid: s.pid });
           changed = true;
           continue;
         }
@@ -1970,10 +1975,8 @@ function reconcileSessions() {
   let holdFor = 0; // until the first of the records held back below is old enough
   for (const rec of reg.byId.values()) {
     if (sessions.has(rec.id) || !alive(rec.pid, null, rec.pstart)) continue;
-    // (the record of a process just found gone; the same id under another
-    // process is the session resumed)
-    const was = reaped.get(rec.id);
-    if ((was && was.pid === rec.pid && now - was.at < REAP_GUARD_MS) || badPids.get(rec.id) === rec.pid) continue;
+    // (the record of a process just found gone, or of one still on its way out)
+    if (endedLib.leaving(rec, reaped.get(rec.id), now) || badPids.get(rec.id) === rec.pid) continue;
     // one the user took off the widget is not found again for being alive,
     // only for having been put back to work
     if (dismissed.has(rec.id)) {
@@ -2844,8 +2847,7 @@ async function settingsAction(name) {
     case 'check-updates':
       return { note: await checkForUpdatesQuietly() };
     case 'install-update':
-      if (updateReady && updater) installUpdate();
-      return { note: updateReady ? '' : 'There is no update waiting.' };
+      return { note: updateReady ? installUpdate(false) : 'There is no update waiting.' };
     case 'open-data':
       shell.openPath(DATA_DIR);
       return {};
@@ -3920,12 +3922,20 @@ async function checkForUpdatesQuietly() {
   }
 }
 
-function installUpdate() {
-  if (!updater || !updateReady) return;
+// Returns a sentence saying why it was not installed, or '' when it is being;
+// `interactive` says so in a dialog as well. It is still installed when the app
+// next quits (autoInstallOnAppQuit).
+function installUpdate(interactive) {
+  if (!updater || !updateReady) return '';
   // (nothing is said here of quitting. The updater quits by app.quit(), which
   // says so, in before-quit, ahead of closing any window; and one that cannot
   // run the installer does not quit at all)
-  updater.quitAndInstall();
+  const why = updateLib.install(updater);
+  if (!why) return '';
+  livenessLog(`update: ${updateReady} was not installed (${why})`);
+  const again = `${NAME} tries again the next time it quits.`;
+  if (interactive) dialog.showMessageBox({ type: 'error', title: NAME, message: `Version ${updateReady} could not be installed.`, detail: `${why}\n\n${again}` });
+  return `It could not be installed (${why}). ${again}`;
 }
 
 // ---------------------------------------------------------------- autostart/menu
@@ -4127,6 +4137,13 @@ function toggleCodexHook(interactive) {
   return 'Installed. Codex asks you to trust it the next time it starts.';
 }
 
+// Either of them chosen in the menu: what came of it is said in a dialog, and
+// an open settings page is brought up to date.
+function fromMenu(toggle) {
+  toggle(true);
+  refreshSettingsPage();
+}
+
 // The menu of the tray icon, and for a right-click anywhere else on the widget.
 function buildMenu() {
   const list = sessionList();
@@ -4177,11 +4194,12 @@ function buildMenu() {
         refreshSettingsPage();
       },
     },
-    ...(agentOn('claude') ? [{ label: hooksInstalled() ? 'Remove Claude Code hooks' : 'Install Claude Code hooks', click: () => toggleHooks(true) }] : []),
-    ...(agentOn('codex') ? [{ label: codexHookInstalled() ? 'Remove the Codex hook' : 'Install the Codex hook', click: () => toggleCodexHook(true) }] : []),
+    // (and its buttons are to say what there is left to do)
+    ...(agentOn('claude') ? [{ label: hooksInstalled() ? 'Remove Claude Code hooks' : 'Install Claude Code hooks', click: () => fromMenu(toggleHooks) }] : []),
+    ...(agentOn('codex') ? [{ label: codexHookInstalled() ? 'Remove the Codex hook' : 'Install the Codex hook', click: () => fromMenu(toggleCodexHook) }] : []),
     { type: 'separator' },
     updateReady
-      ? { label: `Restart to install v${updateReady}`, click: installUpdate }
+      ? { label: `Restart to install v${updateReady}`, click: () => installUpdate(true) }
       : { label: 'Check for updates…', click: checkForUpdatesManually },
     { label: 'Quit', click: () => app.quit() },
   ]);

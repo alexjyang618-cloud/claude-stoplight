@@ -40,6 +40,12 @@ test('the top model\'s limit is named after the model', () => {
   assert.strictEqual(r.list[0].title, 'Weekly Fable limit: 81% used');
 });
 
+test('a further limit is named with its window where it has more than one', () => {
+  const further = (key, window, resetsIn) => reading(key, 81, resetsIn, { id: `codex:${key}`, label: 'GPT 5.3 Co', title: `GPT 5.3 Co ${window}`, who: 'Codex' });
+  const r = limits.check([further('codex_x:session', '5h', HOUR), further('codex_x:weekly', 'Week', 50 * HOUR)], limits.createMemory(), NOW);
+  assert.deepStrictEqual(r.list.map((a) => a.title), ['Codex GPT 5.3 Co 5h limit: 81% used', 'Codex GPT 5.3 Co Week limit: 81% used']);
+});
+
 test('a window nearly used up is said to have reset when its time comes, with nothing new read', () => {
   const memory = limits.createMemory();
   let r = limits.check(by(reading('session', 93, 40 * MIN)), memory, NOW);
