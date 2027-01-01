@@ -1457,28 +1457,143 @@ function renderDial(lim, any) {
 
 const { lightOf } = Page; // what a session's light says
 
+const dotEl = $('light-dot');
+let lit = []; // the lights as they come to rest, one for each that is drawn: { place, square, cloud, breathes }
+let lampOpen = false; // whether the lamp was open when its lights were last looked at
+
+// Draws a light: all of the way to what it is (`form` and `hole` left out), or
+// part of the way, as it divides (geometry.js: lightBox). Returns how far it
+// reaches from its middle.
+function drawLight(e, place, light, form, hole) {
+  const { line, ...box } = G.lightBox(place, light.square, light.cloud, form, hole);
+  for (const [name, value] of Object.entries(box)) setAttr(e, name, value.toFixed(2));
+  if (line) setAttr(e, 'stroke-width', line.toFixed(2));
+  return (box.width + line) / 2;
+}
+
 function renderLights() {
   const list = data.sessions.slice(0, G.LIGHTS_MAX);
   const key = list.map((s) => `${isSquare(s.provider) ? 's' : 'r'}${s.cloud ? 'c' : ''}:${lightOf(s)}`).join();
-  if (key === lightsKey) return;
-  lightsKey = key;
-  const places = G.lights(list.length);
-  lightsEl.replaceChildren(
-    ...list.map((s, i) => {
-      const { x, y, r } = places[i];
-      // a square as heavy to the eye as the round light it stands beside
-      const half = isSquare(s.provider) ? r * 0.9 : r;
-      // one in the cloud is drawn hollow, as its mark is: its line lies inside
-      // where the light's edge would be, so it is no larger than the rest
-      const line = s.cloud ? G.hollow(r) : 0;
-      const side = half - line / 2;
-      const e = document.createElementNS(SVG, 'rect');
-      for (const [name, value] of Object.entries({ x: x - side, y: y - side, width: 2 * side, height: 2 * side, rx: isSquare(s.provider) ? r * 0.34 - line / 4 : side })) e.setAttribute(name, value.toFixed(2));
-      if (line) e.setAttribute('stroke-width', line.toFixed(2));
-      e.setAttribute('class', classes('light', `is-${lightOf(s)}`, s.cloud && 'cloud'));
-      return e;
-    })
-  );
+  const opened = expanded && !lampOpen;
+  lampOpen = expanded;
+  if (key !== lightsKey) {
+    lightsKey = key;
+    const places = G.lights(list.length);
+    lit = list.map((s, i) => ({ place: places[i], square: isSquare(s.provider), cloud: Boolean(s.cloud), breathes: lightOf(s) === 'working' }));
+    lightsEl.replaceChildren(
+      ...list.map((s, i) => {
+        const e = document.createElementNS(SVG, 'rect');
+        drawLight(e, lit[i].place, lit[i]);
+        e.setAttribute('class', classes('light', `is-${lightOf(s)}`, s.cloud && 'cloud'));
+        return e;
+      })
+    );
+    // (other lights than it began with: it goes on with these, from where it is)
+    if (split) split.own = null;
+  }
+  if (opened) beginSplit();
+  // (shut, or asked in the middle of it to keep still: it is over)
+  else if (!expanded || stillness.matches) endSplit();
+  else if (split && !split.own) drawSplit(ticks() - split.from);
+}
+
+// Opening, the one light divides into these, as a cell does (geometry.js says
+// how, and what each frame of it is). At the first frame they are all where
+// the one light is, as large as it is at that moment of its breath and in its
+// colour, and style.css changes it for them at once, so nothing is seen to
+// change; at the last they are as renderLights draws them, and nothing of the
+// division is left: nothing joining them, no colour of its own on a light, no
+// frame asked for. A frame is drawn only while it lasts, since each draws the
+// lamp again.
+//
+// Only a lamp that opens divides. Lights that change while it is open are
+// changed, as they always were; if they change while it divides, it goes on
+// with the new ones; and a lamp that shuts in the middle of it is at once as
+// it would have ended. Where nothing may move, nothing does.
+let split = null; // the division under way: { from, frame, swell, ink, lamp, own, breath }
+
+// how large a light is drawn just now, against its full size: less while it breathes
+const breathOf = (e) => {
+  const t = getComputedStyle(e).transform;
+  return t === 'none' ? 1 : new DOMMatrix(t).a;
+};
+// a colour as the page has worked it out ("rgb(210, 48, 31)"), as three numbers
+const rgb = (colour) => (String(colour).match(/[\d.]+/g) || []).slice(0, 3).map(Number);
+
+function beginSplit() {
+  endSplit();
+  // the one light's colour, which on a red housing is the housing's ink; and the colour it has everywhere else
+  const ink = rgb(getComputedStyle(dotEl).fill);
+  const lamp = rgb(getComputedStyle($('light-ping')).stroke);
+  if (stillness.matches || !lit.length || ink.length < 3) return;
+  // (one light alone, round and full and in the one light's colour, is the one light: there is nothing to divide)
+  if (lit.length === 1 && !lit[0].square && !lit[0].cloud && ink.join() === lamp.join()) return;
+  split = {
+    from: ticks(),
+    frame: 0,
+    swell: G.LIGHT_R * breathOf(dotEl), // how large the one light is
+    ink,
+    lamp,
+    own: null, // each light's own colour, and how large each was drawn when that was read: see drawSplit
+    breath: null,
+  };
+  drawSplit(0);
+  if (split) split.frame = requestAnimationFrame(stepSplit);
+}
+
+function stepSplit(now) {
+  if (!split) return;
+  drawSplit(now - split.from);
+  if (split) split.frame = requestAnimationFrame(stepSplit);
+}
+
+// Draws the division as it is `ms` after it began; at its end, ends it.
+function drawSplit(ms) {
+  if (!(ms < G.SPLIT_MS)) return endSplit();
+  const lights = [...lightsEl.querySelectorAll('.light')];
+  if (!split.own) {
+    // (a light that breathes is in step before its size is taken)
+    breatheTogether();
+    for (const e of lights) e.removeAttribute('style');
+    split.own = lights.map((e) => rgb(getComputedStyle(e).color));
+    split.breath = lights.map(breathOf);
+  }
+  const at = G.split(Math.max(0, ms));
+  // (read first, then drawn: the page works its styles out once a frame)
+  const breath = lights.map((e, i) => (lit[i].breathes ? breathOf(e) : 1));
+  const from = Page.mix(split.ink, split.lamp, at.lamp);
+  const ink = `rgb(${from.join(', ')})`;
+  const bodies = lights.map((e, i) => {
+    // so large that, drawn at this moment of its own breath, it starts as large as the one light
+    const place = G.daughter(lit[i].place, split.swell / split.breath[i], at);
+    const half = drawLight(e, place, lit[i], at.form, at.hole);
+    // (Its colour is written as the attribute, not set on e.style: what is
+    // set there leaves an empty attribute behind it when it is taken away.
+    // A hollow one is full until its hole opens: a line as thick as the light
+    // is wide leaves a pinprick.)
+    setAttr(e, 'style', `color: rgb(${Page.tint(from, split.own[i], at.tint).join(', ')})${lit[i].cloud && !at.hole ? '; fill: currentColor' : ''}`);
+    return { x: place.x, y: place.y, r: half * breath[i] };
+  });
+  // what joins them lies under them, in the one light's colour
+  let join = lightsEl.querySelector('.join');
+  if (!join) {
+    join = document.createElementNS(SVG, 'path');
+    join.setAttribute('class', 'join');
+    lightsEl.prepend(join);
+  }
+  setAttr(join, 'd', G.joined(bodies, at));
+  setAttr(join, 'style', `color: ${ink}`);
+}
+
+function endSplit() {
+  if (!split) return;
+  cancelAnimationFrame(split.frame);
+  split = null;
+  for (const e of lightsEl.querySelectorAll('.join')) e.remove();
+  [...lightsEl.children].forEach((e, i) => {
+    e.removeAttribute('style');
+    drawLight(e, lit[i].place, lit[i]);
+  });
 }
 
 // Something for the lamp to mark, once: a long turn has finished (a ring goes

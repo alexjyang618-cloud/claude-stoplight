@@ -121,3 +121,38 @@ test("a cloud session's plate says that a click opens it in the browser, which i
   assert.equal(Page.cloudOpens(cloud({ wait: { kind: 'question' } })), 'Answer it on its page: a click opens it in the browser.');
   assert.equal(Page.cloudOpens(cloud()), 'A click opens it in the browser.');
 });
+
+test('a light comes from the one light\'s colour to its own by way of the colours between, and is never the brown they make mixed', () => {
+  const light = { red: [210, 48, 31], amber: [221, 146, 0], green: [42, 146, 71] };
+  const dark = { red: [238, 76, 57], amber: [240, 168, 28], green: [63, 180, 99] };
+  const strong = (c) => (Math.max(...c) - Math.min(...c)) / 255;
+  for (const set of [light, dark]) {
+    for (const from of Object.values(set)) {
+      for (const to of Object.values(set)) {
+        assert.deepEqual(Page.tint(from, to, 0), from);
+        assert.deepEqual(Page.tint(from, to, 1), to);
+        for (let k = 0; k <= 1; k += 0.05) {
+          const c = Page.tint(from, to, k);
+          assert.ok(c.every((v) => Number.isInteger(v) && v >= 0 && v <= 255), `${from} to ${to} at ${k}`);
+          // as strong a colour as the weaker of the two, all the way
+          assert.ok(strong(c) >= Math.min(strong(from), strong(to)) - 0.02, `${from} to ${to} at ${k}: ${c}`);
+        }
+      }
+    }
+    // from red to green it is amber on the way: more red and green in it than blue, and no less green than red by the middle
+    const mid = Page.tint(set.red, set.green, 0.5);
+    assert.ok(mid[0] > mid[2] && mid[1] > mid[2] && mid[1] >= mid[0] * 0.9, String(mid));
+  }
+  // (out of range is the nearer end)
+  assert.deepEqual(Page.tint(light.red, light.green, -1), light.red);
+  assert.deepEqual(Page.tint(light.red, light.green, 2), light.green);
+});
+
+test('the one light\'s colour leaves the ink it has on a red housing straight for its own', () => {
+  assert.deepEqual(Page.mix([255, 255, 255], [210, 48, 31], 0), [255, 255, 255]);
+  assert.deepEqual(Page.mix([255, 255, 255], [210, 48, 31], 1), [210, 48, 31]);
+  assert.deepEqual(Page.mix([255, 255, 255], [210, 48, 31], 0.5), [233, 152, 143]);
+  assert.deepEqual(Page.mix([26, 5, 2], [238, 76, 57], 2), [238, 76, 57]);
+  // and a colour with no hue in it has no way round to go: it is mixed straight too
+  assert.deepEqual(Page.tint([255, 255, 255], [42, 146, 71], 0.5), Page.mix([255, 255, 255], [42, 146, 71], 0.5));
+});

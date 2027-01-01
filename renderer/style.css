@@ -780,21 +780,23 @@ td {
 
 /* Opened, the one light gives way to a light for each session, in its colour,
    round for Claude's and square for Codex's (app.js places them; geometry.js
-   says where). One session alone has the same light in the same place, so the
-   one goes only when the others are up, and is back before they have gone. */
+   says where). It divides into them, as a cell does: app.js draws that, frame
+   by frame, and at its first frame the lights are all where the one is, as
+   large and in its colour. So the one is changed for the others at once, with
+   nothing to be seen of it, and one session alone has the same light in the
+   same place. Shut, the others are changed for the one as suddenly: never
+   both. */
 .open:not(.lamp-off) #light-dot {
   opacity: 0;
-  transition: opacity 0.06s linear 0.3s, fill 0.15s linear;
 }
 #lights {
   opacity: 0;
-  transition: opacity 0.06s linear;
 }
 .open #lights {
   opacity: 1;
-  transition: opacity 0.12s linear 0.18s;
 }
-.light {
+.light,
+.join {
   color: var(--green);
   fill: currentColor;
 }
@@ -1103,6 +1105,7 @@ td {
   .bars span,
   #thumb,
   .light,
+  .join,
   #light-dot,
   #light-ping,
   #dial circle {
