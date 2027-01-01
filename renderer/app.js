@@ -31,6 +31,11 @@ const FULL_PERCENT = 80; // a context this full is said on the session's row
 const TOGGLE_GUARD_MS = 400; // see onToggle
 const BLINK_MS = 700;
 
+// How long it is since something happened in the page is counted by this, and
+// not by the clock, which may be put back: a button would then wait for it to
+// catch up. (Date.now is for the times main sends.)
+const ticks = () => performance.now();
+
 const $ = (id) => document.getElementById(id);
 const root = $('root');
 const panel = $('panel');
@@ -505,7 +510,7 @@ function setAttr(e, name, value) {
 // which would be right over them (style.css; the Delete key still hides it).
 function makeRow(id) {
   const r = { row: el('div', 'row'), dot: el('span', 'dot'), name: el('span', 'name'), mid: el('span', 'mid'), doing: el('span', 'doing'), count: el('span', 'count'), end: el('span', 'end'), time: el('span', 'time'), drop: el('span', 'drop', 'Hide'), ask: el('span', 'ask') };
-  r.made = Date.now(); // (its "Hide" has been in sight no longer than it has: see hotRow)
+  r.made = ticks(); // (its "Hide" has been in sight no longer than it has: see hotRow)
   r.row.dataset.id = id;
   r.row.tabIndex = 0;
   r.row.setAttribute('role', 'button');
@@ -520,7 +525,7 @@ function makeRow(id) {
   r.end.append(r.time, r.drop);
   r.row.append(r.dot, r.name, r.mid, r.end, r.ask, r.acts);
   r.row.addEventListener('click', (e) => {
-    const now = Date.now();
+    const now = ticks();
     if (now < quietUntil) return;
     if (e.target === r.yes || e.target === r.no || e.target === r.ever) {
       // `up` is the request the buttons were drawn for, and since when
@@ -548,11 +553,10 @@ let quietUntil = 0; // see SETTLE_MS
 
 // The panel opens out of the lamp, and until it has, its buttons are still
 // partly covered: one is in sight from when the panel is fully open, and no
-// sooner. This is the earliest that a button drawn or moved at `now` counts as
-// in sight from (see ARM_MS). (Where nothing may move, the panel is open at
-// once.)
+// sooner. This is the earliest that a button drawn or moved now counts as in
+// sight from (see ARM_MS). (Where nothing may move, the panel is open at once.)
 let openAt = 0; // when the panel last was, or will be, fully open
-const armFrom = (now) => Math.max(now, openAt);
+const armFrom = () => Math.max(ticks(), openAt);
 
 // Which session is under the pointer or the keyboard, and since when. Its
 // "Hide" takes a click only once that is ARM_MS: on its way out of the lamp's
@@ -566,7 +570,7 @@ let hotRow = { id: null, since: 0 };
 new MutationObserver(() => {
   const row = listEl.querySelector('.row.hot');
   const id = row ? row.dataset.id : null;
-  if (id !== hotRow.id) hotRow = { id, since: Date.now() };
+  if (id !== hotRow.id) hotRow = { id, since: ticks() };
 }).observe(listEl, { attributes: true, attributeFilter: ['class'], subtree: true });
 
 // Sessions taken off while the panel is open: id -> its name. Each leaves its
@@ -579,7 +583,7 @@ window.telltale.onRemoved(({ id, label }) => {
 // Something to say on a session's row for a few seconds.
 const notes = new Map(); // session id -> { text, until }
 window.telltale.onNote(({ id, text }) => {
-  notes.set(id, { text, until: Date.now() + NOTE_MS });
+  notes.set(id, { text, until: ticks() + NOTE_MS });
   render();
 });
 
@@ -617,7 +621,7 @@ function renderList(now) {
     if (byId.has(id)) gone.delete(id); // put to use again
     else byId.set(id, { id, label, gone: true });
   }
-  for (const [id, note] of notes) if (now >= note.until) notes.delete(id);
+  for (const [id, note] of notes) if (ticks() >= note.until) notes.delete(id);
   // Most urgent first, but not while the pointer or the keyboard is on the
   // list: a session must not change places as it is about to be clicked. A new
   // one goes to the far end till then.
@@ -699,7 +703,7 @@ function renderList(now) {
     // it can be answered here, if all of it can be read here
     const open = s.wait && s.wait.ask && !s.wait.more ? s.wait.ask : null;
     if (!open || !expanded) r.up = null;
-    else if (!r.up || r.up.ask !== open) r.up = { ask: open, since: armFrom(now) };
+    else if (!r.up || r.up.ask !== open) r.up = { ask: open, since: armFrom() };
     // (answered from the keyboard, the keyboard stays on the session)
     // (only from the keyboard: after a click the pointer has it, and it moves on)
     if (!open && r.acts.contains(document.activeElement) && document.activeElement.matches(':focus-visible')) r.row.focus({ preventScroll: true });
@@ -726,7 +730,7 @@ function renderList(now) {
     if (!r.up) continue;
     const box = r.yes.getBoundingClientRect();
     const at = `${Math.round(box.left)},${Math.round(box.top)}`;
-    if (r.up.at !== undefined && r.up.at !== at) r.up.since = armFrom(now);
+    if (r.up.at !== undefined && r.up.at !== at) r.up.since = armFrom();
     r.up.at = at;
   }
   // shut, it goes back to the lamp's end, so it always opens on the most urgent
@@ -776,7 +780,7 @@ function drawThumb() {
 const inView = new Map(); // session id -> since when, and whether it has been said
 const seenHere = new Map(); // said since the panel opened: id -> how it stood (page.js: rowOrder)
 
-function watchSeen(now) {
+function watchSeen() {
   const box = listEl.getBoundingClientRect();
   // (one that has left the list, hidden say, is not in view: should it come
   // back, it is seen from then, and not from before it went)
@@ -787,7 +791,7 @@ function watchSeen(now) {
     const at = expanded && s.unread && r ? r.row.getBoundingClientRect() : null;
     if (at && at.height > 0 && at.top >= box.top - 2 && at.bottom <= box.bottom + 2) shown.add(s.id);
   }
-  sayseen(Page.look(inView, shown, now));
+  sayseen(Page.look(inView, shown, ticks()));
 }
 
 function sayseen(ids) {
@@ -796,19 +800,18 @@ function sayseen(ids) {
   window.telltale.seen(ids);
 }
 listEl.addEventListener('scroll', () => {
-  const now = Date.now();
-  watchSeen(now);
+  watchSeen();
   drawThumb();
   // another session is under the pointer now, and the buttons have moved with theirs
-  for (const r of rows.values()) if (r.up) Object.assign(r.up, { since: armFrom(now), at: undefined });
+  for (const r of rows.values()) if (r.up) Object.assign(r.up, { since: armFrom(), at: undefined });
   if (pointer) pointAt(pointer.x, pointer.y, true);
-  if (shown) renderPlate(now);
+  if (shown) renderPlate(Date.now());
 });
 
 // The panel is shutting: nothing is in view any more, and what had been long
 // enough is said.
 function reportSeen() {
-  sayseen(Page.look(inView, new Set(), Date.now()));
+  sayseen(Page.look(inView, new Set(), ticks()));
   seenHere.clear();
 }
 
@@ -1195,7 +1198,7 @@ function pointAt(x, y, settled) {
   pointer = { x, y };
   clearTimeout(aimTimer);
   // (its way is followed all the time, so that it is known the moment it matters)
-  const heading = onItsWay(x, y, Date.now());
+  const heading = onItsWay(x, y, ticks());
   const at = document.elementFromPoint(x, y);
   // Reading the plate: it stays. (On its way there the pointer crossed the gap
   // between the two, which is nothing, and that began to shut it.)
@@ -1289,7 +1292,7 @@ let hovering = false;
 let openTimer = null;
 let closeTimer = null;
 let held = false; // a menu is up over the panel: it stays as it is meanwhile
-let blurredAt = 0; // when a pinned panel last shut for losing the keyboard
+let blurredAt = -Infinity; // when a pinned panel last shut for losing the keyboard
 
 // The lamp's end is where the day's plate is asked for. But the panel opens
 // with the pointer already there, and the plate must not jump out at it then:
@@ -1327,7 +1330,7 @@ function setExpanded(next, pin) {
       if (document.activeElement) document.activeElement.blur();
     }
     expanded = next;
-    if (expanded) openAt = Date.now() + (stillness.matches ? 0 : G.OPEN_MS);
+    if (expanded) openAt = ticks() + (stillness.matches ? 0 : G.OPEN_MS);
     panel.inert = !expanded; // shut, its rows are out of the keyboard's reach too
     // (opened from the tray, the pointer is somewhere else: off the foot already)
     footArmed = expanded && !hovering;
@@ -1362,7 +1365,7 @@ if (window.telltale.onShut) window.telltale.onShut(() => setExpanded(false));
 window.telltale.onToggle(() => {
   // A click on the tray icon takes the keyboard off an open panel first, which
   // shuts it: that click was to shut it, not to open it again.
-  if (pinned || Date.now() - blurredAt < TOGGLE_GUARD_MS) {
+  if (pinned || ticks() - blurredAt < TOGGLE_GUARD_MS) {
     setExpanded(false);
     return;
   }
@@ -1377,7 +1380,7 @@ function lostKeyboard() {
   if (!pinned || held) return;
   if (hovering) pinned = false;
   else {
-    blurredAt = Date.now();
+    blurredAt = ticks();
     setExpanded(false);
   }
   reportLive();
@@ -1544,7 +1547,7 @@ function render() {
   renderLights();
   renderDial(lim, figures.length > 0);
   breatheTogether();
-  watchSeen(now);
+  watchSeen();
   reportLive();
 
   // Drawn again when something on it is next due to change: open, on the turn
