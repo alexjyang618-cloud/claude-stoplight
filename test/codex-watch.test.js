@@ -293,6 +293,75 @@ test('a thread that goes on in a later file is followed there: when it is opened
   assert.deepEqual(g.take(), [['took', B, 'end', false, 'Stop']]);
 });
 
+test('a thread that goes on in a later file while it is open is found there, with nothing to say so', async () => {
+  const h = home();
+  h.write(A, meta(A) + started(NOW - 60000, 'old'));
+  h.lock(A);
+  await h.w.sync();
+  h.take();
+  // the last of the old file, not read yet, and then the new one, in the next day's folder
+  h.write(A, complete(NOW - 1000, 'old'));
+  h.write(A, meta(A) + started(NOW, 'new'), '31');
+  h.now += 25000;
+  await h.w.sync();
+  assert.equal(h.w.thread(A).file, h.file(A, '31'));
+  assert.equal(h.w.thread(A).f.turn, 'new');
+  assert.deepEqual(h.take(), [
+    ['took', A, 'end', false, 'Stop'],
+    ['took', A, 'start', true, 'UserPromptSubmit'],
+    ['found', A],
+  ]);
+  h.write(A, complete(NOW + 1000, 'new'), '31');
+  await h.w.poll();
+  assert.deepEqual(h.take(), [['took', A, 'end', false, 'Stop']]);
+
+  // one that has only been made, with nothing in it yet, is left until it says whose it is
+  const g = home();
+  g.write(A, meta(A) + started(NOW, 'old'));
+  g.lock(A);
+  await g.w.sync();
+  g.write(A, '', '31');
+  await g.w.sync();
+  assert.equal(g.w.thread(A).file, g.file(A));
+  assert.equal(g.w.thread(A).f.turn, 'old');
+  g.write(A, meta(A) + started(NOW, 'new'), '31');
+  await g.w.sync();
+  assert.equal(g.w.thread(A).f.turn, 'new');
+});
+
+test('a thread closed and opened again at once is followed in the file it then has', async () => {
+  const h = home();
+  h.write(A, meta(A) + started(NOW - 5000, 'old'));
+  h.lock(A);
+  await h.w.sync();
+  h.lock(A, false);
+  await h.w.sync();
+  h.write(A, meta(A) + started(NOW, 'new'), '31');
+  h.now += 900;
+  h.lock(A);
+  await h.w.sync();
+  assert.equal(h.w.thread(A).file, h.file(A, '31'));
+});
+
+test('only the newest folders are gone through for a later file', async () => {
+  const h = home();
+  const put = (day, id) => {
+    const dir = path.join(h.dir, 'sessions', ...day.split('-'));
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, `rollout-${day}T10-00-00-${id}.jsonl`), '');
+  };
+  put('2026-12-29', A);
+  put('2026-12-31', B);
+  put('2027-01-01', C);
+  const root = path.join(h.dir, 'sessions');
+  assert.deepEqual([...(await watch.indexOf(root)).keys()].sort(), [A, B, C].sort());
+  // (over midnight and over the new year, the day before is still among them)
+  const newest = await watch.indexOf(root, 1);
+  assert.deepEqual([...newest.keys()], [C]);
+  put('2026-12-30', D);
+  assert.deepEqual([...(await watch.indexOf(root, 2)).keys()].sort(), [B, C, D].sort());
+});
+
 test('a look at the locks that fails says nothing of who has ended', async () => {
   const h = home();
   h.write(A, meta(A) + started(NOW));
