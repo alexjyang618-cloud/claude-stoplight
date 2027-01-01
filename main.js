@@ -1300,8 +1300,9 @@ function watchCodexFront() {
 // which for a long command is minutes later. But a command that has been
 // allowed is a program started by the session's process: one that was not
 // there when the request came, and is still there a moment later, is taken
-// for the answer. Only where that process has one session at work: with two,
-// there is no telling whose command it is.
+// for the answer. Only where that process has one thread at work: with two,
+// a session's own subagents among them, there is no telling whose command it
+// is (lib/codex-sessions.js: worksAlone), and the file is waited for.
 let codexWaitTimer = null;
 
 function codexWaiting() {
@@ -1323,8 +1324,13 @@ function watchCodexWaits() {
       const s = sessions.get(id);
       const w = t.f.awaited;
       if (!s || !s.pid) continue;
-      const others = codexWatch.threads().some((o) => o !== t && o.f.turn && o.session !== id && (sessions.get(o.session) || {}).pid === s.pid);
-      if (others) continue;
+      if (!codexLib.worksAlone(t, codexWatch.threads(), (session) => (sessions.get(session) || {}).pid)) {
+        // (what was seen of its programs is let go of: one another thread
+        // started meanwhile would pass for its own once that thread is done)
+        delete w.before;
+        delete w.since;
+        continue;
+      }
       try {
         procs = procs || desk.processes();
       } catch {

@@ -599,3 +599,22 @@ test("a subagent's request is put back as its own, and one that has yielded lets
   assert.equal(g.awaited.yielded, true);
   assert.equal(codex.take(g, call(T + MIN, 'k2', 'Shell', 'git status')).events[0][0], 'PreToolUse');
 });
+
+test('a request is judged by what its process starts only while no other thread is at work there', () => {
+  const thread = (id, session, turn) => {
+    const f = codex.follower(id);
+    if (turn) codex.take(f, start(T, turn));
+    return { thread: id, session, f };
+  };
+  const pids = new Map([['A', 100], ['X', 100], ['Y', 200]]);
+  const pidOf = (session) => pids.get(session) || null;
+  const waiting = thread('b', 'A', 's1');
+  // by itself, and beside threads that are not in a turn or are in another process
+  assert.equal(codex.worksAlone(waiting, [waiting], pidOf), true);
+  assert.equal(codex.worksAlone(waiting, [waiting, thread('A', 'A', null), thread('Y', 'Y', 'y1'), thread('Z', 'Z', 'z1')], pidOf), true);
+  // another session in the same process starts programs there too
+  assert.equal(codex.worksAlone(waiting, [waiting, thread('X', 'X', 'x1')], pidOf), false);
+  // and so does a subagent of the same session, and the thread that launched them both
+  assert.equal(codex.worksAlone(waiting, [waiting, thread('c', 'A', 's2')], pidOf), false);
+  assert.equal(codex.worksAlone(waiting, [thread('A', 'A', 't1'), waiting], pidOf), false);
+});
