@@ -82,6 +82,25 @@
     return pace.runsOutAt ? 'amber' : '';
   }
 
+  // A figure read this long ago is too old to go by: on the panel it is drawn
+  // dim, with when it was read.
+  const STALE_MS = 15 * 60 * 1000;
+
+  // Is this figure ({ percent, resetsAt, asOf }) too old to go by? One read
+  // `after` or longer ago, with one exception: an agent at its limit stops
+  // replying, and its figures stop coming, so one that is full stays as it
+  // was read until its window resets. That takes a reset to wait for. A full
+  // one with none (a spending cap may have none) cannot roll over by the
+  // clock either, and would read as reached, at red, for as long as it was
+  // kept, whatever had been done about it since: it grows old like any other.
+  // One whose window has reset since it was read is shown as nothing used,
+  // and that is not an old figure.
+  function stale(bar, now, after = STALE_MS) {
+    if (!bar || (bar.resetsAt && now >= bar.resetsAt)) return false;
+    if (now - (bar.asOf || 0) < after) return false;
+    return !(bar.percent >= 100 && bar.resetsAt > now);
+  }
+
   // Codex's further limits, each some model's own, are keyed "<limit>:<window>"
   // (lib/codex-usage.js); the plan's own have no colon.
   const isFurther = (key) => String(key).includes(':');
@@ -240,5 +259,5 @@
     return (list || []).find((r) => r && choiceOf(r.provider, r.key) === choice) || null;
   }
 
-  return { WINDOW_MS, TOLERANCE, NEAR, AUTO, of, tone, holders, tightest, reddest, limitName, limitNames, limitSpoken, isChoice, choices, chosen };
+  return { WINDOW_MS, TOLERANCE, NEAR, STALE_MS, AUTO, of, tone, stale, holders, tightest, reddest, limitName, limitNames, limitSpoken, isChoice, choices, chosen };
 });
