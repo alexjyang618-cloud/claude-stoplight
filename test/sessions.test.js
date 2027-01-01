@@ -134,6 +134,18 @@ test('a subagent met mid-way (the widget has just started) is taken in', () => {
   assert.deepEqual([p.lamp(), p.view().stopped, p.view().agents.length], ['working', true, 1]);
 });
 
+test('the end of a subagent\'s call, heard after its session has closed, does not bring the session back', () => {
+  for (const event of ['PostToolUse', 'PostToolUseFailure']) {
+    const p = play();
+    assert.equal(p.at(0, event, agent('a1', bash('npm test'))), null);
+    assert.equal(p.s, null);
+    // in a session that is there, it still tells of a subagent not met before
+    p.at(1, 'UserPromptSubmit');
+    p.at(2, event, agent('a1', bash('npm test')));
+    assert.deepEqual(p.view().agents.map((a) => a.id), ['a1']);
+  }
+});
+
 test('a launch and its subagent are matched whichever is heard first', () => {
   const p = play();
   p.at(0, 'UserPromptSubmit');
