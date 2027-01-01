@@ -2524,9 +2524,11 @@ function goToSession(id) {
   } catch (err) {
     livenessLog(`window: ${err && err.message}`);
   }
-  livenessLog(`window: ${String(id).slice(0, 8)} pid=${s.pid || '?'} ${found ? 'brought forward' : 'not found'}`);
+  livenessLog(`window: ${String(id).slice(0, 8)} pid=${s.pid || '?'} ${!found ? 'not found' : found === 'title' ? 'brought forward, by its title' : 'brought forward'}`);
   if (found) {
-    markSeen([id]);
+    // (one found by nothing but a folder's name in its title may be anything's:
+    // what the session had to show has not been seen for sure)
+    if (found === 'sure') markSeen([id]);
   } else if (win && !win.isDestroyed()) {
     if (!live.open) openPanel();
     win.webContents.send('note', { id, text: 'Its window could not be found' });

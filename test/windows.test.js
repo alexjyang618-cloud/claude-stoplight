@@ -74,6 +74,19 @@ test('the folder in a title is the last resort, and never ours or one that is no
   assert.equal(W.choose({ pid: 50, folder: 'none' }, p, wins, SELF), null);
 });
 
+test("a window found by its title alone is said to be a guess, one found by the session's process is not", () => {
+  const p = procs([[50, 40, 'claude.exe'], [40, 20, 'cmd.exe'], [20, 1, 'explorer.exe']]);
+  const browser = win(70, 'client - Browser');
+  assert.deepEqual(W.locate({ pid: null, folder: 'client' }, p, [browser], SELF), { hwnd: browser.hwnd, sure: false });
+  assert.deepEqual(W.locate({ pid: 50, folder: 'client' }, p, [browser], SELF), { hwnd: browser.hwnd, sure: false });
+  const own = win(40, 'cmd', { cls: 'ConsoleWindowClass' });
+  assert.deepEqual(W.locate({ pid: 50, folder: 'client' }, p, [browser, own], SELF), { hwnd: own.hwnd, sure: true });
+  const host = win(40, 'anything');
+  assert.deepEqual(W.locate({ pid: 50, folder: 'client' }, p, [browser, host], SELF), { hwnd: host.hwnd, sure: true });
+  assert.deepEqual(W.locate({ pid: 50, folder: 'client' }, p, [browser], SELF, browser.hwnd), { hwnd: browser.hwnd, sure: true });
+  assert.equal(W.locate({ pid: 50, folder: 'none' }, p, [browser], SELF), null);
+});
+
 test('elsewhere than on Windows it finds nothing, and says so', () => {
   const none = W.open('linux', 'x64');
   assert.equal(none.available, false);
@@ -118,7 +131,7 @@ test('on Windows, a real console window is found from the process in it', { skip
     };
     assert.ok(found, `its window is found: ${near()}`);
     assert.ok(found.title.includes(title), `${found.title}: ${near()}`);
-    assert.equal(desk.focus({ pid: console.pid }), true);
+    assert.equal(desk.focus({ pid: console.pid }), 'sure');
   } finally {
     console.close();
   }
