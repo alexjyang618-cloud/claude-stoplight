@@ -235,3 +235,15 @@ test('the user\'s entry can be put back together from the wrapper\'s copy of the
   assert.equal(sl.fromCopy(wrapped, `${sl.wrapperCommand(DIR)}\n`), null);
   assert.equal(sl.fromCopy(theirs, 'node other.js\n'), null);
 });
+
+test('a wrapper tried with a port the widget has since left is built and tried again', () => {
+  const after = (more) => sl.afterTrial(Object.assign({ worked: true, wanted: true, tried: 47615, port: 47615 }, more));
+  assert.equal(after(), 'install');
+  assert.equal(after({ worked: false }), 'keep');
+  // whether it seemed to work or not: what was tried is not what would run
+  assert.equal(after({ port: 5000 }), 'again');
+  assert.equal(after({ port: 5000, worked: false }), 'again');
+  // turned off, or the hooks taken out, meanwhile
+  assert.equal(after({ wanted: false }), 'drop');
+  assert.equal(after({ wanted: false, port: 5000 }), 'drop');
+});

@@ -3222,6 +3222,7 @@ async function installStatusLine() {
   // the commands are Windows ones, and so is everything they are run through
   if (statusLineBusy || process.platform !== 'win32') return;
   statusLineBusy = true;
+  let retry = false;
   try {
     const read = () => (fs.existsSync(CLAUDE_SETTINGS) ? readJson(CLAUDE_SETTINGS) : {});
     const ctx = (now) => ({ port: config.port, dir: DATA_DIR, saved: wrappedStatusLine(now.statusLine), show: config.statusLineShow });
@@ -3236,17 +3237,23 @@ async function installStatusLine() {
     if (plan.kind === 'wrap') {
       // ours already, but what it wraps is not on record: nothing to rebuild it from
       if (!plan.original) return;
+      const tried = config.port;
       writeWrapperFiles(plan.original);
       if (plan.current) return;
-      if (!(await tryWrapper())) {
-        dropFiles();
-        config.statusLineState = 'kept';
-        saveConfig();
+      const worked = await tryWrapper();
+      // the port may have changed, or the status line been turned off or the
+      // hooks taken out, while the wrapper was being tried
+      const next = statusline.afterTrial({ worked, wanted: statusLineWanted(), tried, port: config.port });
+      if (next === 'again') {
+        retry = true;
         return;
       }
-      // turned off, or the hooks taken out, while the wrapper was being tried
-      if (!statusLineWanted()) {
+      if (next !== 'install') {
         dropFiles();
+        if (next === 'keep') {
+          config.statusLineState = 'kept';
+          saveConfig();
+        }
         return;
       }
     } else if (plan.current) {
@@ -3278,6 +3285,9 @@ async function installStatusLine() {
     statusLineBusy = false;
     // asked to remove it while this was under way
     if (!statusLineWanted() && statusLineInstalled()) removeStatusLine();
+    // (a call made while this one was busy returned at once: this is its turn.
+    // Here, since the returns above go no further than this block.)
+    if (retry) await installStatusLine();
     refreshSettingsPage(); // (it says how the status line stands)
   }
 }
