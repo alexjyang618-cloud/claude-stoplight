@@ -632,3 +632,35 @@ test('a call that comes back as still running says whether it is the one that wa
   const q = asking([['a', 'Shell', null, { full: 'tools.exec_command({cmd:`npm ${what}`})' }], ['b', 'Shell', 'git status']], bash('npm publish'));
   assert.deepEqual(q.take(Object.assign(result(T + 32 * SEC, 'b'), { running: true, cell: '2' })), { running: true, yielded: true });
 });
+
+test('a command allowed before the first look at the programs is still one that was not there when it was asked', () => {
+  const RUNNING = 1500;
+  const ask = (before) => {
+    const p = player();
+    p.take(meta());
+    p.take(start(T));
+    p.take(call(T + SEC, 'a', 'Shell', 'npm run build'));
+    codex.asked(p.f, bash('npm run build'), T + 2 * SEC, before);
+    return p.f.awaited;
+  };
+  // The hook's caller saw what was running as the request came: its own shell
+  // (11) and a server (7). Allowed at once, the command (12) is there at the
+  // first look, and is new.
+  const w = ask([7, 11]);
+  assert.equal(codex.runsSince(w, [7, 12], T + 2700, RUNNING), false);
+  assert.equal(codex.runsSince(w, [7, 12], T + 3400, RUNNING), false);
+  assert.equal(codex.runsSince(w, [7, 12], T + 4200, RUNNING), true);
+  // one that comes and goes within the moment is no answer (a hook's shell, say)
+  const brief = ask([7]);
+  assert.equal(codex.runsSince(brief, [7, 13], T + 2700, RUNNING), false);
+  assert.equal(codex.runsSince(brief, [7], T + 3400, RUNNING), false);
+  assert.equal(codex.runsSince(brief, [7, 14], T + 4900, RUNNING), false);
+  assert.equal(codex.runsSince(brief, [7, 14], T + 6400, RUNNING), true);
+  // With nothing seen as it came, what is there at the first look is taken
+  // for what was there then, and only what comes after is new.
+  const late = ask(null);
+  assert.equal(codex.runsSince(late, [7, 12], T + 2700, RUNNING), false);
+  assert.equal(codex.runsSince(late, [7, 12], T + 9000, RUNNING), false);
+  assert.equal(codex.runsSince(late, [7, 12, 15], T + 9700, RUNNING), false);
+  assert.equal(codex.runsSince(late, [7, 12, 15], T + 11200, RUNNING), true);
+});

@@ -1207,6 +1207,11 @@ async function codexHook(event, payload, res) {
     const thread = typeof payload.agent_id === 'string' && payload.agent_id ? payload.agent_id.toLowerCase() : id;
     if (thread === id) codexWatch.know(id, payload.transcript_path);
     const known = codexWatch.thread(thread);
+    // What its process is running, looked at before Codex is told anything:
+    // answered at once, it may ask its user and be allowed before anything
+    // else here has been looked at, and the command is then one that was not
+    // there (see watchCodexWaits).
+    const before = codexPrograms(id);
     if (!config.answer || (known && !codexOffer(known, payload))) nothing();
     // the call it is about is the last thing in the file: read up to it
     const t = await codexWatch.find(thread);
@@ -1216,7 +1221,9 @@ async function codexHook(event, payload, res) {
     }
     // (a subagent's is shown with its session, which may not have been come to yet)
     if (!codexWatch.thread(t.session)) await codexWatch.find(t.session);
-    const got = codexLib.asked(t.f, payload, came);
+    // (with another thread at work there, what was running says nothing of this one)
+    const alone = codexLib.worksAlone(t, codexWatch.threads(), (session) => (sessions.get(session) || {}).pid);
+    const got = codexLib.asked(t.f, payload, came, alone ? before : null);
     if (got.skip || got.over) return nothing();
     const session = t.session;
     const now = Date.now();
@@ -1301,10 +1308,24 @@ function watchCodexFront() {
 // which for a long command is minutes later. But a command that has been
 // allowed is a program started by the session's process: one that was not
 // there when the request came, and is still there a moment later, is taken
-// for the answer. Only where that process has one thread at work: with two,
+// for the answer (lib/codex-sessions.js: runsSince; what was there when it
+// came is looked at as its hook is taken, before Codex can have asked anyone:
+// see codexHook). Only where that process has one thread at work: with two,
 // a session's own subagents among them, there is no telling whose command it
 // is (lib/codex-sessions.js: worksAlone), and the file is waited for.
 let codexWaitTimer = null;
+
+// The programs a session's process has running now: their ids, or null when
+// there is no telling.
+function codexPrograms(id) {
+  const s = sessions.get(id);
+  if (!s || !s.pid || !desk.available) return null;
+  try {
+    return windowsLib.childrenOf(desk.processes(), s.pid);
+  } catch {
+    return null;
+  }
+}
 
 function codexWaiting() {
   return codexWatch.threads().filter((t) => t.f.awaited && ![...asks.values()].some((a) => a.codex && a.codex.t === t));
@@ -1328,8 +1349,8 @@ function watchCodexWaits() {
       if (!codexLib.worksAlone(t, codexWatch.threads(), (session) => (sessions.get(session) || {}).pid)) {
         // (what was seen of its programs is let go of: one another thread
         // started meanwhile would pass for its own once that thread is done)
-        delete w.before;
-        delete w.since;
+        w.before = null;
+        w.since = null;
         continue;
       }
       try {
@@ -1338,16 +1359,7 @@ function watchCodexWaits() {
         return;
       }
       const now = Date.now();
-      const children = windowsLib.childrenOf(procs, s.pid);
-      if (!w.before) {
-        // (the hook's own shell is among them, and goes)
-        w.before = new Set(children);
-        w.since = new Map();
-        continue;
-      }
-      for (const pid of [...w.since.keys()]) if (!children.includes(pid)) w.since.delete(pid);
-      for (const pid of children) if (!w.before.has(pid) && !w.since.has(pid)) w.since.set(pid, now);
-      if (![...w.since.values()].some((at) => now - at >= CODEX_RUNNING_MS)) continue;
+      if (!codexLib.runsSince(w, windowsLib.childrenOf(procs, s.pid), now, CODEX_RUNNING_MS)) continue;
       const over = codexLib.answered(t.f);
       livenessLog(`codex: ${id.slice(0, 8)} is running what it asked about`);
       if (over) applyCodex(id, over[0], over[1], now, null, false);
