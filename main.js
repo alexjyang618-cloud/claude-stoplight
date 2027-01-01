@@ -225,6 +225,7 @@ const STATUS_FRESH_MS = 2 * 60 * 1000;
 // Look for a new version when the widget starts, and then this often: it
 // starts with Windows and may go on running for weeks.
 const UPDATE_EVERY_MS = 24 * 60 * 60 * 1000;
+const UPDATE_START_MS = 10 * 1000; // the first, once the widget is up
 
 let win = null;
 let quitting = false; // the app is on its way out: until then the widget's window stays
@@ -4123,12 +4124,16 @@ function sayUpdate(options) {
   dialog.showMessageBox(Object.assign({ type: 'info', title: NAME }, options));
 }
 
-function initAutoUpdate() {
-  if (!app.isPackaged) return;
+// The updater, or null where there is none: updates are for the installed app.
+// It is loaded when it is first wanted. Loading it holds everything else up for
+// a good part of a second, which at the start would be time the lamp is not
+// there yet.
+function theUpdater() {
+  if (updater || !app.isPackaged || SMOKE) return updater;
   try {
     updater = require('electron-updater').autoUpdater;
   } catch {
-    return;
+    return null;
   }
   updater.autoDownload = true;
   updater.autoInstallOnAppQuit = true;
@@ -4154,24 +4159,27 @@ function initAutoUpdate() {
       silent: true,
     }).show();
   });
-  const check = () => updater.checkForUpdates().catch(() => {});
-  check();
-  setInterval(check, UPDATE_EVERY_MS);
+  return updater;
+}
+
+function lookForUpdates() {
+  const u = theUpdater();
+  if (u) u.checkForUpdates().catch(() => {});
 }
 
 function checkForUpdatesManually() {
   manualCheck = true;
-  if (!updater) {
+  if (!theUpdater()) {
     sayUpdate({ message: 'Updates are only available in the installed app.' });
     return;
   }
-  updater.checkForUpdates().catch(() => {});
+  lookForUpdates();
 }
 
 // The same, asked from the settings page: the answer is a sentence for it to
 // show, with no dialog.
 async function checkForUpdatesQuietly() {
-  if (!updater) return 'Updates are only looked for in the installed app.';
+  if (!theUpdater()) return 'Updates are only looked for in the installed app.';
   if (updateReady) return `Version ${updateReady} is ready to install.`;
   try {
     const r = await updater.checkForUpdates();
@@ -4905,7 +4913,8 @@ if (!app.requestSingleInstanceLock()) {
     screen.on('display-metrics-changed', replaceWindow);
     screen.on('display-added', replaceWindow);
     screen.on('display-removed', replaceWindow);
-    if (!SMOKE) initAutoUpdate();
+    setTimeout(lookForUpdates, UPDATE_START_MS);
+    setInterval(lookForUpdates, UPDATE_EVERY_MS);
     // (asleep, its timers stand still: look again on waking)
     powerMonitor.on('resume', () => {
       syncSessions();
