@@ -634,3 +634,26 @@ test('a saved rollout with part of its record missing is read again', async (t) 
     assert.deepEqual(activity.restore(bad, NOW).files, {}, key);
   }
 });
+
+test("a fork that carries a thread's replies leaves them to that thread's folder, wherever each is filed", async (t) => {
+  const dir = scratch(t);
+  const sessions = path.join(dir, 'sessions');
+  const archived = path.join(dir, 'archived_sessions');
+  const roots = [{ dir: sessions, provider: 'codex' }, { dir: archived, provider: 'codex' }];
+  const original = [used('r1', 'th-a', [100, 0, 0, 0]), counted([7, 0, 0, 0], 107)];
+  put(sessions, '2026/11/29/rollout-2026-11-29T08-00-00-th-a.jsonl', [meta('th-a'), turn('gpt-5'), ...original]);
+  // archived, the fork's path comes before the original's
+  put(archived, 'rollout-2026-11-29T10-00-00-th-b.jsonl', [meta('th-b', { cwd: 'C:\\dev\\beta' }), meta('th-a'), turn('gpt-5'), ...original, used('r2', 'th-b', [2, 0, 0, 0])]);
+  const state = activity.createState();
+  await activity.refresh(state, { roots, now: NOW });
+  assert.deepEqual(sum(state).projects.map((p) => [p.name, p.tokens, p.sessions]), [['alpha', 100, 1], ['beta', 2, 1]]);
+  assert.equal(activity.sessionTotals(state, ['th-a']).get('th-a').tokens, 100);
+  assert.equal(activity.sessionTotals(state, ['th-b']).get('th-b').tokens, 2);
+
+  // and one written down by running counts alone goes to the thread begun first
+  const old = [counted([50, 0, 0, 0], 50)];
+  const two = scratch(t);
+  put(two, 'sessions/rollout-2026-11-29T08-00-00-th-c.jsonl', [meta('th-c'), ...old]);
+  put(two, 'archived_sessions/rollout-2026-11-29T10-00-00-th-d.jsonl', [meta('th-d', { cwd: 'C:\\dev\\beta' }), ...old]);
+  assert.deepEqual(sum(await readCodex(two)).projects.map((p) => [p.name, p.tokens]), [['alpha', 50]]);
+});
