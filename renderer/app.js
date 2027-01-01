@@ -465,9 +465,13 @@ function renderUsage(now) {
   limitsEl.hidden = !all.length;
   usageEl.hidden = !all.length && usageNone.hidden;
   // If the first agent has gone, leave the next one in place so it keeps
-  // the keyboard. Its heading now has the column heads.
+  // the keyboard. Its heading now has the column heads. (When the one that
+  // went had the keyboard itself, that is said to render, which gives it to
+  // what is next to where the figures were.)
+  let lost = false;
   for (const [id, v] of provs) {
     if (all.some((p) => p.id === id)) continue;
+    if (expanded && v.el.contains(document.activeElement)) lost = true;
     v.el.remove();
     provs.delete(id);
   }
@@ -524,6 +528,7 @@ function renderUsage(now) {
       g.row.setAttribute('aria-valuetext', said.filter(Boolean).join(', '));
     });
   });
+  return lost;
 }
 
 // ------------------------------------------------------------------ sessions
@@ -1766,8 +1771,17 @@ function render() {
   setText(listNone, listHint());
 
   // The panel is kept current while it is shut, so it opens already right.
-  renderUsage(now);
+  const lost = renderUsage(now);
   renderList(now);
+  // An agent's figures have gone, and the keyboard was on them: from now it
+  // is on what is next to where they were, as it is when a session goes. That
+  // is the other agent's figures; with none left, the session furthest from
+  // the lamp; and with no session either, the lamp.
+  if (lost) {
+    const heir = limitsEl.firstElementChild || listEl.lastElementChild || footEl;
+    heir.focus({ preventScroll: true });
+    if (listEl.contains(heir)) revealRow(heir);
+  }
   // something may have moved under a pointer that has not
   if (pointer) pointAt(pointer.x, pointer.y);
   if (shown) renderPlate(now);
