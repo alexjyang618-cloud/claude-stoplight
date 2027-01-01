@@ -4037,6 +4037,7 @@ let hoverPaused = false; // a scripted run moves the pointer itself
 let pointerAt = '';
 const HOVER_IDLE_MS = 120; // watching for the cursor to arrive
 const HOVER_LIVE_MS = 40; // following it over the panel, or on its way to an open one
+const HOVER_LOCKED_MS = 2000; // with the screen locked, where nobody can point at it
 
 function pollHover() {
   if (!win || win.isDestroyed() || hoverPaused) return;
@@ -4058,6 +4059,7 @@ function pointer(x, y) {
   const inside = G.hit(live.rects, x, y, live.open ? G.MARGIN * scale() : 3) || Boolean(live.open && live.bridge && G.inTriangle(live.bridge, x, y));
   if (inside !== hovered) {
     hovered = inside;
+    if (inside) screenLocked = false; // (somebody is there, whatever was last said of the lock)
     letClicksPass();
     win.webContents.send('hover', hovered);
     // the panel is about to show the usage figures: worth a look at their age
@@ -4070,12 +4072,23 @@ function pointer(x, y) {
 }
 
 // the cursor is looked for at a walk, and followed closely once it is here
+let hoverTimer = null;
+let screenLocked = false;
 function watchHover() {
+  clearTimeout(hoverTimer);
   try {
     pollHover();
   } finally {
-    setTimeout(watchHover, hovered || live.open ? HOVER_LIVE_MS : HOVER_IDLE_MS);
+    hoverTimer = setTimeout(watchHover, screenLocked ? HOVER_LOCKED_MS : hovered || live.open ? HOVER_LIVE_MS : HOVER_IDLE_MS);
   }
+}
+
+// (looked for still, if seldom: should the word that it is unlocked again not
+// come, the lamp is slow to answer once and not dead: see pointer.)
+function lockScreen(locked) {
+  if (locked === screenLocked) return;
+  screenLocked = locked;
+  if (!locked) watchHover();
 }
 
 // ------------------------------------------------------------ full-screen apps
@@ -4915,6 +4928,8 @@ if (!app.requestSingleInstanceLock()) {
     screen.on('display-removed', replaceWindow);
     setTimeout(lookForUpdates, UPDATE_START_MS);
     setInterval(lookForUpdates, UPDATE_EVERY_MS);
+    powerMonitor.on('lock-screen', () => lockScreen(true));
+    powerMonitor.on('unlock-screen', () => lockScreen(false));
     // (asleep, its timers stand still: look again on waking)
     powerMonitor.on('resume', () => {
       syncSessions();
