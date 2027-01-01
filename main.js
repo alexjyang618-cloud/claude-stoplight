@@ -556,7 +556,7 @@ function pushState() {
 // What the icon by the clock says under the pointer: the state, and each
 // agent's usage (lib/tip.js).
 let tipShown = '';
-let tipTimer = null; // for the reset that will change it with nothing else happening
+let tipTimer = null; // for the reset, or the figure growing old, that will change it with nothing else happening
 
 function showTip(lamp, usage = usageNow()) {
   if (!tray) return;
