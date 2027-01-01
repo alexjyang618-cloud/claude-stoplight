@@ -174,3 +174,38 @@ test('a limit nearly used up is coloured and says when it resets; one that has r
   // with no reset time there is none to give
   assert.equal(sl.line({ bars: [{ key: 'session', label: '5h', percent: 90, resetsAt: null }], context: null, now, colour: false }), '5h 90%');
 });
+
+test('only a command of a shape Telltale writes is taken for its own', () => {
+  const plain = sl.plainCommand(47615);
+  const theirs = [
+    'node "C:/tools/telltale/statusline.js"',
+    'curl.exe -s http://127.0.0.1:47615/telltale/statusline',
+    'bash ~/claude-stoplight/statusline.sh',
+    'powershell -File "C:/Users/Alex Yang/bin/telltale-statusline.ps1"',
+    `${plain} ; node mine.js`,
+    'node report.js --route /telltale/statusline',
+  ];
+  for (const command of theirs) {
+    const settings = { statusLine: { type: 'command', command } };
+    assert.equal(sl.isOurs(settings.statusLine), false, command);
+    assert.equal(sl.isWrapper(settings.statusLine), false, command);
+    assert.equal(sl.plan(settings, ctx()).kind, 'wrap', command);
+    assert.equal(sl.remove(settings, null), false, command);
+    assert.equal(settings.statusLine.command, command);
+  }
+  // every shape it has written, under this name and the one before
+  const ours = [
+    plain,
+    sl.plainCommand(5000, true),
+    'curl.exe -s -o NUL -m 1 -X POST --data-binary "@-" http://127.0.0.1:47615/claude-stoplight/statusline ; exit 0',
+    'curl.exe -s -m 1 -X POST --data-binary "@-" http://127.0.0.1:47615/claude-stoplight/statusline/shown ; exit 0',
+    sl.wrapperCommand(DIR),
+    'powershell -NoProfile -ExecutionPolicy Bypass -File "C:/Users/Alex Yang/.claude-stoplight/clawd-statusline.ps1"',
+  ];
+  for (const command of ours) assert.equal(sl.isOurs({ type: 'command', command }), true, command);
+});
+
+test('a command that runs the wrapper among other things is left alone: behind the wrapper it would run itself', () => {
+  const command = `${sl.wrapperCommand(DIR)} | node colour.js`;
+  assert.equal(sl.plan({ statusLine: { type: 'command', command } }, ctx()).kind, 'skip');
+});
