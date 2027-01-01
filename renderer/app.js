@@ -1765,7 +1765,8 @@ function listHint() {
 
 let renderTimer = null;
 
-function render() {
+// (`tick`: it is the clock that asks, and nothing has come from main.)
+function render(tick) {
   const now = Date.now();
   const { since } = summary();
   const held = since === null ? 0 : Math.max(0, now - since);
@@ -1812,17 +1813,25 @@ function render() {
   setAttr(footEl, 'aria-label', label);
   setText(listNone, listHint());
 
-  // The panel is kept current while it is shut, so it opens already right.
-  const lost = renderUsage(now, figures);
-  renderList(now);
-  // An agent's figures have gone, and the keyboard was on them: from now it
-  // is on what is next to where they were, as it is when a session goes. That
-  // is the other agent's figures; with none left, the session furthest from
-  // the lamp; and with no session either, the lamp.
-  if (lost) {
-    const heir = limitsEl.firstElementChild || listEl.lastElementChild || footEl;
-    heir.focus({ preventScroll: true });
-    if (listEl.contains(heir)) revealRow(heir);
+  // The panel is kept current while it is shut, so it opens already right:
+  // whatever comes from main is drawn on it at once. Only time passing is not
+  // drawn on a panel that is shut, where nothing of it is seen: how long each
+  // session has stood as it does, how long until each limit resets. Those are
+  // put right in the same breath as it opens (setExpanded draws all of it),
+  // before any of it is in sight.
+  const panelToo = expanded || !tick;
+  if (panelToo) {
+    const lost = renderUsage(now, figures);
+    renderList(now);
+    // An agent's figures have gone, and the keyboard was on them: from now it
+    // is on what is next to where they were, as it is when a session goes.
+    // That is the other agent's figures; with none left, the session furthest
+    // from the lamp; and with no session either, the lamp.
+    if (lost) {
+      const heir = limitsEl.firstElementChild || listEl.lastElementChild || footEl;
+      heir.focus({ preventScroll: true });
+      if (listEl.contains(heir)) revealRow(heir);
+    }
   }
   // something may have moved under a pointer that has not
   if (pointer) pointAt(pointer.x, pointer.y);
@@ -1830,7 +1839,7 @@ function render() {
   renderLights();
   renderDial(lim, figures.length > 0);
   breatheTogether();
-  watchSeen();
+  if (panelToo) watchSeen();
   reportLive();
 
   // Drawn again when something on it is next due to change: open, on the turn
@@ -1841,7 +1850,7 @@ function render() {
   if (expanded) next = 1000 - (held % 1000);
   else if (data.lamp === 'permission') next = held < MIN ? 1000 - (held % 1000) : MIN - (held % MIN);
   else if (figures.length) next = MIN;
-  if (next !== null) renderTimer = setTimeout(render, next + 10);
+  if (next !== null) renderTimer = setTimeout(() => render(true), next + 10);
 }
 
 window.telltale.onState((d) => {
