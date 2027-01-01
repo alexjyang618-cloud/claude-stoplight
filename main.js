@@ -415,7 +415,7 @@ function forget(id) {
 // has nothing left to be held off. Returns whether there was one.
 function endSession(id, note = true) {
   const s = sessions.get(id) || removed.get(id);
-  if (s && note) noteEnded(id, s, sessions.has(id) ? sessionLabels().get(id) : ownLabel(id, s).label);
+  if (s && note) noteEnded(id, s, sessions.has(id) ? sessionLabels().get(id) : sessionLib.ownLabel(id, s, os.homedir()).label);
   forget(id);
   dismissed.delete(id);
   return Boolean(s);
@@ -511,44 +511,9 @@ function folderName(cwd) {
   return (cwd && path.basename(cwd)) || null;
 }
 
-// What a session is called taken by itself: the name given with /rename if
-// there is one, else the project folder.
-function ownLabel(id, s) {
-  const chosen = Boolean(s.name && s.nameSource && s.nameSource !== 'derived');
-  return { chosen, label: chosen ? s.name : sessionLib.folderLabel(s.cwd, os.homedir()) || s.name || `session ${id.slice(0, 8)}` };
-}
-
-// What each session is called in the widget and in notifications: the name
-// given with /rename if there is one, else the project folder ("Home" for the
-// user's own folder: lib/sessions.js, folderLabel). Two sessions in
-// the same folder would read alike, so those show the registry's own names
-// instead (e.g. alex-obsidian-e7 and alex-obsidian-ec). One of Claude's and one
-// of Codex's in the same folder are told apart by whose they are. On the panel
-// each has its mark, which says so (`marked`: the names as they are shown
-// there); anywhere else, in a notification or a menu, the name says it.
-function sessionLabels(marked = false) {
-  const base = new Map();
-  for (const [id, s] of sessions) base.set(id, ownLabel(id, s));
-  const count = new Map();
-  const whose = new Map(); // label -> agent -> how many
-  for (const [id, b] of base) {
-    const agent = sessions.get(id).provider;
-    count.set(b.label, (count.get(b.label) || 0) + 1);
-    if (!whose.has(b.label)) whose.set(b.label, new Map());
-    whose.get(b.label).set(agent, (whose.get(b.label).get(agent) || 0) + 1);
-  }
-  const labels = new Map();
-  for (const [id, b] of base) {
-    const s = sessions.get(id);
-    let label = b.label;
-    if (count.get(label) > 1 && !b.chosen) {
-      if (whose.get(label).get(s.provider) === 1) label = marked ? label : `${label} · ${AGENT_NAMES[s.provider] || AGENT_NAMES.claude}`;
-      else label = s.name && s.name !== label ? s.name : `${label} · ${id.slice(0, 4)}`;
-    }
-    labels.set(id, label);
-  }
-  return labels;
-}
+// What each session is called in the widget (`marked`) and in notifications
+// (lib/sessions.js: labels).
+const sessionLabels = (marked = false) => sessionLib.labels(sessions, { home: os.homedir(), names: AGENT_NAMES, marked });
 
 // What is known of a session beyond what its hooks say: what its status line
 // gave as its cost and the lines it has changed (a terminal session's only).

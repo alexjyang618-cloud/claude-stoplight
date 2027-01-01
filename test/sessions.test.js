@@ -999,6 +999,35 @@ test('a session is called by its folder, and one in the user\'s own folder is ca
   assert.strictEqual(S.folderLabel('C:\\Users\\sam', ''), 'sam');
 });
 
+test('a session is called by the name its user gave it, or else by its folder', () => {
+  const own = (s) => S.ownLabel('0123456789ab', s, 'C:\\Users\\sam');
+  assert.deepEqual(own({ cwd: 'C:\\dev\\api', name: 'the release', nameSource: 'user' }), { chosen: true, label: 'the release' });
+  // (one made from the folder is not a name anybody chose)
+  assert.deepEqual(own({ cwd: 'C:\\dev\\api', name: 'api-e7', nameSource: 'derived' }), { chosen: false, label: 'api' });
+  assert.deepEqual(own({ cwd: 'c:/users/sam/', name: null, nameSource: null }), { chosen: false, label: 'Home' });
+  assert.deepEqual(own({ cwd: null, name: 'api-e7', nameSource: null }), { chosen: false, label: 'api-e7' });
+  assert.deepEqual(own({ cwd: null, name: null, nameSource: null }), { chosen: false, label: 'session 01234567' });
+});
+
+test('sessions that would be called the same are told apart', () => {
+  const labels = (rows, marked) => {
+    const map = new Map(rows.map(([id, provider, cwd, name, nameSource]) => [id, { provider, cwd, name: name || null, nameSource: nameSource || (name ? 'derived' : null) }]));
+    return [...S.labels(map, { home: 'C:\\Users\\sam', names: { claude: 'Claude', codex: 'Codex' }, marked }).values()];
+  };
+  const api = 'C:\\dev\\api';
+  assert.deepEqual(labels([['aaaaaa', 'claude', api], ['bbbbbb', 'claude', 'C:\\dev\\web']]), ['api', 'web']);
+  // two of one agent's in a folder: by the names Claude Code has for them, or by the beginning of their ids
+  assert.deepEqual(labels([['aaaaaa', 'claude', api, 'api-e7'], ['bbbbbb', 'claude', api, 'api-ec']]), ['api-e7', 'api-ec']);
+  assert.deepEqual(labels([['aaaaaa', 'claude', api, 'api'], ['bbbbbb', 'claude', api]]), ['api \u00b7 aaaa', 'api \u00b7 bbbb']);
+  // one of each agent's: by whose it is, which on the panel its mark says
+  const both = [['aaaaaa', 'claude', api], ['bbbbbb', 'codex', api]];
+  assert.deepEqual(labels(both), ['api \u00b7 Claude', 'api \u00b7 Codex']);
+  assert.deepEqual(labels(both, true), ['api', 'api']);
+  assert.deepEqual(labels([...both, ['cccccc', 'codex', api]], true), ['api', 'api \u00b7 bbbb', 'api \u00b7 cccc']);
+  // a name somebody chose is left as it is, whatever else is called that
+  assert.deepEqual(labels([['aaaaaa', 'claude', 'C:\\dev\\web', 'api', 'user'], ['bbbbbb', 'claude', api]]), ['api', 'api \u00b7 bbbb']);
+});
+
 test('a saved row that cannot be read is left out by itself, and the rest are brought back', () => {
   const p = play();
   p.at(0, 'UserPromptSubmit');
