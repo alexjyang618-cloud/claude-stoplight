@@ -249,7 +249,7 @@ test("a subagent's permission prompt is the session's, and only its own answer e
   p.at(10, 'PreToolUse', agent('a1', bash('npm publish')));
   p.at(10.1, 'PermissionRequest', agent('a1', bash('npm publish')));
   assert.equal(p.lamp(), 'permission');
-  assert.deepEqual(p.view().wait, { kind: 'permission', tool: 'Bash', subject: 'npm publish', agent: 'Explore', ask: null, full: null, always: null, more: false });
+  assert.deepEqual(p.view().wait, { kind: 'permission', tool: 'Bash', subject: 'npm publish', agent: 'Explore', ask: null, full: 'npm publish', always: null, more: false });
   // the other one goes on working, which is no answer
   p.at(20, 'PreToolUse', agent('a2', { tool_name: 'Read', tool_input: { file_path: 'C:\\a\\b.js' } }));
   assert.equal(p.lamp(), 'permission');
@@ -416,6 +416,23 @@ test('a request that can be answered here carries which it is and all of what it
   assert.deepEqual([b.subject, b.more, b.ask, b.full.length], ['a.txt (+2000)', false, 'q4', 'a.txt\n\n'.length + 2000 * '+ line\n'.length - 1]);
   // and a server's tool is everything it was given
   assert.equal(S.view('x', asked(null, 0, { tool_name: 'mcp__github__merge', tool_input: { pr: 7 } }, 'q5'), 'x').wait.full, '{\n  "pr": 7\n}');
+});
+
+test('one that can only be answered in its own window is there to be read in full as well', () => {
+  const long = `node -e "${'x'.repeat(600)}"`;
+  const wait = (payload) => S.view('x', asked(null, 0, payload), 'x').wait;
+  const w = wait(Object.assign({ permission_suggestions: [SUGGESTED] }, bash(long)));
+  assert.deepEqual([w.ask, w.full, w.more, w.always, w.subject.length], [null, long, false, null, 200]);
+  assert.equal(wait({ tool_name: 'Edit', tool_input: { file_path: 'a.js', old_string: 'x', new_string: 'y' } }).full, 'a.js\n\n\u2212 x\n+ y');
+  // as much of it as is shown of any, and that there is more
+  const most = wait(bash('y'.repeat(5000)));
+  assert.deepEqual([most.full.length, most.more], [4000, true]);
+  // none of it goes to disk
+  assert.ok(!JSON.stringify(S.serialize(asked(null, 0, bash(long)))).includes('xxx'));
+  // a question and a plan are read where they are answered, and so is one that does not say what it is for
+  for (const payload of [{ tool_name: 'AskUserQuestion', tool_input: { questions: [{ question: 'Which?' }] } }, { tool_name: 'ExitPlanMode', tool_input: { plan: 'x' } }, {}]) {
+    assert.deepEqual([wait(payload).full, wait(payload).more], [null, false]);
+  }
 });
 
 test('a request that is not all there to be read is not one to answer from here', () => {
