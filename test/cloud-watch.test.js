@@ -131,6 +131,115 @@ test('a dropped connection, a timeout and an answer that is not a list all count
   }
 });
 
+test('an answer with no list in it leaves the rows as they were', async (t) => {
+  const claude = require('../lib/cloud-claude');
+  const h = harness({ read: claude.rows });
+  t.after(() => h.watch.stop());
+  h.answer.body = { data: [{ id: 'cse_a', status: 'active', worker_status: 'running', last_event_at: new Date(START - MIN).toISOString() }] };
+  await h.watch.start();
+  assert.equal(h.watch.state().rows.length, 1);
+  h.t += 5 * MIN;
+  h.answer.body = { message: 'this has moved' };
+  await h.watch.look('timer');
+  assert.equal(h.watch.state().fails, 1);
+  assert.equal(h.watch.state().rows.length, 1);
+  assert.match(h.logs.at(-1), /not a list/);
+});
+
+test('with nobody signed in, or a sign-in that has run out, the sign-in is looked at every few minutes and no oftener', async (t) => {
+  for (const creds of [null, { token: 'tok-one', expired: true }]) {
+    const h = harness();
+    t.after(() => h.watch.stop());
+    h.creds = creds;
+    await h.watch.start();
+    assert.equal(h.watch.due(), START + cloud.NO_SIGN_IN_MS);
+    // and so on at every turn of the timer, however old the last answer
+    h.t += 3 * 60 * MIN;
+    await h.watch.look('timer');
+    assert.equal(h.watch.due(), h.t + cloud.NO_SIGN_IN_MS);
+    assert.equal(h.calls.length, 0);
+  }
+});
+
+test('a request that cannot be put on record does not go', async (t) => {
+  const h = harness({ save: () => false });
+  t.after(() => h.watch.stop());
+  await h.watch.start();
+  assert.equal(h.calls.length, 0);
+  assert.equal(h.watch.state().retryAt, START + cloud.NETWORK_RETRY_MS);
+  assert.match(h.logs.at(-1), /books could not be written/);
+  const thrower = harness({ save: () => { throw new Error('disk full'); } });
+  t.after(() => thrower.watch.stop());
+  await thrower.watch.start();
+  assert.equal(thrower.calls.length, 0);
+});
+
+test('turned off while a request is out, nothing of its answer is kept', async (t) => {
+  let release;
+  const held = new Promise((resolve) => (release = resolve));
+  const h = harness();
+  const inner = h.fetch;
+  h.watch.stop();
+  const slow = harness({ fetch: async (...args) => (await held, inner(...args)) });
+  t.after(() => slow.watch.stop());
+  h.answer.body = { data: [{ id: 'a' }] };
+  const going = slow.watch.start();
+  await new Promise((resolve) => setImmediate(resolve));
+  slow.watch.stop();
+  slow.watch.forget();
+  release();
+  await going;
+  assert.equal(slow.watch.state().rows.length, 0);
+  assert.equal(slow.saves.at(-1).rows.length, 0);
+  assert.deepEqual(slow.told, [{ ids: [], news: false }]);
+});
+
+test('turned off and on again, the list is asked for afresh once the minute is up', async (t) => {
+  const h = harness();
+  t.after(() => h.watch.stop());
+  h.answer.body = { data: [{ id: 'a', state: 'waiting' }] };
+  await h.watch.start();
+  h.watch.stop();
+  h.watch.forget();
+  h.t += 30 * 1000;
+  await h.watch.start();
+  assert.equal(h.calls.length, 1);
+  h.t += 31 * 1000;
+  await h.watch.look('timer');
+  assert.equal(h.calls.length, 2);
+  assert.deepEqual(h.told.at(-1).ids, ['a:waiting']);
+});
+
+test('started again soon after an answer, what changes next is news', async (t) => {
+  const h = harness();
+  h.answer.body = { data: [{ id: 'a' }] };
+  await h.watch.start();
+  h.watch.stop();
+  const next = harness({ saved: h.saves.at(-1) });
+  t.after(() => next.watch.stop());
+  next.t = START + 2 * MIN;
+  await next.watch.start();
+  assert.equal(next.calls.length, 0);
+  next.t += 2 * MIN;
+  next.answer.body = { data: [{ id: 'a', state: 'waiting' }] };
+  await next.watch.look('timer');
+  assert.deepEqual(next.told.at(-1), { ids: ['a:waiting'], news: true });
+});
+
+test('a sign-in that is not plain characters is not sent, and is not written to the log', async (t) => {
+  const h = harness({ request: () => ({ url: 'https://service.example/list', headers: { Authorization: 'Bearer sk-SECRET\r\nX: y' } }) });
+  t.after(() => h.watch.stop());
+  await h.watch.start();
+  assert.equal(h.calls.length, 0);
+  assert.equal(h.logs.some((line) => line.includes('SECRET')), false);
+  // nor is what a failed request says of itself
+  const loud = harness({ fetch: async () => { throw new Error('Headers.append: "Bearer sk-SECRET" is an invalid header value'); } });
+  t.after(() => loud.watch.stop());
+  await loud.watch.start();
+  assert.equal(loud.logs.some((line) => line.includes('SECRET')), false);
+  assert.equal(loud.watch.state().fails, 1);
+});
+
 test('the sign-in is sent nowhere but to the service', async (t) => {
   for (const url of ['https://elsewhere.example/list', 'http://service.example/list', 'not a url']) {
     const h = harness({ request: () => ({ url, headers: { Authorization: 'Bearer tok-one' } }) });

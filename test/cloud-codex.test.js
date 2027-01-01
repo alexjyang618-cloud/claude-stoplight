@@ -117,8 +117,10 @@ test('threads that are not kept, or that another thread started, are left out', 
   const other = '01a2ce96-0e9d-89c1-9bbb-5a8042d659c8';
   const data = [thread({ ephemeral: true }), thread({ id: other, parentThreadId: ID }), thread({ id: 'not-an-id' }), null, thread({ id: other.toUpperCase() })];
   assert.deepEqual(X.rows({ data }).map((r) => r.id), [other]);
-  assert.deepEqual(X.rows(null), []);
-  assert.deepEqual(X.rows({ data: {} }), []);
+  assert.deepEqual(X.rows({ data: [] }), []);
+  // an answer with no list in it is not a list with nothing in it
+  assert.equal(X.rows(null), null);
+  assert.equal(X.rows({ data: {} }), null);
 });
 
 test('seen at work and then idle, a thread has finished; first met idle, it only is', () => {

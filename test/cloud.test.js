@@ -99,7 +99,9 @@ test('a refusal is waited out: as long as it asks, or a doubling wait of our own
   assert.equal(s.retryAt - NOW, K.BACKOFF_MAX_MS);
   assert.equal(K.retryAfterMs('120', NOW), 2 * MIN);
   assert.equal(K.retryAfterMs(new Date(NOW + 90 * 1000).toUTCString(), NOW), 90 * 1000);
-  assert.equal(K.retryAfterMs('999999', NOW), 6 * HOUR);
+  // (taken at its word for up to a day)
+  assert.equal(K.retryAfterMs('86400', NOW), 24 * HOUR);
+  assert.equal(K.retryAfterMs('999999', NOW), 24 * HOUR);
   assert.equal(K.retryAfterMs('soon', NOW), 0);
 });
 
@@ -141,6 +143,31 @@ test('each kind of refusal has its own wait, and a new sign-in is tried at once'
   assert.equal(K.decide(s, { now: NOW + 10 * MIN, reason: 'open', token: 'tok-two', expired: false }).fetch, true);
 });
 
+test('a renewed sign-in ends no wait but one for the sign-in itself', () => {
+  // told it asks too often, with five hours named: the account is meant, and
+  // Claude Code renews its token every few hours
+  for (const status of [429, 404, 500]) {
+    const s = answered([rowOf()]);
+    K.onAttempt(s, NOW);
+    K.onFailure(s, NOW, { status, retryAfter: 5 * HOUR });
+    const saved = K.restore(JSON.parse(JSON.stringify(K.serialize(s))), NOW + 20 * MIN);
+    for (const books of [s, saved]) {
+      assert.equal(K.decide(books, { now: NOW + 20 * MIN, reason: 'open', token: 'tok-two', expired: false }).why, 'backing off', String(status));
+      assert.ok(books.retryAt >= NOW + 5 * HOUR, String(status));
+    }
+  }
+  const forbidden = answered([]);
+  K.onAttempt(forbidden, NOW);
+  K.onFailure(forbidden, NOW, { status: 403 });
+  assert.equal(K.decide(forbidden, { now: NOW + 20 * MIN, reason: 'open', token: 'tok-two', expired: false }).fetch, true);
+});
+
+test('books that are there and cannot be read are no way round a wait', () => {
+  const s = K.restore(K.unread(NOW), NOW);
+  assert.equal(ask(s, NOW + 2 * MIN, 'startup').why, 'backing off');
+  assert.equal(ask(s, NOW + K.BACKOFF_MS + 1000, 'startup').fetch, true);
+});
+
 test('an expired sign-in is not sent, and is worth renewing only for a session that is live', () => {
   const none = answered([rowOf({ state: 'finished' })]);
   assert.deepEqual(ask(none, NOW + HOUR, 'timer', { expired: true }), { fetch: false, why: 'token expired' });
@@ -156,6 +183,10 @@ test('a clock put back holds nothing up, and what is saved comes back as it was'
   assert.equal(K.settleClock(s, NOW - 3 * HOUR), true);
   assert.equal(s.lastOkAt, 0);
   assert.equal(s.retryAt, NOW - 3 * HOUR + K.MISSING_MS);
+  // the last request is taken to have just gone, so the minute between two still stands
+  assert.equal(s.lastAttemptAt, NOW - 3 * HOUR);
+  assert.equal(K.restore({ lastAttemptAt: NOW + HOUR }, NOW).lastAttemptAt, NOW);
+  assert.equal(ask(K.restore({ lastAttemptAt: NOW + HOUR, tokenTag: K.tagOf(TOKEN) }, NOW), NOW + 30 * 1000, 'startup').why, 'asked recently');
   const back = K.restore(JSON.parse(JSON.stringify(K.serialize(answered([rowOf(), rowOf({ id: 'cse_b' })])))), NOW + MIN);
   assert.deepEqual(back.rows.map((r) => r.id), ['cse_a', 'cse_b']);
   assert.equal(K.restore({ rows: [null, { id: 7 }, { id: 'x' }], retryAt: 'soon', lastOkAt: NOW + HOUR }, NOW).rows.length, 0);
@@ -260,6 +291,34 @@ test('one that waits for leave to do something needs permission, and says so', (
   assert.equal(toast.body, 'Claude is waiting for your permission.');
 });
 
+test('one wait is one wait, however often it is listed and whatever else happens in it', () => {
+  const stats = require('../lib/stats');
+  const day = stats.createState();
+  const { session: s } = took(null, {}, { now: NOW - 10 * MIN });
+  // where the service says when it asked
+  took(s, { state: 'waiting', at: NOW - 5 * MIN, since: NOW - 5 * MIN, subject: 'Which branch?' }, { now: NOW - 4 * MIN });
+  const wait = s.wait;
+  for (const [at, subject] of [[NOW - 3 * MIN, 'Which branch?'], [NOW - 2 * MIN, 'Which branch, then?']]) {
+    const before = stats.mark(s);
+    took(s, { state: 'waiting', at, since: NOW - 5 * MIN, subject }, { now: at + 1000 });
+    stats.note(day, before, s, at + 1000);
+    assert.equal(s.wait, wait);
+    assert.equal(s.since, NOW - 5 * MIN);
+  }
+  assert.equal(s.wait.subject, 'Which branch, then?');
+  assert.equal(stats.summary(day, NOW).today.waits, 0);
+  // where it does not (Codex's), it has waited since it was first seen to
+  const { session: t } = took(null, {}, { now: NOW - 10 * MIN });
+  took(t, { state: 'waiting', at: NOW - 5 * MIN, wants: 'permission' }, { now: NOW - 4 * MIN });
+  took(t, { state: 'waiting', at: NOW - MIN, wants: 'permission' });
+  assert.equal(t.since, NOW - 5 * MIN);
+  // a wait that was there at the start is not announced for something else happening in it
+  const old = took(null, { state: 'waiting', at: NOW - 3 * HOUR }, { news: false }).session;
+  took(old, { state: 'waiting', at: NOW - MIN });
+  assert.equal(old.since, NOW - 3 * HOUR);
+  assert.equal(alerts.wanted([['c', old]], { names: new Map(), config: { notify: true, notifyAfterSec: 30, notifyDone: true }, up: new Map(), now: NOW }).list.length, 0);
+});
+
 test('a turn that began and ended between two looks is new, with no length claimed for it', () => {
   const { session: s } = took(null, { state: 'finished', at: NOW - HOUR }, { news: false });
   const r = took(s, { state: 'finished', at: NOW - MIN, said: 'Done again.' });
@@ -277,19 +336,24 @@ test('one whose outcome the service does not say is ready, and claims nothing', 
 
 test('a session taken off the widget comes back only for work begun or a question asked since', () => {
   const at = NOW - HOUR;
-  assert.equal(K.wakes(K.row(rowOf({ state: 'working', at: NOW }), NOW), at), true);
-  assert.equal(K.wakes(K.row(rowOf({ state: 'waiting', at: NOW }), NOW), at), true);
-  assert.equal(K.wakes(K.row(rowOf({ state: 'waiting', at: at - MIN }), NOW), at), false);
-  assert.equal(K.wakes(K.row(rowOf({ state: 'finished', at: NOW }), NOW), at), false);
+  const row = (more) => K.row(rowOf(more), NOW);
+  // one hidden when it had finished is back when it is at work, or asks something
+  const done = took(null, { state: 'finished', at: at - MIN }).session;
+  assert.equal(K.wakes(row({ state: 'working', at: NOW }), done), true);
+  assert.equal(K.wakes(row({ state: 'waiting', at: NOW }), done), true);
+  assert.equal(K.wakes(row({ state: 'finished', at: NOW }), done), false);
   // one hidden while it worked is not back for going on working, but is when it asks something
   const hidden = took(null, { state: 'working', at: at - MIN }).session;
-  assert.equal(K.wakes(K.row(rowOf({ state: 'working', at: NOW }), NOW), at, hidden), false);
-  assert.equal(K.wakes(K.row(rowOf({ state: 'waiting', at: NOW, since: NOW }), NOW), at, hidden), true);
+  assert.equal(K.wakes(row({ state: 'working', at: NOW }), hidden), false);
+  assert.equal(K.wakes(row({ state: 'waiting', at: NOW, since: NOW }), hidden), true);
   // nor one hidden while it waited, for waiting still; a new question brings it back
   const asking = took(null, { state: 'waiting', at: at - MIN, since: at - MIN }).session;
-  assert.equal(K.wakes(K.row(rowOf({ state: 'waiting', at: at - MIN, since: at - MIN }), NOW), at, asking), false);
-  assert.equal(K.wakes(K.row(rowOf({ state: 'waiting', at: NOW, since: NOW }), NOW), at, asking), true);
-  assert.equal(K.wakes(K.row(rowOf({ state: 'working', at: NOW }), NOW), at, asking), true);
+  assert.equal(K.wakes(row({ state: 'waiting', at: at - MIN, since: at - MIN }), asking), false);
+  assert.equal(K.wakes(row({ state: 'waiting', at: NOW }), asking), false);
+  assert.equal(K.wakes(row({ state: 'waiting', at: NOW, since: NOW }), asking), true);
+  assert.equal(K.wakes(row({ state: 'working', at: NOW }), asking), true);
+  // with nothing kept of it (the widget has started since) there is nothing to tell a beginning by
+  assert.equal(K.wakes(row({ state: 'working', at: NOW }), null), false);
   assert.equal(K.isCloud(K.idOf('claude', 'cse_a')), true);
   assert.equal(K.isCloud('0b1f6e52-aaaa-bbbb-cccc-000000000000'), false);
 });
@@ -412,8 +476,11 @@ test('sessions on a computer of the user\'s, archived ones and scheduled runs ar
     claudeRow({ id: 'cse_new_kind', environment_kind: 'something_new' }),
   ];
   assert.deepEqual(C.rows({ data }).map((r) => r.id), ['cse_new_kind']);
-  assert.deepEqual(C.rows(null), []);
-  assert.deepEqual(C.rows({ data: 'none' }), []);
+  assert.deepEqual(C.rows({ data: [] }), []);
+  // an answer with no list in it is not a list with nothing in it
+  assert.equal(C.rows(null), null);
+  assert.equal(C.rows({ data: 'none' }), null);
+  assert.equal(C.rows({ error: 'gone' }), null);
 });
 
 test('where it works is found however the answer says it', () => {

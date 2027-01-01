@@ -404,7 +404,7 @@ function bringBack(id) {
   // still up in its own window, and can only be answered there now
   for (const ask of sessionLib.openAsks(s)) if (!asks.has(ask)) sessionLib.unask(s, ask);
   sessions.set(id, s);
-  if (s.provider === 'codex') aboutCodex(id, s);
+  if (hereCodex(s)) aboutCodex(id, s);
 }
 
 // What a hidden session goes on to do, short of being put to use, is taken into
@@ -851,6 +851,9 @@ const codexWatch = codexWatchLib.create({
   log: livenessLog,
   on: { took: codexTook, found: codexFound, gone: codexGone, looked: reconcileCodex },
 });
+// A session of Codex's that runs on this computer: one with a file and a lock
+// to go by. (Its cloud sessions are Codex's too, and have neither.)
+const hereCodex = (s) => s.provider === 'codex' && !s.cloud;
 // sessions first met in what was read as history: what ended then is not news
 const codexHistory = new Set();
 const codexRestored = new Map(); // session id -> { unreadAt, lastEvent } as it was remembered, while its history is read
@@ -1004,7 +1007,7 @@ function codexGone(t) {
 
 function dropCodex(id, why) {
   const gone = sessions.get(id) || removed.get(id);
-  if (!gone || gone.provider !== 'codex') return;
+  if (!gone || !hereCodex(gone)) return;
   livenessLog(`codex: drop ${id.slice(0, 8)} (${why})`);
   endSession(id);
   persistSessions();
@@ -1041,7 +1044,7 @@ function refreshCodexNames() {
   }
   codexNames = { stamp, map };
   let changed = false;
-  for (const [id, s] of [...sessions, ...removed]) if (s.provider === 'codex' && nameCodex(id, s)) changed = true;
+  for (const [id, s] of [...sessions, ...removed]) if (hereCodex(s) && nameCodex(id, s)) changed = true;
   if (changed) codexChanged();
 }
 
@@ -1088,7 +1091,7 @@ const CODEX_GRACE_MS = 30 * 1000;
 function reconcileCodex() {
   const now = Date.now();
   for (const [id, s] of [...sessions, ...removed]) {
-    if (s.provider !== 'codex' || codexWatch.thread(id) || Math.abs(now - s.lastEvent) < CODEX_GRACE_MS) continue;
+    if (!hereCodex(s) || codexWatch.thread(id) || Math.abs(now - s.lastEvent) < CODEX_GRACE_MS) continue;
     dropCodex(id, 'no thread of it is open');
   }
   // (every thread that is open has had its file read by now)
@@ -1307,23 +1310,30 @@ function watchCodexWaits() {
 // books that say when the service may next be asked.
 const CLOUD_PATH = path.join(DATA_DIR, 'cloud.json');
 let cloudSaved = {}; // agent -> its books, as they are on disk
-let cloudSaveTimer = null;
 
 function loadCloud() {
   const saved = readJson(CLOUD_PATH);
   cloudSaved = saved && typeof saved === 'object' && !Array.isArray(saved) ? saved : {};
+  // A file that is there and cannot be read says nothing of what was owed, and
+  // is not taken for a first start: each service is left alone a while.
+  if (!saved && fs.existsSync(CLOUD_PATH)) {
+    livenessLog('cloud: the books could not be read; each service is left alone for a while');
+    for (const agent of Object.keys(CLOUDS)) cloudSaved[agent] = cloudLib.unread(Date.now());
+  }
 }
 
 // (written at once: a request about to go out is on record before it goes, so
-// that quitting in the middle of one is no way round the wait between two)
+// that quitting in the middle of one is no way round the wait between two.
+// Says whether they were written: a request that cannot be put on record does
+// not go.)
 function saveCloud(agent, books) {
   cloudSaved[agent] = books;
-  clearTimeout(cloudSaveTimer);
-  cloudSaveTimer = null;
   try {
     writeJson(CLOUD_PATH, cloudSaved);
+    return true;
   } catch (err) {
     livenessLog(`cloud: the books could not be written (${err && err.message})`);
+    return false;
   }
 }
 
@@ -1448,14 +1458,16 @@ function cloudRows(agent, rows, { news }) {
   for (const r of rows) {
     const id = cloudLib.idOf(agent, r.id);
     listed.add(id);
-    if (dismissed.has(id) && cloudLib.wakes(r, dismissed.get(id), removed.get(id))) {
-      const kept = removed.get(id);
+    if (dismissed.has(id) && cloudLib.wakes(r, removed.get(id))) {
+      sessions.set(id, removed.get(id));
       removed.delete(id);
       dismissed.delete(id);
-      if (kept) sessions.set(id, kept);
       changed = true;
     }
     const hidden = dismissed.has(id);
+    // (what the service could not be asked about for an hour is not how a
+    // hidden one stands: it would be back for "beginning" what it never left off)
+    if (hidden && r.stale && removed.has(id)) continue;
     const map = hidden ? removed : sessions;
     const known = map.get(id) || null;
     const before = hidden ? null : statsLib.mark(known);
@@ -1909,8 +1921,9 @@ function reconcileSessions() {
   }
   // (a hidden one's process is watched too: it ends like any other)
   for (const [id, s] of [...sessions, ...removed]) {
-    // (Codex's are kept in line with its locks: reconcileCodex)
-    if (s.provider === 'codex') {
+    // (Codex's are kept in line with its locks: reconcileCodex; and one in the
+    // cloud, whoever's, with its service's list: cloudRows)
+    if (s.provider === 'codex' || s.cloud) {
       if (!removed.has(id) && passTime(id, s, null, now)) changed = true;
       continue;
     }
@@ -3279,7 +3292,7 @@ function refreshCodexUsage(reason) {
   if (codexAsking || !agentOn('codex')) return;
   const now = Date.now();
   if (codexUsageLib.settleClock(codexUsage, now)) saveUsage();
-  const active = [...sessions.values()].some((s) => s.provider === 'codex');
+  const active = [...sessions.values()].some(hereCodex);
   // (a turn that has just ended has left the figures in its file)
   const decision = codexUsageLib.decide(codexUsage, { now, reason: reason === 'stop' ? 'timer' : reason, signedIn: fs.existsSync(CODEX_AUTH), active });
   if (!decision.ask) return;
@@ -3466,7 +3479,9 @@ function refreshClaudeUsage(reason) {
     reason,
     token: cred.token,
     expired: cred.expired,
-    active: [...sessions.values()].some((s) => s.provider !== 'codex'),
+    // (one that runs in the cloud is no reason to ask unprompted: the service
+    // asked is the one that refuses for hours what asks often)
+    active: [...sessions.values()].some((s) => s.provider !== 'codex' && !s.cloud),
   });
   if (decision.renew) renewSignIn(reason);
   if (!decision.fetch) return;
