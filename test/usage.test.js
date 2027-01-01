@@ -130,6 +130,38 @@ test('an idle session\'s status line does not pass old figures off as new', () =
   assert.equal(usage.applyStatusLine(s, [], { now: later, fresh: true, activeAt: later }), false);
 });
 
+test('a session just heard from does not put back the window before the one that is held', () => {
+  const HOUR = 60 * MIN;
+  const ended = T0 - 30 * MIN;
+  const open = T0 + 4.5 * HOUR;
+  const say = (percent, resets) => usage.fromStatusLine({ rate_limits: { five_hour: { used_percentage: percent, resets_at: resets / 1000 } } }, 0);
+  const s = usage.createState();
+  const bar = (now) => usage.snapshot(s, now).bars[0];
+  // the endpoint has said how the new window stands
+  usage.onSuccess(s, T0, [{ key: 'session', label: '5h', percent: 23, resetsAt: open, asOf: T0, source: 'api' }]);
+  // An older session starts a turn, and its status line runs again before it
+  // has a reply: it says what it was last told, of the window that has ended.
+  // That window is over, whoever says so and for however long.
+  for (const now of [T0 + MIN, T0 + 30 * MIN]) {
+    assert.equal(usage.applyStatusLine(s, say(88, ended), { now, fresh: true, activeAt: now }), false);
+    assert.deepEqual([bar(now).percent, bar(now).resetsAt, bar(now).asOf], [23, open, T0]);
+  }
+  // One that ends sooner and is still open may be the same window with its
+  // end moved: like a lower figure, it is believed once sessions just heard
+  // from have said nothing else for a while.
+  const sooner = open - HOUR;
+  let now = T0 + 40 * MIN;
+  assert.equal(usage.applyStatusLine(s, say(30, sooner), { now, fresh: true, activeAt: now }), false);
+  assert.equal(bar(now).resetsAt, open);
+  // (another session says the held one again: the doubt is over)
+  assert.equal(usage.applyStatusLine(s, say(31, open), { now: now + MIN, fresh: true, activeAt: now + MIN }), true);
+  now += 2 * MIN;
+  assert.equal(usage.applyStatusLine(s, say(30, sooner), { now, fresh: true, activeAt: now }), false);
+  now += usage.LOWER_STANDS_MS;
+  assert.equal(usage.applyStatusLine(s, say(30, sooner), { now, fresh: true, activeAt: now }), true);
+  assert.deepEqual([bar(now).percent, bar(now).resetsAt], [30, sooner]);
+});
+
 test('the snapshot lists the figures outer gauge first and drops ancient ones', () => {
   const s = usage.createState();
   usage.apply(s, usage.fromApi({ limits: [{ kind: 'weekly_scoped', percent: 5, scope: { model: { display_name: 'Opus' } } }] }, T0));
