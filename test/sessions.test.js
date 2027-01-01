@@ -202,6 +202,18 @@ test('when nothing wakes a session whose subagents are done, it is finished afte
   assert.equal(p.lamp(), 'working');
 });
 
+test('a clock put back does not leave a session waiting to be woken for as long as it was put back by', () => {
+  const p = play();
+  p.at(0, 'UserPromptSubmit');
+  p.at(1, 'SubagentStart', agent('a1'));
+  p.at(2, 'Stop', running('a1'));
+  p.at(100, 'SubagentStop', agent('a1'));
+  assert.equal(S.onTime(p.s, T0 + 101 * SEC, false), null); // (not due yet, by a clock left alone)
+  // an hour back: it is never set further off than it waits for, so it is due
+  assert.ok(S.onTime(p.s, T0 + 100 * SEC - 60 * MIN, false));
+  assert.deepEqual([p.state(), S.nextTime(p.s)], ['ready', null]);
+});
+
 test('a subagent that starts, or is heard from again, before the session is woken is still work', () => {
   const p = play();
   p.at(0, 'UserPromptSubmit');
@@ -494,6 +506,65 @@ test('requests made together are shown one after the other, the first first', ()
   // answered in the session's own window: its tool runs
   p.at(12, 'PostToolUse', { tool_name: 'WebFetch' });
   assert.deepEqual([p.lamp(), S.openAsks(p.s)], ['working', []]);
+});
+
+test('a request that can only be answered in its own window stays up when another call asks after it', () => {
+  const fetch = { tool_name: 'WebFetch', tool_input: { url: 'https://two.example/' } };
+  for (const who of [{}, agent('a1')]) {
+    const by = (payload) => Object.assign({}, payload, who);
+    const p = play();
+    p.at(0, 'UserPromptSubmit');
+    // the first is too long to be read here, so it has no buttons; the second has them
+    p.s = asked(p.s, 1, by(bash('y'.repeat(5000))), 'q1');
+    p.s = asked(p.s, 1.1, by(bash('npm test')), 'q2');
+    assert.deepEqual([p.view().wait.ask, p.view().wait.more, S.openAsks(p.s)], [null, true, ['q2']]);
+    // the second is answered, and Claude is still waiting for the first
+    S.answered(p.s, 'q2', T0 + 5 * SEC);
+    assert.deepEqual([p.lamp(), p.view().wait.more, S.openAsks(p.s)], ['permission', true, []]);
+    p.at(9, 'PostToolUse', by(bash('y'.repeat(5000))));
+    assert.equal(p.lamp(), 'working');
+    // with none to be answered here, each is over at its own result, whichever comes first
+    p.at(20, 'PermissionRequest', by(bash('one')));
+    p.at(20.1, 'PermissionRequest', by(fetch));
+    p.at(25, 'PostToolUse', by(fetch));
+    assert.deepEqual([p.lamp(), p.view().wait.subject], ['permission', 'one']);
+    p.at(26, 'PostToolUse', by(bash('one')));
+    assert.equal(p.lamp(), 'working');
+    p.at(30, 'PermissionRequest', by(bash('one')));
+    p.at(30.1, 'PermissionRequest', by(bash('two')));
+    p.at(35, 'PostToolUse', by(bash('one')));
+    assert.deepEqual([p.lamp(), p.view().wait.subject], ['permission', 'two']);
+    p.at(36, 'PermissionDenied', by(bash('two')));
+    assert.equal(p.lamp(), 'working');
+  }
+});
+
+test('the same call asked about again is one request, and so is the one that follows a notice of it', () => {
+  const p = play();
+  p.at(0, 'UserPromptSubmit');
+  p.at(1, 'PermissionRequest', bash('npm publish'));
+  p.at(1.5, 'PermissionRequest', bash('npm publish'));
+  p.at(5, 'PostToolUse', bash('npm publish'));
+  assert.equal(p.lamp(), 'working');
+  // (two that do not say what they are about cannot be told apart)
+  p.at(10, 'PermissionRequest', { tool_name: 'mcp__shop__order' });
+  p.at(10.5, 'PermissionRequest', { tool_name: 'mcp__shop__order' });
+  p.at(15, 'PostToolUse', { tool_name: 'mcp__shop__order' });
+  assert.equal(p.lamp(), 'working');
+  p.at(20, 'PreToolUse', bash('npm publish'));
+  p.at(27, 'Notification', { notification_type: 'permission_prompt', message: 'Claude needs your permission' });
+  p.at(27.1, 'PermissionRequest', { tool_name: 'WebFetch', tool_input: { url: 'https://two.example/' } });
+  assert.equal(p.view().wait.tool, 'WebFetch');
+  p.at(30, 'PostToolUse', { tool_name: 'WebFetch', tool_input: { url: 'https://two.example/' } });
+  assert.equal(p.lamp(), 'working');
+  // Codex's are followed one at a time for each thread: there the last asked is the one
+  const shell = (tool_subject) => ({ tool_name: 'Shell', tool_subject, tool_input: { command: tool_subject } });
+  p.s = Object.assign(S.blank(T0), { provider: 'codex' });
+  p.at(40, 'UserPromptSubmit');
+  p.at(41, 'PermissionRequest', shell('one'));
+  p.at(41.1, 'PermissionRequest', shell('two'));
+  p.at(45, 'PostToolUse', { tool_name: 'Shell', tool_subject: 'two' });
+  assert.equal(p.lamp(), 'working');
 });
 
 test("a subagent's request and the session's own are answered each on its own", () => {
@@ -790,6 +861,45 @@ test('a subagent in the background is still at work after a restart, however qui
   assert.equal(late.state, 'ready');
 });
 
+test("what a subagent in the background was asking is still that subagent's after a restart, and is over when it is", () => {
+  const p = play();
+  p.at(0, 'UserPromptSubmit', { prompt: 'go' });
+  p.at(1, 'SubagentStart', agent('a1'));
+  p.at(1, 'SubagentStart', agent('a2'));
+  p.at(2, 'Stop', running('a1', 'a2'));
+  p.at(60, 'PermissionRequest', agent('a2', bash('curl -H "Authorization: secret"')));
+  const saved = JSON.parse(JSON.stringify(S.serialize(p.s)));
+  assert.ok(!JSON.stringify(saved).includes('secret'));
+  const again = (sec) => S.restore(JSON.parse(JSON.stringify(saved)), T0 + sec * SEC);
+  p.s = again(120);
+  assert.deepEqual([p.lamp(), p.s.since, p.view().wait.agent, p.view().agents.map((a) => a.waiting)], ['permission', T0 + MIN, 'Explore', [false, true]]);
+  // the other going on with its work is no answer; its own call having run is
+  p.at(125, 'PostToolUse', agent('a1', bash('ls')));
+  assert.equal(p.lamp(), 'permission');
+  p.at(130, 'PostToolUse', agent('a2', bash('curl -H "Authorization: secret"')));
+  assert.equal(p.lamp(), 'working');
+  // or it has ended, and what it asked went with it
+  p.s = again(120);
+  p.at(130, 'SubagentStop', agent('a2'));
+  p.at(131, 'SubagentStop', agent('a1'));
+  S.onTime(p.s, S.nextTime(p.s), null);
+  assert.equal(p.lamp(), 'ready');
+  // one that waits is quiet for as long as it does: it is not dropped for that
+  const late = again(60 + 30 * 60);
+  assert.deepEqual([late.state, [...late.agents.keys()], S.view('x', late, 'x').wait.agent], ['permission', ['a2'], 'Explore']);
+  assert.equal(S.onTime(late, T0 + 2 * 60 * MIN, false), null);
+  // what the main conversation asked is its own, as it was
+  p.s = again(120);
+  p.at(130, 'PostToolUse', agent('a2', bash('curl -H "Authorization: secret"')));
+  p.at(135, 'UserPromptSubmit', { prompt: 'and then' });
+  p.at(136, 'PermissionRequest', bash('npm publish'));
+  const own = S.restore(JSON.parse(JSON.stringify(S.serialize(p.s))), T0 + 140 * SEC);
+  assert.deepEqual([own.state, own.wait.kind, S.view('x', own, 'x').wait.agent, own.agents.size], ['permission', 'permission', null, 2]);
+  // and a file that names one who was not kept leaves it with the session
+  const lost = S.restore(Object.assign({}, saved, { waitAgent: 'a9' }), T0 + 120 * SEC);
+  assert.deepEqual([lost.state, lost.wait.kind], ['permission', 'permission']);
+});
+
 test('only subagents that outlive a turn are kept, and only those that make sense are brought back', () => {
   const p = play();
   p.at(0, 'UserPromptSubmit');
@@ -915,6 +1025,16 @@ test('that a session is a run in a script is kept over a restart', () => {
   const s = Object.assign(S.blank(T0), { script: true });
   assert.equal(S.restore(JSON.parse(JSON.stringify(S.serialize(s))), T0).script, true);
   assert.ok(!S.restore(JSON.parse(JSON.stringify(S.serialize(S.blank(T0)))), T0).script);
+});
+
+test("that a session is known only from Claude Code's list is kept over a restart, until it is heard from", () => {
+  const over = (s, at) => S.restore(JSON.parse(JSON.stringify(S.serialize(s))), at);
+  const back = over(Object.assign(S.blank(T0), { registryOnly: true, cwd: 'C:\\dev\\api' }), T0 + MIN);
+  assert.equal(back.registryOnly, true);
+  const heard = S.onEvent(back, 'UserPromptSubmit', { prompt: 'go' }, T0 + 2 * MIN).session;
+  assert.equal(over(heard, T0 + 3 * MIN).registryOnly, false);
+  // (a file from before it was kept says nothing of it)
+  assert.equal(S.restore({ state: 'ready', since: T0, lastEvent: T0 }, T0 + MIN).registryOnly, false);
 });
 
 test('the model and the room there is are kept over a restart, and how full it was is read afresh', () => {

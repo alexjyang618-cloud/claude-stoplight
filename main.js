@@ -1816,53 +1816,22 @@ function livenessLog(msg) {
   } catch {}
 }
 
-// Windows FILETIME (100 ns ticks since 1601, as a decimal string) -> epoch ms
-function filetimeToMs(v) {
-  try {
-    const t = BigInt(String(v));
-    if (t <= 0n) return null;
-    return Number(t / 10000n) - 11644473600000;
-  } catch {
-    return null;
-  }
-}
-
 // Claude Code's process registry: ~/.claude/sessions/<pid>.json, one file per
 // running process, rewritten when its session id or idle/busy status changes
-// and removed when the process exits normally.
+// and removed when the process exits normally. What is made of each file, and
+// which record is a session's, is lib/registry.js's (record, index).
 function readSessionRegistry() {
-  const byId = new Map();
-  const byPid = new Map();
+  const records = [];
   let names = [];
   try {
     names = fs.readdirSync(CLAUDE_SESSIONS_DIR);
-  } catch {
-    return { byId, byPid };
-  }
+  } catch {}
   for (const name of names) {
     if (!/^\d+\.json$/.test(name)) continue;
-    const j = readJson(path.join(CLAUDE_SESSIONS_DIR, name));
-    if (!j || typeof j.sessionId !== 'string' || !Number.isInteger(j.pid) || j.pid <= 0) continue;
-    const rec = {
-      id: j.sessionId,
-      pid: j.pid,
-      cwd: typeof j.cwd === 'string' && j.cwd ? j.cwd : null,
-      startedAt: typeof j.startedAt === 'number' ? j.startedAt : null,
-      pstart: process.platform === 'win32' ? filetimeToMs(j.procStart) : null, // (another clock elsewhere)
-      status: typeof j.status === 'string' ? j.status : null,
-      statusAt: typeof j.statusUpdatedAt === 'number' ? j.statusUpdatedAt : null,
-      entrypoint: typeof j.entrypoint === 'string' ? j.entrypoint : null, // what it was started from
-      waitingFor: typeof j.waitingFor === 'string' ? j.waitingFor : null,
-      name: typeof j.name === 'string' && j.name.trim() ? j.name.trim() : null,
-      nameSource: typeof j.nameSource === 'string' ? j.nameSource : null,
-    };
-    // a process that ended without tidying up leaves its file behind, and the
-    // session resumed since has another: the one started last is the session's
-    const other = byId.get(rec.id);
-    if (!other || (rec.startedAt || 0) >= (other.startedAt || 0)) byId.set(rec.id, rec);
-    byPid.set(rec.pid, rec);
+    const rec = registry.record(readJson(path.join(CLAUDE_SESSIONS_DIR, name)), process.platform);
+    if (rec) records.push(rec);
   }
-  return { byId, byPid };
+  return registry.index(records);
 }
 
 function attachProcess(id, s, rec) {
@@ -1923,8 +1892,10 @@ let namesAt = 0;
 // The names are listed when the list has grown old, or a session's process is
 // not on it (see NAMES_AGE_MS).
 function refreshNames() {
-  const age = Date.now() - namesAt;
-  const pids = [...sessions.values()].map((s) => s.pid).filter(Boolean);
+  const age = Math.abs(Date.now() - namesAt); // (either way: the clock may have been put back)
+  // (only Claude Code's are told by them: a Codex session's program is the
+  // holder of its lock, and named when that is found)
+  const pids = [...sessions.values()].filter((s) => s.provider !== 'codex').map((s) => s.pid).filter(Boolean);
   if (!desk.available || !pids.length || age < NAMES_SPACING_MS) return false;
   if (age < NAMES_AGE_MS && pids.every((pid) => names.has(pid))) return false;
   namesAt = Date.now();
@@ -1947,24 +1918,28 @@ function refreshNames() {
 //    as soon as a prompt is approved instead of at the next hook event (which,
 //    for a long command, is only when it finishes). lib/registry.js decides.
 let settleTimer = null; // a sync for records too new to judge
+let bootTime = null; // when the computer was started (lib/registry.js: bootedAt)
 function syncSessions() {
+  watchSessionsDir(); // (does nothing while the watch holds)
   try {
-    reconcileSessions();
-    if (refreshNames()) reconcileSessions();
+    // (with Claude Code not followed, its list is not looked at. Read once for
+    // both passes: the second is the first again, with the names it asked for)
+    const reg = agentOn('claude') ? readSessionRegistry() : { byId: new Map(), byPid: new Map() };
+    reconcileSessions(reg);
+    if (refreshNames()) reconcileSessions(reg);
   } catch (err) {
     livenessLog(`sync failed: ${err && err.message}`);
   }
 }
 
-function reconcileSessions() {
-  // (with Claude Code not followed, its list is not looked at)
-  const reg = agentOn('claude') ? readSessionRegistry() : { byId: new Map(), byPid: new Map() };
+function reconcileSessions(reg) {
   const now = Date.now();
   registryCache = { at: now, reg };
-  const bootTime = now - os.uptime() * 1000;
+  // (as it was first worked out, whatever the clock has been put forward to since)
+  bootTime = registry.bootedAt(now, os.uptime() * 1000, bootTime);
   let changed = false;
   const alive = (pid, pname, pstart) =>
-    running(pid) && !(pname && names.has(pid) && names.get(pid) !== pname) && !(pstart && pstart < bootTime - 5000);
+    running(pid) && !(pname && names.has(pid) && names.get(pid) !== pname) && !registry.beforeBoot(pstart, bootTime);
   // a hidden one that Claude Code's record shows at work again is hidden no longer
   for (const id of [...removed.keys()]) {
     const rec = reg.byId.get(id);
@@ -2089,22 +2064,52 @@ function reconcileSessions() {
 }
 
 // Sync soon after the registry folder changes (a session starts, ends, or
-// flips between idle and busy), so the light follows within a second.
+// flips between idle and busy), so the light follows within a second. The
+// folder may not be there when the watching starts, and a watch may fail or
+// lose its folder: it is set again at the next sync, as Codex's is
+// (lib/codex-watch.js: watchLocks).
 let watchTimer = null;
-let watchingSessions = false;
+let sessionsWatch = null; // the watch, while it holds
+let watchMade = false; // the folder has been made for it, which is done once
+let watchFailure = null; // why it could not be set, so that it is said once
+
+function unwatchSessionsDir(w, why) {
+  livenessLog(`watch let go of: ${why}`);
+  try {
+    w.close();
+  } catch {}
+  if (sessionsWatch === w) sessionsWatch = null;
+}
+
 function watchSessionsDir() {
   // (not where there is no Claude Code: making its folder would be taken for it later)
-  if (watchingSessions || !agentPresent('claude')) return;
-  watchingSessions = true;
+  if (sessionsWatch || !agentPresent('claude')) return;
   try {
-    fs.mkdirSync(CLAUDE_SESSIONS_DIR, { recursive: true });
-    const w = fs.watch(CLAUDE_SESSIONS_DIR, { persistent: false }, () => {
+    // The folder is made the first time, so that it is watched before Claude
+    // Code has run. One that has gone since was deleted, and is not made again
+    // from here: Claude Code makes its own when it next starts a session.
+    if (!watchMade) fs.mkdirSync(CLAUDE_SESSIONS_DIR, { recursive: true });
+    else if (!fs.existsSync(CLAUDE_SESSIONS_DIR)) return;
+    watchMade = true;
+    const w = fs.watch(CLAUDE_SESSIONS_DIR, { persistent: false }, (event) => {
+      // The folder itself has been deleted. Windows gives no error for that: it
+      // says "rename" of the folder without end, and for as long as the watch
+      // is held nothing can be made under that name again (seen with Electron
+      // 45). So the watch is let go of at the first.
+      if (event === 'rename' && !fs.existsSync(CLAUDE_SESSIONS_DIR)) {
+        unwatchSessionsDir(w, 'its folder has gone');
+        return;
+      }
       clearTimeout(watchTimer);
       watchTimer = setTimeout(syncSessions, SYNC_DEBOUNCE_MS);
     });
-    w.on('error', (err) => livenessLog(`watch error: ${err && err.message}`));
+    w.on('error', (err) => unwatchSessionsDir(w, err && err.message));
+    sessionsWatch = w;
+    watchFailure = null;
   } catch (err) {
-    livenessLog(`watch failed: ${err && err.message}`);
+    const why = String(err && err.message);
+    if (why !== watchFailure) livenessLog(`watch failed: ${why}`);
+    watchFailure = why;
   }
 }
 
@@ -2856,8 +2861,11 @@ function switchAgent(agent) {
     } else {
       if (statusLineInstalled()) removeStatusLine();
       removeHooks(false);
-      for (const [id, s] of [...sessions]) if (s.provider !== 'codex') sessions.delete(id);
-      for (const ask of [...asks.keys()]) if (!asks.get(ask).codex) letGo(ask);
+      // (and what was kept beside each: how full it was, what it had cost)
+      for (const [id, s] of [...sessions]) if (s.provider !== 'codex') forget(id);
+      // (as they stood: letting go of the first lets go of every other whose
+      // session has gone with it, and those are no longer there to be asked of)
+      for (const [ask, held] of [...asks]) if (!held.codex) letGo(ask);
     }
     followCloud();
   } else {

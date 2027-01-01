@@ -28,6 +28,11 @@ test("Claude Code's record of it: only work taken up after the removal", () => {
   assert.equal(dismiss.activeSince({ status: 'busy', statusAt: NOW - 5 }, NOW), false); // as it was when removed
   assert.equal(dismiss.activeSince({ status: 'busy', statusAt: NOW + 5 }, NOW), true);
   assert.equal(dismiss.activeSince({ status: 'waiting', statusAt: NOW + 5 }, NOW), true);
+  assert.equal(dismiss.activeSince({ status: 'waiting', waitingFor: 'approve Bash', statusAt: NOW + 5 }, NOW), true);
+  // its turn ending with a command left running is the tail of what it was doing
+  assert.equal(dismiss.activeSince({ status: 'shell', statusAt: NOW + 5 }, NOW), false);
+  // and a menu the user opened themselves is not Claude at work, or waiting on them
+  assert.equal(dismiss.activeSince({ status: 'waiting', waitingFor: 'dialog open', statusAt: NOW + 5 }, NOW), false);
   assert.equal(dismiss.activeSince({ status: null, statusAt: null }, NOW), false);
   assert.equal(dismiss.activeSince(undefined, NOW), false);
 });

@@ -1,6 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const ended = require('../lib/ended');
+const sessions = require('../lib/sessions');
 
 const SEC = 1000;
 const NOW = Date.UTC(2026, 11, 31, 12);
@@ -14,6 +15,8 @@ test('a tool call heard just after its session closed does not bring it back', (
   assert.equal(ended.late('PreToolUse', undefined, NOW), false);
   // one that only could not be found has not said that it is over
   assert.equal(ended.late('PreToolUse', { at: NOW, pid: 4242 }, NOW + SEC), false);
+  // (the clock put back an hour since: not for the whole of that hour)
+  assert.equal(ended.late('PreToolUse', closed, NOW - 3600 * SEC), false);
 });
 
 test('a start, a prompt or a request does bring it back, however soon', () => {
@@ -25,6 +28,7 @@ test('the process a session has just gone from is not the session come back, and
   assert.equal(ended.leaving({ pid: 77 }, closed, NOW + SEC), false);
   assert.equal(ended.leaving({ pid: 4242 }, closed, NOW + ended.GUARD_MS), false);
   assert.equal(ended.leaving({ pid: 4242 }, undefined, NOW), false);
+  assert.equal(ended.leaving({ pid: 4242 }, closed, NOW - 3600 * SEC), false); // (the clock put back an hour since)
 });
 
 const used = { used: true, cwd: 'C:\\dev\\api', provider: 'claude' };
@@ -50,4 +54,7 @@ test('one noted before stays in the list when all that was seen of it since is i
   assert.deepEqual(after.map((e) => [e.id, e.label, e.at]), [['a', 'api', NOW + 5], ['b', 'b', NOW + 1]]);
   // one that never was noted is still not
   assert.deepEqual(ids(ended.note(list, 'c', found, 'c', NOW + 5, 12)), ['b', 'a']);
+  // and the widget having been restarted meanwhile makes it no more than that
+  const back = sessions.restore(JSON.parse(JSON.stringify(sessions.serialize(Object.assign(sessions.blank(NOW), found)))), NOW + 3);
+  assert.deepEqual(ids(ended.note(list, 'a', back, 'other', NOW + 5, 12)), ['a', 'b']);
 });
