@@ -688,3 +688,17 @@ test('a transcript rewritten to a greater length is read again from its start', 
   assert.equal(r.read, Buffer.byteLength(more));
   assert.equal(windows(back)['24h'].tokens, 1105);
 });
+
+test("the last 7 days are today and the six before it, as the day's work counts them", async (t) => {
+  const root = scratch(t);
+  // (it is noon, so the seventh day back began six and a half days ago)
+  put(root, 'projects/C--dev-alpha/a.jsonl', [
+    by('in', 'claude-opus-5-6', 1, { ago: 6.4 * DAY }),
+    by('out', 'claude-haiku-5-5', 1000, { ago: 6.6 * DAY }),
+  ]);
+  const s = sum(await read(root));
+  assert.deepEqual(s.windows.map((w) => [w.key, w.tokens]), [['24h', 0], ['7d', 1], ['30d', 1001]]);
+  assert.equal(s.days.slice(-7).reduce((n, d) => n + d.tokens, 0), 1);
+  assert.deepEqual(s.models.map((m) => m.name), ['Opus 5.6']);
+  assert.equal(s.projects[0].tokens, 1);
+});
