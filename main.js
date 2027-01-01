@@ -13,7 +13,6 @@ const sessionLib = require('./lib/sessions');
 const registry = require('./lib/registry');
 const contextLib = require('./lib/context');
 const alertsLib = require('./lib/alerts');
-const { shortcutOf } = require('./lib/shortcut');
 const windowsLib = require('./lib/windows');
 const desk = windowsLib.open(); // the desktop's windows and processes
 const usageLib = require('./lib/usage');
@@ -22,6 +21,7 @@ const activityLib = require('./lib/activity');
 const dismissLib = require('./lib/dismiss');
 const endedLib = require('./lib/ended');
 const savedLib = require('./lib/saved');
+const settingsLib = require('./lib/settings');
 const placeLib = require('./lib/place');
 const statusline = require('./lib/statusline');
 const renewal = require('./lib/renew');
@@ -105,44 +105,9 @@ if ((SMOKE || process.env.TELLTALE_DATA_DIR) && !app.commandLine.hasSwitch('user
   app.setPath('userData', profile);
 }
 
-// The window has room for the opened panel and the plate beside it, and never
-// resizes: resizes can't animate smoothly on Windows. At rest all of it but the
-// lamp is fully transparent, and it lets the mouse through wherever the widget
-// is not (letClicksPass), so it obstructs nothing.
-const SIZE_MIN = 70; // widget scale, % (below this the panel's text is too small to read)
-const SIZE_MAX = 150;
-
-const DEFAULTS = {
-  port: 47615,
-  sizePct: 100, // widget scale, SIZE_MIN–SIZE_MAX (%)
-  pruneHours: 6, // drop sessions silent this long (terminal killed without SessionEnd)
-  dimIdle: false, // fade the widget when green / no sessions
-  dial: Pace.AUTO, // which limit the lamp's ring shows: the one that binds first, or one by name ("claude:weekly")
-  clickThroughIdle: false, // let clicks pass through the widget when green / no sessions
-  notify: true, // a Windows notification when a session has waited on the user notifyAfterSec
-  notifyAfterSec: 30,
-  notifyDone: true, // one when a long turn finishes, or any turn ends in an error
-  notifySound: false, // play the Windows notification sound with them
-  snoozeUntil: 0, // no notifications before this
-  answer: true, // let a permission prompt be allowed or denied from the panel
-  shortcut: 'Control+Alt+J', // takes the user to the session that needs them; '' for none
-  statusLine: true, // read plan usage from Claude Code's status line (see lib/statusline.js)
-  statusLineShow: false, // and print the figures there, when the user has no status line of their own
-  usageRenew: true, // have Claude Code renew its sign-in when it has lapsed (see lib/renew.js)
-  notifyUsage: true, // a notification when a limit is nearly used up, and when one that was has reset
-  pushUrl: '', // an ntfy address the notifications are posted to as well; '' for none (lib/push.js)
-  theme: 'system', // light or dark with Windows, or one of them always
-  hideFullscreen: false, // keep out of the way of a full-screen app, unless Claude needs the user
-  idleHours: 0, // put a session away once it has sat unused this long; 0 for never
-  claude: true, // follow Claude Code, where it is installed
-  codex: true, // and Codex
-  claudeCloud: true, // and the sessions of Claude Code's that run in the cloud (lib/cloud.js)
-  codexCloud: false, // and Codex's: only at its user's word, since it takes Codex's sign-in (lib/cloud-codex.js)
-};
 const AGENTS = ['claude', 'codex'];
 const AGENT_NAMES = { claude: 'Claude', codex: 'Codex' };
 const PROGRAM_NAMES = { claude: 'Claude Code', codex: 'Codex' };
-const THEMES = ['system', 'light', 'dark'];
 
 // Session discovery and liveness. Hook payloads carry no process id, but
 // Claude Code keeps a registry of its running processes in
@@ -192,7 +157,6 @@ const CODEX_REVIEW_MS = 30 * 1000;
 // widget cannot see. A command that has been running under it this long since
 // is taken for the answer (see watchCodexWaits).
 const CODEX_RUNNING_MS = 1500;
-const SNOOZE_MAX_MS = 24 * 60 * 60 * 1000; // the longest notifications are held off for
 const MORNING_HOUR = 8; // "until tomorrow" ends then
 // Sessions that have ended are kept for a while, to be taken up again from the
 // tray menu.
@@ -234,7 +198,7 @@ let ownerWin = null; // invisible owner window, see createWindow
 let tray = null;
 let server = null;
 let settingsWin = null;
-let config = Object.assign({}, DEFAULTS);
+let config = settingsLib.clean({});
 // session_id -> what it is doing and which process it is (lib/sessions.js: blank)
 const sessions = new Map();
 // session_id -> { at, pid, closed }: when it went, and which process it had:
@@ -264,7 +228,8 @@ let configUnread = false;
 
 function loadConfig() {
   const { there, value: saved } = readKept(CONFIG_PATH);
-  config = Object.assign({}, DEFAULTS, SMOKE && !saved ? { port: SMOKE_PORT } : null, saved || {});
+  // (what may be in the file, and what is made of it: lib/settings.js)
+  config = settingsLib.clean(saved || (SMOKE ? { port: SMOKE_PORT } : {}));
   if (there && !saved) {
     // The usual ones are used instead, but this is no first start: what one
     // does once (the hooks, "Start with Windows") the user may have undone.
@@ -277,25 +242,6 @@ function loadConfig() {
       livenessLog(`nor could they be copied (${err.message}): nothing is saved until they can be`);
     }
   }
-  config.port = savedLib.number(config.port, 1024, 65535, DEFAULTS.port);
-  config.sizePct = savedLib.number(config.sizePct, SIZE_MIN, SIZE_MAX, DEFAULTS.sizePct);
-  config.pruneHours = savedLib.number(config.pruneHours, 1, 168, DEFAULTS.pruneHours);
-  config.notifyAfterSec = savedLib.number(config.notifyAfterSec, 0, 3600, DEFAULTS.notifyAfterSec);
-  config.statusLine = config.statusLine !== false;
-  config.usageRenew = config.usageRenew !== false;
-  config.answer = config.answer !== false;
-  config.snoozeUntil = Number.isFinite(config.snoozeUntil) ? Math.min(config.snoozeUntil, Date.now() + SNOOZE_MAX_MS) : 0;
-  config.notifyUsage = config.notifyUsage !== false;
-  config.statusLineShow = config.statusLineShow === true;
-  config.hideFullscreen = config.hideFullscreen === true;
-  config.idleHours = savedLib.number(config.idleHours, 0, 168, DEFAULTS.idleHours);
-  config.pushUrl = pushLib.addressOf(config.pushUrl) ? String(config.pushUrl).trim() : '';
-  config.theme = THEMES.includes(config.theme) ? config.theme : DEFAULTS.theme;
-  config.shortcut = shortcutOf(config.shortcut, DEFAULTS.shortcut);
-  for (const agent of AGENTS) config[agent] = config[agent] !== false;
-  config.claudeCloud = config.claudeCloud !== false;
-  config.codexCloud = config.codexCloud === true;
-  config.codexStale = Array.isArray(config.codexStale) ? config.codexStale.filter((h) => typeof h === 'string').slice(-20) : [];
 }
 
 // The widget's own files from when it was Clawd, in the folder it had then.
@@ -353,7 +299,12 @@ function scale() {
   return config.sizePct / 100;
 }
 
-// the window, in screen px
+// The window, in screen px.
+//
+// It has room for the opened panel and the plate beside it, and never
+// resizes: resizes can't animate smoothly on Windows. At rest all of it but the
+// lamp is fully transparent, and it lets the mouse through wherever the widget
+// is not (letClicksPass), so it obstructs nothing.
 function winSize() {
   return { width: Math.round(G.WINDOW_W * scale()), height: Math.round(G.WINDOW_H * scale()) };
 }
@@ -2803,7 +2754,7 @@ let saveNote = ''; // and that the last change could not be saved
 
 function saveSettings(next) {
   const turn = settingsTurn.then(async () => {
-    const port = savedLib.number(next.port, 1024, 65535, config.port);
+    const port = settingsLib.within('port', next.port, config.port);
     let was = null; // the settings before the change, once it is kept
     let asked = next;
     const keep = () => Boolean((was = keepSettings(asked)));
@@ -2829,23 +2780,7 @@ function saveSettings(next) {
 // then they are still as they were.
 function keepSettings(next) {
   const was = Object.assign({}, config);
-  const flag = (key, dflt) => (typeof next[key] === 'boolean' ? next[key] : dflt);
-  config.port = savedLib.number(next.port, 1024, 65535, was.port);
-  config.sizePct = savedLib.number(next.sizePct, SIZE_MIN, SIZE_MAX, was.sizePct);
-  config.pruneHours = savedLib.number(next.pruneHours, 1, 168, was.pruneHours);
-  config.idleHours = savedLib.number(next.idleHours, 0, 168, was.idleHours);
-  config.notifyAfterSec = savedLib.number(next.notifyAfterSec, 0, 3600, was.notifyAfterSec);
-  for (const key of ['statusLine', 'statusLineShow', 'usageRenew', 'dimIdle', 'clickThroughIdle', 'hideFullscreen', 'notify', 'notifySound', 'notifyDone', 'notifyUsage', 'answer', 'claudeCloud', 'codexCloud']) {
-    config[key] = flag(key, Boolean(was[key]));
-  }
-  if (THEMES.includes(next.theme)) config.theme = next.theme;
-  if (Pace.isChoice(next.dial)) config.dial = next.dial;
-  if (typeof next.pushUrl === 'string') {
-    const url = next.pushUrl.trim();
-    if (!url || pushLib.addressOf(url)) config.pushUrl = url;
-  }
-  config.shortcut = shortcutOf(next.shortcut, was.shortcut);
-  for (const agent of AGENTS) if (typeof next[agent] === 'boolean') config[agent] = next[agent];
+  Object.assign(config, settingsLib.changed(was, next));
   if (saveConfig()) return was;
   Object.assign(config, was);
   return null;
@@ -2980,8 +2915,8 @@ function settingsForPage() {
     autostart: autostartEnabled(),
     hooksInstalled: agentPresent('claude') && hooksInstalled(),
     updateReady,
-    sizeMin: SIZE_MIN,
-    sizeMax: SIZE_MAX,
+    sizeMin: settingsLib.RANGES.sizePct[0],
+    sizeMax: settingsLib.RANGES.sizePct[1],
     version: app.getVersion(),
   };
 }
@@ -3201,9 +3136,9 @@ function snooze(how) {
     // (before the morning hour, "tomorrow morning" is this coming one)
     if (d.getHours() >= MORNING_HOUR) d.setDate(d.getDate() + 1);
     d.setHours(MORNING_HOUR, 0, 0, 0);
-    config.snoozeUntil = Math.min(d.getTime(), now + SNOOZE_MAX_MS);
+    config.snoozeUntil = Math.min(d.getTime(), now + settingsLib.SNOOZE_MAX_MS);
   } else {
-    config.snoozeUntil = how > 0 ? now + Math.min(how * 60 * 1000, SNOOZE_MAX_MS) : 0;
+    config.snoozeUntil = how > 0 ? now + Math.min(how * 60 * 1000, settingsLib.SNOOZE_MAX_MS) : 0;
   }
   saveConfig();
   pushState();
