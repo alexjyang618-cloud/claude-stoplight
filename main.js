@@ -918,8 +918,12 @@ function codexChanged() {
 // `replay`: it was written before the session was being followed.
 function applyCodex(id, event, payload, now, ask, replay) {
   if (dismissed.has(id)) {
-    // one the user took off the widget stays off until it is put to use
-    if (dismissLib.hidden(event, payload, sessionLib.BLOCKED, { replay, at: now, removedAt: dismissed.get(id) }) !== 'wake') {
+    // One the user took off the widget stays off until it is put to use: by
+    // something written after it was taken off. That is asked of a line read
+    // as it is written as much as of one read over: the file is looked at
+    // every second or so, and a call written a moment before the row was
+    // removed is read a moment after.
+    if (dismissLib.hidden(event, payload, sessionLib.BLOCKED, { replay: true, at: codexLib.writtenBy(event, now), removedAt: dismissed.get(id) }) !== 'wake') {
       keepHidden(id, event, payload, now, ask);
       return null;
     }

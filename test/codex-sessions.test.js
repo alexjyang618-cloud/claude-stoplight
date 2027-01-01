@@ -701,3 +701,18 @@ test("a subagent whose work was over before its thread was found says nothing th
   assert.equal(codex.agentTells(late.f, parent.f, known), false);
   assert.equal(codex.agentTells(late.f, null, known), false);
 });
+
+test('a line written before a session was taken off the widget is no use of it, whenever it is read', () => {
+  const dismiss = require('../lib/dismiss');
+  const removedAt = T + 10400;
+  // (as main.js asks of every line of a hidden session's, read over or read as it is written)
+  const comes = (event, at) => dismiss.hidden(event, {}, sessions.BLOCKED, { replay: true, at: codex.writtenBy(event, at), removedAt });
+  // a call written a moment before the row was removed, and read a moment after
+  assert.equal(comes('PreToolUse', T + 10300), 'keep');
+  assert.equal(comes('PreToolUse', T + 10500), 'wake');
+  assert.equal(comes('PermissionRequest', T + 10500), 'wake');
+  // when a turn began is written in whole seconds: one begun in the second it was removed in may be new
+  assert.equal(comes('UserPromptSubmit', T + 10000), 'wake');
+  assert.equal(comes('UserPromptSubmit', T + 9000), 'keep');
+  assert.equal(comes('UserPromptSubmit', T + 11000), 'wake');
+});
