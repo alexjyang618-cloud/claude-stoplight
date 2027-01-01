@@ -174,6 +174,26 @@ test('a session just heard from does not put back the window before the one that
   assert.deepEqual([bar(now).percent, bar(now).resetsAt], [30, sooner]);
 });
 
+test('reset times five minutes apart are one window, and a millisecond more are two', () => {
+  const HOUR = 60 * MIN;
+  const ends = T0 + 2 * HOUR;
+  const idle = { now: T0 + 10 * MIN, fresh: false, activeAt: T0 + 5 * MIN };
+  const held = () => {
+    const s = usage.createState();
+    usage.applyStatusLine(s, [{ key: 'session', label: '5h', percent: 40, resetsAt: ends, asOf: T0, source: 'statusline' }], { now: T0, fresh: true, activeAt: T0 });
+    return s;
+  };
+  const said = (percent, apart) => usage.applyStatusLine(held(), [{ key: 'session', label: '5h', percent, resetsAt: ends + apart, asOf: 0, source: 'statusline' }], idle);
+  assert.equal(usage.SAME_WINDOW_MS, 5 * MIN);
+  // the same window: an idle session is believed where it says more, and not where it says less
+  assert.equal(said(55, usage.SAME_WINDOW_MS), true);
+  assert.equal(said(30, usage.SAME_WINDOW_MS), false);
+  assert.equal(said(30, -usage.SAME_WINDOW_MS), false);
+  // another window: the later one is taken though it says less, and the earlier never
+  assert.equal(said(30, usage.SAME_WINDOW_MS + 1), true);
+  assert.equal(said(55, -usage.SAME_WINDOW_MS - 1), false);
+});
+
 test('the snapshot lists the figures outer gauge first and drops ancient ones', () => {
   const s = usage.createState();
   usage.apply(s, usage.fromApi({ limits: [{ kind: 'weekly_scoped', percent: 5, scope: { model: { display_name: 'Opus' } } }] }, T0));

@@ -111,6 +111,20 @@ test('a reset time reported a little differently is the same window', () => {
   assert.deepStrictEqual(r.list, []);
 });
 
+test('reset times five minutes apart are one window, as they are for the figures, and a millisecond more are two', () => {
+  const { SAME_WINDOW_MS } = require('../lib/usage');
+  assert.strictEqual(SAME_WINDOW_MS, 5 * MIN);
+  const again = (apart) => {
+    const memory = limits.createMemory();
+    limits.check(by(reading('session', 82, 2 * HOUR)), memory, NOW);
+    return limits.check(by(reading('session', 83, 2 * HOUR + apart)), memory, NOW + MIN).list.map((a) => a.kind);
+  };
+  assert.deepStrictEqual(again(SAME_WINDOW_MS), []);
+  assert.deepStrictEqual(again(-SAME_WINDOW_MS), []);
+  assert.deepStrictEqual(again(SAME_WINDOW_MS + 1), ['near']);
+  assert.deepStrictEqual(again(-SAME_WINDOW_MS - 1), ['near']);
+});
+
 test('an old figure, and one whose window has passed, say nothing', () => {
   const memory = limits.createMemory();
   assert.deepStrictEqual(limits.check(by(reading('session', 99, HOUR, { asOf: NOW - limits.FRESH_MS - 1 })), memory, NOW).list, []);
