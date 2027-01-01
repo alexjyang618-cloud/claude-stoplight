@@ -577,3 +577,47 @@ test('a file a hook pointed at that is not there is not looked for in place of t
   await g.w.sync();
   assert.equal(g.w.thread(B).file, g.file(B, '31'));
 });
+
+test('a thread found while a look at the locks is under way is not let go of by that look', async () => {
+  const h = home();
+  h.write(A, meta(A) + started(NOW));
+  h.lock(A);
+  // The look lists the locks, and is then held up reading A's file.
+  const { stat, readdir } = fs.promises;
+  const locks = path.join(h.dir, 'thread-writer-locks');
+  let letIn;
+  let listed;
+  const shut = new Promise((resolve) => (letIn = resolve));
+  const listing = new Promise((resolve) => (listed = resolve));
+  fs.promises.stat = async (file, ...rest) => {
+    if (file === h.file(A)) await shut;
+    return stat(file, ...rest);
+  };
+  fs.promises.readdir = async (dir, ...rest) => {
+    const list = await readdir(dir, ...rest);
+    if (dir === locks) listed();
+    return list;
+  };
+  try {
+    const looking = h.w.sync();
+    await listing;
+    // B is opened meanwhile, and asks for permission: its hook has it found
+    h.write(B, meta(B) + started(NOW) + called(NOW, 'c1', 'npm publish'));
+    h.lock(B);
+    h.w.know(B, h.file(B));
+    assert.equal((await h.w.find(B)).thread, B);
+    letIn();
+    await looking;
+  } finally {
+    letIn();
+    Object.assign(fs.promises, { stat, readdir });
+  }
+  // the look did not see B's lock, and that is no sign that it has been let go of
+  assert.deepEqual(h.take().filter((e) => e[0] === 'gone'), []);
+  assert.equal(h.w.thread(B).f.turn, 't1');
+  assert.equal(h.w.threads().length, 2);
+  // and once it has been, the next look says so
+  h.lock(B, false);
+  await h.w.sync();
+  assert.deepEqual(h.take().filter((e) => e[0] === 'gone'), [['gone', B]]);
+});
