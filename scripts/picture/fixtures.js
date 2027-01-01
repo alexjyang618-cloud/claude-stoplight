@@ -343,6 +343,21 @@ function cloud(now) {
   return base;
 }
 
+// A limit that is used up, with hours to go until it resets: the line that
+// says so, beside the resting lamp.
+function spent(now) {
+  const base = calm(now);
+  base.usage.providers[0].bars[0] = { key: 'session', label: '5h', percent: 100, resetsAt: now + 2 * HOUR + 14 * MIN, asOf: now - 20 * 1000 };
+  return base;
+}
+
+// The same once that line has been looked at: the timer in its place.
+function waiting(now) {
+  const base = spent(now);
+  base.usage.providers[0].bars[0].looked = true;
+  return base;
+}
+
 // Only Claude Code is followed, and its plan has one more limit than most.
 function solo(now) {
   const base = calm(now);
@@ -354,4 +369,4 @@ function solo(now) {
   return base;
 }
 
-module.exports = { calm, busy, working, done, stale, empty, solo, cloud };
+module.exports = { calm, busy, working, done, stale, spent, waiting, empty, solo, cloud };
