@@ -723,9 +723,11 @@ td {
 }
 .r #timer-gauge { transform: translate(-28px, 0) scale(1); }
 .l #timer-gauge { transform: translate(28px, 0) scale(1); }
-/* (to where the opened lamp's middle is) */
+/* (to where the opened lamp's middle is, in the time the lamp takes to get
+   there: the dial grows out to meet it, so it is under the lamp's edge well
+   before it arrives, and any quicker it would be gone before it was seen to go) */
 .open #timer-gauge {
-  transition: transform 0.3s var(--iris);
+  transition: transform 0.38s var(--iris);
 }
 .r.b.open #timer-gauge { transform: translate(-4px, -4px) scale(0.7); }
 .l.b.open #timer-gauge { transform: translate(4px, -4px) scale(0.7); }
@@ -750,7 +752,7 @@ td {
 /* (and once it is behind the lamp it is not drawn at all) */
 .open #timer {
   visibility: hidden;
-  transition: visibility 0s linear 0.3s;
+  transition: visibility 0s linear 0.38s;
 }
 
 /* ------------------------------------------------------------------ the lamp */
