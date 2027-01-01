@@ -2795,7 +2795,8 @@ function switchAgent(agent) {
     } else {
       if (statusLineInstalled()) removeStatusLine();
       removeHooks(false);
-      for (const [id, s] of [...sessions]) if (s.provider !== 'codex') sessions.delete(id);
+      // (and what was kept beside each: how full it was, what it had cost)
+      for (const [id, s] of [...sessions]) if (s.provider !== 'codex') forget(id);
       // (as they stood: letting go of the first lets go of every other whose
       // session has gone with it, and those are no longer there to be asked of)
       for (const [ask, held] of [...asks]) if (!held.codex) letGo(ask);
