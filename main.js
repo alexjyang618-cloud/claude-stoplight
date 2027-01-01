@@ -482,11 +482,17 @@ function pushState() {
 // What the icon by the clock says under the pointer: the state, and each
 // agent's usage (lib/tip.js).
 let tipShown = '';
+let tipTimer = null; // for the reset that will change it with nothing else happening
 
 function showTip(lamp, usage = usageNow()) {
   if (!tray) return;
+  const now = Date.now();
   const note = snoozed() ? `Notifications snoozed until ${clockTime(config.snoozeUntil)}` : '';
-  const tip = tipLib.text({ name: NAME, state: LAMP_LABELS[lamp], sessions: sessions.size, providers: usage.providers, note });
+  const tip = tipLib.text({ name: NAME, state: LAMP_LABELS[lamp], sessions: sessions.size, providers: usage.providers, note, now });
+  clearTimeout(tipTimer);
+  const next = tipLib.nextChange(usage.providers, now);
+  // (a timer cannot be set further off than 24.8 days: a week is far enough)
+  if (next) tipTimer = setTimeout(() => showTip(sessionLib.lamp(sessions.values())), Math.min(next - now + 1000, 7 * 24 * 60 * 60 * 1000));
   if (tip === tipShown) return;
   tipShown = tip;
   tray.setToolTip(tip);
@@ -4092,6 +4098,7 @@ if (!app.requestSingleInstanceLock()) {
       syncSessions();
       if (codexStarted) codexWatch.sync();
       checkLimits();
+      showTip(sessionLib.lamp(sessions.values()));
       refreshUsage('timer');
     });
 
