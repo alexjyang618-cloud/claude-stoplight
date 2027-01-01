@@ -2091,7 +2091,8 @@ function watchSessionsDir() {
 const claudeKit = () => hooksLib.claude({ port: config.port, answer: config.answer });
 // (Windows' own programs are named in full in the hook's line: lib/hooks.js)
 const SYSTEM32 = process.platform === 'win32' && (process.env.SystemRoot || process.env.windir) ? path.win32.join(process.env.SystemRoot || process.env.windir, 'System32') : '';
-const codexKit = () => hooksLib.codex({ script: CODEX_SCRIPT, port: config.port, system: SYSTEM32 });
+const codexOpts = () => ({ script: CODEX_SCRIPT, port: config.port, system: SYSTEM32 });
+const codexKit = () => hooksLib.codex(codexOpts());
 
 function hooksInstalled() {
   return hooksLib.installed(readJson(CLAUDE_SETTINGS));
@@ -2775,7 +2776,7 @@ function applySettings(next, was) {
   if ((portChanged || config.answer !== was.answer) && agentOn('claude') && hooksInstalled()) installHooks(false);
   // Codex's has it in its script, so the line Codex's user agreed to stands
   if (portChanged && agentOn('codex') && codexHookInstalled()) {
-    if (!writeCodexScript()) dialog.showErrorBox(NAME, `${CODEX_SCRIPT} could not be written, so Codex's hook still calls port ${was.port}. It is written again when ${NAME} next starts.`);
+    if (!writeCodexScript()) dialog.showErrorBox(NAME, `${CODEX_SCRIPT} could not be written, so Codex's hook still calls port ${was.port}. ${NAME} tries again by itself.`);
     else if (!codexHookComplete()) installCodexHook(false);
   }
   for (const agent of AGENTS) if (config[agent] !== was[agent]) switchAgent(agent);
@@ -4424,8 +4425,12 @@ function setUpAgents() {
       refreshSettingsPage();
     }
   }
-  if (agentOn('codex') && config.codexSetupDone && codexHookInstalled() && !codexHookComplete() && owed('codex again')) {
-    if (paced('codex again', () => installCodexHook(false, true))()) refreshSettingsPage();
+  if (agentOn('codex') && config.codexSetupDone && owed('codex again')) {
+    const amiss = hooksLib.codexAmiss(readJson(CODEX_HOOKS), codexOpts(), readText(CODEX_SCRIPT));
+    if (amiss && paced('codex again', () => (amiss === 'hook' ? installCodexHook(false, true) : writeCodexScript()))()) {
+      livenessLog('codex: the hook is put right');
+      refreshSettingsPage();
+    }
   }
   // (whether or not it was set up just now: Codex may be put on this computer,
   // or taken off it, while the widget runs)

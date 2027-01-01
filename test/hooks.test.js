@@ -253,6 +253,20 @@ test('a first setup that failed is not recorded as done, and is tried again with
   assert.deepStrictEqual(asked, [false, true, false, true]);
 });
 
+test("Codex's hook is put right where its script still has the port the widget has left, though its line is as it should be", () => {
+  const opts = { script: 'C:\\Users\\alex\\.telltale\\telltale-codex-hook.cmd', port: 5000 };
+  const settings = hooks.install({}, hooks.codex(opts));
+  assert.equal(hooks.codexAmiss(settings, opts, hooks.codexScript(5000)), null);
+  assert.equal(hooks.codexAmiss(settings, opts, hooks.codexScript(47615)), 'script');
+  assert.equal(hooks.codexAmiss(settings, opts, ''), 'script'); // gone, or not to be read
+  // a line that is not as it should be is the more to put right: with it goes the script
+  const moved = Object.assign({}, opts, { script: 'D:\\telltale\\telltale-codex-hook.cmd' });
+  assert.equal(hooks.codexAmiss(settings, moved, hooks.codexScript(47615)), 'hook');
+  // one the user has taken out is not missed
+  assert.equal(hooks.codexAmiss({}, opts, ''), null);
+  assert.equal(hooks.codexAmiss(null, opts, ''), null);
+});
+
 test('what keeps failing is tried again less and less often, up to once an hour', () => {
   const pace = new Map();
   const MIN = 60 * 1000;
