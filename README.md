@@ -16,7 +16,7 @@ With several sessions running, the lamp shows the most urgent of them, whichever
 
 **At rest** all you see is the lamp, 36 px across, with a word beside it when there is something to say: how long you have been waited for, that a turn has stopped or finished, or, with none of those, a limit at red (*Week full in 42m*, *Claude week used up for 1d 1h*). The rest of its window is transparent, and clicks on it pass straight through to whatever is beneath.
 
-**Press Ctrl + Alt + J**, wherever you are, to go to the session that has waited on you longest. Press it again for the next, then for those that stopped or finished. With nobody waiting, it opens the panel. The keys can be changed in Settings.
+**Press Ctrl + Alt + J**, wherever you are, to go to the session that has waited on you longest. Press it again for the next, then for those that stopped or finished. With nothing to go to, it opens the panel. The keys can be changed in Settings.
 
 **Rest the pointer on it** and a panel opens out of the lamp, along the edge of the screen:
 

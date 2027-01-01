@@ -77,10 +77,23 @@ test('the shortcut goes to the longest wait, then what stopped, then what finish
     ['busy', play([0, 'UserPromptSubmit'])],
   ];
   const visited = [];
-  for (let last = null; visited.length < 5; ) visited.push((last = S.nextToVisit(list, last)));
+  for (let last = null; visited.length < 5; ) visited.push((last = S.nextToVisit(list, last)).id);
   assert.deepEqual(visited, ['early', 'late', 'stopped', 'done', 'early']);
   assert.equal(S.nextToVisit([list[0], list[5]], null), null);
-  assert.equal(S.nextToVisit(list, 'gone'), 'early');
+});
+
+test('one that going to it has marked as seen does not start the round over', () => {
+  const waiting = (id, since) => [id, Object.assign(S.blank(since), { state: 'permission', since })];
+  const done = (id, unreadAt) => [id, Object.assign(S.blank(unreadAt), { unreadAt })];
+  const list = [waiting('first', 1000), waiting('second', 2000), done('older', 100), done('newer', 500)];
+  const visited = [];
+  for (let last = null; visited.length < 6; ) {
+    last = S.nextToVisit(list, last);
+    visited.push(last.id);
+    // as main.js does once its window is in front
+    for (const [id, s] of list) if (id === last.id) s.unreadAt = null;
+  }
+  assert.deepEqual(visited, ['first', 'second', 'older', 'newer', 'first', 'second']);
 });
 
 test('a shortcut must hold a key down, and be one Electron knows', () => {

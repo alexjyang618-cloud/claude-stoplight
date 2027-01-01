@@ -2578,14 +2578,14 @@ function goToSession(id) {
 }
 
 // The shortcut: to whoever needs the user most, and pressed again, to the next.
-// With nobody waiting it opens the panel instead.
-let jumped = { id: null, at: 0 };
+// With nothing to go to it opens the panel instead.
+let jumped = { place: null, at: 0 };
 
 function jump() {
   const now = Date.now();
-  const id = sessionLib.nextToVisit(sessions, now - jumped.at < JUMP_AGAIN_MS ? jumped.id : null);
-  jumped = { id, at: now };
-  if (id) goToSession(id);
+  const place = sessionLib.nextToVisit(sessions, now - jumped.at < JUMP_AGAIN_MS ? jumped.place : null);
+  jumped = { place, at: now };
+  if (place) goToSession(place.id);
   else openPanel();
 }
 
