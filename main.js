@@ -4517,7 +4517,7 @@ function setUpAgents() {
   }
   if (agentOn('codex') && config.codexSetupDone && owed('codex again')) {
     const amiss = hooksLib.codexAmiss(readJson(CODEX_HOOKS), codexOpts(), readText(CODEX_SCRIPT));
-    if (amiss && paced('codex again', () => (amiss === 'hook' ? installCodexHook(false, true) : writeCodexScript()))()) {
+    if (amiss && paced('codex again', () => (amiss === 'hook' ? installCodexHook(false, setupPace.has('codex again')) : writeCodexScript()))()) {
       livenessLog('codex: the hook is put right');
       refreshSettingsPage();
     }
@@ -4801,10 +4801,6 @@ if (!app.requestSingleInstanceLock()) {
       if (config.statusLine && hooksInstalled()) installStatusLine();
       else if (!config.statusLine && statusLineInstalled()) removeStatusLine();
     }
-    if (agentOn('codex') && codexHookInstalled()) {
-      writeCodexScript();
-      if (!codexHookComplete()) installCodexHook(false);
-    }
     // Until 3.3 a call heard from Codex's hook was written down as a time. It
     // is now written down as the hook it was heard from: the one that is
     // there, if it is as it should be.
@@ -4813,7 +4809,6 @@ if (!app.requestSingleInstanceLock()) {
       delete config.codexHeardAt;
       saveConfig();
     }
-    followCodex();
     cleanUpAfterRename();
     if (app.isPackaged && !config.autostartDone && !SMOKE) {
       setAutostart(true);
