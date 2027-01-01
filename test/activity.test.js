@@ -513,7 +513,7 @@ test("a Codex subagent's replies belong to the session that started it, and to i
   assert.deepEqual(sum(await readCodex(dir, state)).projects, [{ name: 'Unknown', cwd: '', tokens: 5, sessions: 1 }]);
 });
 
-test('running counts are used only while a rollout has no usage records', async (t) => {
+test('a response with a usage record is not also counted from the running count', async (t) => {
   const dir = scratch(t);
   const file = put(dir, rollout('th-a'), [
     meta('th-a'),
@@ -527,16 +527,19 @@ test('running counts are used only while a rollout has no usage records', async 
   assert.deepEqual(sum(state).models, [{ name: 'GPT-5', tokens: 15 }]);
   assert.equal(activity.sessionTotals(state, ['th-a']).get('th-a').replies, 2);
 
-  // the first record arrives in a later reading, and takes the place of them all
+  // the first record arrives in a later reading: what was counted before it,
+  // which has no record, stays on the books
   fs.appendFileSync(file, `${used('r1', 'th-a', [100, 0, 0, 0])}\n${counted([100, 0, 0, 0], 115)}\n`);
   await readCodex(dir, state);
-  assert.equal(windows(state)['24h'].tokens, 100);
+  assert.equal(windows(state)['24h'].tokens, 115);
+  // and from then on only the records count
   fs.appendFileSync(file, `${counted([3, 0, 0, 0], 118)}\n`);
   await readCodex(dir, state);
-  assert.equal(windows(state)['24h'].tokens, 100);
+  assert.equal(windows(state)['24h'].tokens, 115);
 
-  put(dir, rollout('th-b'), [meta('th-b'), counted([8, 0, 0, 0], 8), used('r2', 'th-b', [8, 0, 0, 0])]);
-  assert.equal(windows(await readCodex(dir))['24h'].tokens, 108);
+  // one whose count came just before its record is counted once
+  put(dir, rollout('th-b'), [meta('th-b'), counted([2, 0, 0, 0], 2, 2 * HOUR), counted([8, 0, 0, 0], 10), used('r2', 'th-b', [8, 0, 0, 0])]);
+  assert.equal(windows(await readCodex(dir))['24h'].tokens, 115 + 2 + 8);
 });
 
 test('a rollout counts the same once it has been compressed', zstd, async (t) => {
