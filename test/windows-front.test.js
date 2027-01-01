@@ -65,3 +65,20 @@ test('opened from the tray icon, closed since, or put away: it goes to the first
   for (const had of [taskbar.hwnd, 0, 12345, small.hwnd, panel.hwnd]) assert.equal(W.nextInFront(had, wins, SELF, panel.hwnd, away), editor.hwnd, String(had));
   assert.equal(W.nextInFront(0, [panel, taskbar], SELF, panel.hwnd, away), 0);
 });
+
+test('the settings window is as tall as its page, or as its display allows, and then wholly on it', () => {
+  const tall = { x: 0, y: 0, width: 2560, height: 1400 };
+  const short = { x: 2560, y: 100, width: 1366, height: 560 };
+  const at = (y, height) => ({ x: 2700, y, width: 656, height });
+  // (the title bar is the 32 over what is asked for)
+  assert.deepEqual(W.fitTo(tall, at(300, 732), 700, 700), { height: 700, y: 300 });
+  // dragged to a display too short for it: capped, and brought up if it still hangs over
+  assert.deepEqual(W.fitTo(short, at(120, 732), 700, 700), { height: 500, y: 120 });
+  assert.deepEqual(W.fitTo(short, at(300, 732), 700, 700), { height: 500, y: 128 });
+  // and back: as tall as it was
+  assert.deepEqual(W.fitTo(tall, at(1000, 532), 500, 700), { height: 700, y: 668 });
+  // one the user has put half off the screen stays there while its height does
+  assert.deepEqual(W.fitTo(tall, at(1200, 732), 700, 700), { height: 700, y: 1200 });
+  // never above the top, on a display shorter than anything
+  assert.deepEqual(W.fitTo({ x: 0, y: 0, width: 800, height: 210 }, at(50, 732), 700, 700), { height: 200, y: 0 });
+});

@@ -2516,6 +2516,7 @@ let placeTimer = null;
 function replaceWindow() {
   clearTimeout(placeTimer);
   placeTimer = setTimeout(() => {
+    fitSettings();
     if (!win || win.isDestroyed()) return;
     const was = corner;
     moveWindow(restorePosition());
@@ -2691,6 +2692,19 @@ function createWindow() {
 const SETTINGS_W = 640;
 const SETTINGS_H = 440; // until the page has said how tall it is
 
+let settingsAsked = SETTINGS_H; // how tall the page has said it is
+
+// (the page says it once: the display is looked at again when the window has
+// been moved to another, or the display itself has changed)
+function fitSettings() {
+  if (!settingsWin || settingsWin.isDestroyed()) return;
+  const bounds = settingsWin.getBounds();
+  const [width, inside] = settingsWin.getContentSize();
+  const to = windowsLib.fitTo(screen.getDisplayMatching(bounds).workArea, bounds, inside, settingsAsked);
+  if (to.height !== inside || width !== SETTINGS_W) settingsWin.setContentSize(SETTINGS_W, to.height);
+  if (to.y !== bounds.y) settingsWin.setPosition(bounds.x, to.y);
+}
+
 function openSettings() {
   if (settingsWin && !settingsWin.isDestroyed()) {
     settingsWin.show();
@@ -2731,6 +2745,7 @@ function openSettings() {
   settingsWin.loadFile(path.join(__dirname, 'renderer', 'settings.html'));
   // (gone to sign in to Codex and come back, its user looks here at once)
   settingsWin.on('focus', offerAgents);
+  settingsWin.on('moved', fitSettings);
   settingsWin.on('closed', () => {
     settingsWin = null;
     setShortcut(); // in case it was closed while choosing one
@@ -4433,8 +4448,8 @@ ipcMain.handle('settings:action', async (_e, name) => {
 // allows, and then the page scrolls.
 ipcMain.on('settings:height', (_e, height) => {
   if (!settingsWin || settingsWin.isDestroyed()) return;
-  const area = screen.getDisplayMatching(settingsWin.getBounds()).workArea;
-  settingsWin.setContentSize(SETTINGS_W, savedLib.number(height, 200, Math.max(200, area.height - 60), SETTINGS_H));
+  settingsAsked = savedLib.number(height, 200, 10000, SETTINGS_H);
+  fitSettings();
   if (!settingsWin.isVisible()) {
     settingsWin.center();
     settingsWin.show();
