@@ -1899,6 +1899,7 @@ function refreshNames() {
 //    as soon as a prompt is approved instead of at the next hook event (which,
 //    for a long command, is only when it finishes). lib/registry.js decides.
 let settleTimer = null; // a sync for records too new to judge
+let bootTime = null; // when the computer was started (lib/registry.js: bootedAt)
 function syncSessions() {
   watchSessionsDir(); // (does nothing while the watch holds)
   try {
@@ -1914,10 +1915,11 @@ function reconcileSessions() {
   const reg = agentOn('claude') ? readSessionRegistry() : { byId: new Map(), byPid: new Map() };
   const now = Date.now();
   registryCache = { at: now, reg };
-  const bootTime = now - os.uptime() * 1000;
+  // (as it was first worked out, whatever the clock has been put forward to since)
+  bootTime = registry.bootedAt(now, os.uptime() * 1000, bootTime);
   let changed = false;
   const alive = (pid, pname, pstart) =>
-    running(pid) && !(pname && names.has(pid) && names.get(pid) !== pname) && !(pstart && pstart < bootTime - 5000);
+    running(pid) && !(pname && names.has(pid) && names.get(pid) !== pname) && !registry.beforeBoot(pstart, bootTime);
   // a hidden one that Claude Code's record shows at work again is hidden no longer
   for (const id of [...removed.keys()]) {
     const rec = reg.byId.get(id);

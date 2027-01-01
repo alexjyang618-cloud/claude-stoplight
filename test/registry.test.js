@@ -26,6 +26,26 @@ const blocked = (at, extra) => {
 const found = (rec, now) => Object.assign(sessions.blank(now), registry.discover(rec, now));
 const state = (s) => [s.state, s.since];
 
+test('a process begun before the clock was put forward is not taken for one from before the computer started', () => {
+  const HOUR = 60 * MIN;
+  // up for two hours, with a session begun ten minutes ago
+  const boot = registry.bootedAt(T0, 2 * HOUR, null);
+  const pstart = T0 - 10 * MIN;
+  assert.deepEqual([boot, registry.beforeBoot(pstart, boot)], [T0 - 2 * HOUR, false]);
+  // the next sync, twenty seconds on: as it was
+  assert.equal(registry.bootedAt(T0 + 20 * SEC, 2 * HOUR + 20 * SEC, boot), boot);
+  // the clock is put forward three hours: the session began when it began
+  const later = registry.bootedAt(T0 + 3 * HOUR + 40 * SEC, 2 * HOUR + 40 * SEC, boot);
+  assert.deepEqual([later, registry.beforeBoot(pstart, later)], [boot, false]);
+  // put back, the start is as early as that makes it, and nothing running began before it
+  const back = registry.bootedAt(T0 - HOUR + MIN, 2 * HOUR + MIN, later);
+  assert.deepEqual([back, registry.beforeBoot(pstart, back)], [T0 - 3 * HOUR, false]);
+  // a process id kept from before a restart is still told by when it began
+  assert.equal(registry.beforeBoot(T0 - 5 * HOUR, boot), true);
+  assert.equal(registry.beforeBoot(boot - 2 * SEC, boot), false); // (the two clocks are not read at one instant)
+  assert.equal(registry.beforeBoot(null, boot), false);
+});
+
 test('a record with no status is discovered as ready, with no turn running', () => {
   const s = found(record(), T0);
   assert.deepEqual([...state(s), s.turnStart, s.lastEvent], ['ready', T0 - 10 * MIN, null, T0]); // since it started
