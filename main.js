@@ -2668,6 +2668,13 @@ function createWindow() {
   win.webContents.on('render-process-gone', (_e, details) => {
     livenessLog(`the page's process is gone (${details && details.reason}); loading it again`);
     if (quitting || !win || win.isDestroyed() || (details && details.reason === 'clean-exit')) return;
+    // (the new page knows of no pointer, and is told only when it comes or
+    // goes: with nothing there to be on, one that has stayed where it was comes
+    // afresh once the page has said where the lamp is)
+    live = NOT_THERE;
+    hovered = false;
+    pointerAt = '';
+    letClicksPass();
     setTimeout(() => {
       if (win && !win.isDestroyed()) win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
     }, 1000);
@@ -3881,7 +3888,8 @@ let hovered = false;
 // beside it shows the usage, and the rectangles to hit-test, in window px; and
 // while a plate stands taller than the panel, the corner between the two (a
 // triangle: geometry.js, bridge)
-let live = { open: false, pinned: false, usage: false, rects: [], bridge: null };
+const NOT_THERE = { open: false, pinned: false, usage: false, rects: [], bridge: null };
+let live = NOT_THERE;
 let hoverPaused = false; // a scripted run moves the pointer itself
 let pointerAt = '';
 const HOVER_IDLE_MS = 120; // watching for the cursor to arrive
