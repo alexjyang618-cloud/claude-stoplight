@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { readJson, writeJson, bringOver, backup } = require('../lib/files');
+const { readJson, writeJson, bringOver, backup, changeJson } = require('../lib/files');
 
 const scratch = () => fs.mkdtempSync(path.join(os.tmpdir(), 'telltale-files-'));
 
@@ -120,6 +120,38 @@ test('a copy that cannot be made is not passed over: the file is not to be chang
     fs.unlinkSync = unlink;
   }
   assert.ok(fs.existsSync(`${file}.backup-telltale-111`));
+});
+
+test('a change that cannot be made leaves no copy behind, and pushes out none of the old ones', () => {
+  const dir = scratch();
+  const file = path.join(dir, 'settings.json');
+  writeJson(file, { n: 1 });
+  for (let now = 100; now < 110; now++) backup(file, now);
+  const copies = () => fs.readdirSync(dir).filter((n) => n.includes('.backup-')).sort();
+  const before = copies();
+  assert.equal(before.length, 10);
+  // tried again and again while the file cannot be replaced
+  const rename = fs.renameSync;
+  fs.renameSync = () => {
+    throw Object.assign(new Error('held'), { code: 'EPERM' });
+  };
+  try {
+    for (let now = 200; now < 212; now++) assert.throws(() => changeJson(file, { n: 2 }, now), { code: 'EPERM' });
+  } finally {
+    fs.renameSync = rename;
+  }
+  assert.deepEqual(copies(), before);
+  assert.deepEqual(readJson(file), { n: 1 });
+  // made, it has its copy, and the oldest makes way
+  changeJson(file, { n: 2 }, 300);
+  assert.deepEqual(readJson(file), { n: 2 });
+  assert.deepEqual(readJson(`${file}.backup-telltale-300`), { n: 1 });
+  assert.deepEqual(copies(), [...before.slice(1), 'settings.json.backup-telltale-300'].sort());
+  // a file that is not there yet has nothing to copy
+  const fresh = path.join(dir, 'hooks.json');
+  changeJson(fresh, { hooks: {} }, 400);
+  assert.deepEqual(readJson(fresh), { hooks: {} });
+  assert.equal(fs.existsSync(`${fresh}.backup-telltale-400`), false);
 });
 
 test('the files kept under an earlier name are brought over once, and nothing is written over', () => {

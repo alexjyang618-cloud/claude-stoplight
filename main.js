@@ -7,7 +7,7 @@ const path = require('path');
 const os = require('os');
 const G = require('./renderer/geometry.js'); // the opened widget's shape, shared with the page
 const Pace = require('./renderer/pace.js'); // what a limit is called, and which one the lamp's ring may be set to
-const { readJson, writeFile, writeJson, backup, bringOver } = require('./lib/files');
+const { readJson, writeFile, writeJson, changeJson, bringOver } = require('./lib/files');
 const { takeOver } = require('./lib/listen');
 const sessionLib = require('./lib/sessions');
 const registry = require('./lib/registry');
@@ -1009,7 +1009,12 @@ function dropCodex(id, why) {
   const gone = sessions.get(id) || removed.get(id);
   if (!gone || !hereCodex(gone)) return;
   livenessLog(`codex: drop ${id.slice(0, 8)} (${why})`);
+  // One the user hid stays hidden. Codex has no word for "started again": a
+  // lock held once more means only that the app has opened its threads, and
+  // it is a prompt written since that brings a hidden one back (lib/dismiss.js).
+  const heldOff = removed.has(id) ? dismissed.get(id) : null;
   endSession(id);
+  if (heldOff) dismissed.set(id, heldOff);
   persistSessions();
   pushState();
 }
@@ -2096,12 +2101,11 @@ function installHooks(interactive, quiet) {
   hooksLib.install(settings, claudeKit());
   try {
     // (no backup, no change: lib/files.js)
-    if (existed) backup(CLAUDE_SETTINGS);
-    writeJson(CLAUDE_SETTINGS, settings);
+    changeJson(CLAUDE_SETTINGS, settings);
   } catch (err) {
     if (!quiet) {
       livenessLog(`hooks: not installed (${err.message})`);
-      dialog.showErrorBox(NAME, `${CLAUDE_SETTINGS} could not be changed, so it was left as it was: ${err.message}`);
+      dialog.showErrorBox(NAME, `${CLAUDE_SETTINGS} could not be changed, so it was left as it was: ${err.message}\n\nUntil it can be, Claude Code's hooks are as they were before. ${NAME} tries again by itself.`);
     }
     return false;
   }
@@ -2125,8 +2129,7 @@ function removeHooks(interactive) {
   if (!settings || !hooksLib.installed(settings)) return;
   hooksLib.remove(settings);
   try {
-    backup(CLAUDE_SETTINGS);
-    writeJson(CLAUDE_SETTINGS, settings);
+    changeJson(CLAUDE_SETTINGS, settings);
   } catch (err) {
     livenessLog(`hooks: not removed (${err.message})`);
     dialog.showErrorBox(NAME, `${CLAUDE_SETTINGS} could not be changed, so it was left as it was: ${err.message}`);
@@ -2230,8 +2233,7 @@ function installCodexHook(interactive, quiet) {
   }
   hooksLib.install(settings, codexKit());
   try {
-    if (existed) backup(CODEX_HOOKS);
-    writeJson(CODEX_HOOKS, settings);
+    changeJson(CODEX_HOOKS, settings);
   } catch (err) {
     say(`${CODEX_HOOKS} could not be changed, so it was left as it was: ${err.message}`);
     return false;
@@ -2264,8 +2266,7 @@ function removeCodexHook(interactive) {
   if (!settings || !hooksLib.installed(settings)) return;
   hooksLib.remove(settings);
   try {
-    backup(CODEX_HOOKS);
-    writeJson(CODEX_HOOKS, settings);
+    changeJson(CODEX_HOOKS, settings);
   } catch (err) {
     livenessLog(`codex: the hook is not removed (${err.message})`);
     dialog.showErrorBox(NAME, `${CODEX_HOOKS} could not be changed, so it was left as it was: ${err.message}`);
@@ -2756,6 +2757,7 @@ function switchAgent(agent) {
   if (agent === 'claude') {
     if (on) {
       hooksLib.unsettle(config, setupTried, agent);
+      setupPace.delete(agent);
       const first = hooksLib.firstSetup(config, agent, setupTried, (quiet) => installHooks(false, quiet));
       if (first.ok && config.statusLine) installStatusLine();
       syncSessions();
@@ -2769,6 +2771,7 @@ function switchAgent(agent) {
   } else {
     if (on) {
       hooksLib.unsettle(config, setupTried, agent);
+      setupPace.delete(agent);
       hooksLib.firstSetup(config, agent, setupTried, (quiet) => installCodexHook(false, quiet));
     } else removeCodexHook(false);
     followCodex();
@@ -3718,9 +3721,8 @@ async function putStatusLine() {
       livenessLog('status line: not installed, the command it would replace could not be saved');
       return;
     }
-    if (fs.existsSync(CLAUDE_SETTINGS)) backup(CLAUDE_SETTINGS);
     fresh.statusLine = again.statusLine;
-    writeJson(CLAUDE_SETTINGS, fresh);
+    changeJson(CLAUDE_SETTINGS, fresh);
     livenessLog(`status line: installed (${plan.kind})`);
   } catch (err) {
     livenessLog(`status line: install failed (${err && err.message})`);
@@ -3751,8 +3753,7 @@ function removeStatusLine() {
       return false;
     }
     if (statusline.remove(settings, wrappedStatusLine(settings.statusLine), wrapperGone(settings.statusLine))) {
-      backup(CLAUDE_SETTINGS);
-      writeJson(CLAUDE_SETTINGS, settings);
+      changeJson(CLAUDE_SETTINGS, settings);
       livenessLog('status line: removed');
     } else if (statusline.isOurs(settings.statusLine)) {
       livenessLog('status line: not removed, there is no record of the command the wrapper would put back');
@@ -4318,25 +4319,49 @@ ipcMain.handle('settings:save', (_e, s) => saveSettings(s && typeof s === 'objec
 // Done once for each (lib/hooks.js: firstSetup); after that its hooks are the
 // user's to remove and put back.
 const setupTried = new Set();
+// what could not be done, and when it may be tried again (lib/hooks.js: due)
+const setupPace = new Map();
 
 function setUpAgents() {
   // (looked up afresh: an answer kept from just before one was installed would
   // leave it another whole minute, and the README says within one)
   presence.clear();
-  const claude = agentOn('claude') && hooksLib.firstSetup(config, 'claude', setupTried, (quiet) => installHooks(false, quiet));
+  const now = Date.now();
+  // (what fails is tried again less and less often: each try reads the agent's
+  // settings and makes a copy of them)
+  const paced = (key, install) => (quiet) => {
+    const ok = install(quiet);
+    hooksLib.paced(setupPace, key, ok, now);
+    return ok;
+  };
+  const owed = (key) => hooksLib.due(setupPace, key, now);
+  const claude = agentOn('claude') && owed('claude') && hooksLib.firstSetup(config, 'claude', setupTried, paced('claude', (quiet) => installHooks(false, quiet)));
   if (claude && (claude.ok || !claude.again)) {
     if (config.statusLine && hooksInstalled()) installStatusLine();
     watchSessionsDir();
     syncSessions();
     refreshSettingsPage();
   }
-  const codex = agentOn('codex') && hooksLib.firstSetup(config, 'codex', setupTried, (quiet) => installCodexHook(false, quiet));
+  const codex = agentOn('codex') && owed('codex') && hooksLib.firstSetup(config, 'codex', setupTried, paced('codex', (quiet) => installCodexHook(false, quiet)));
   if (codex) {
     if (codex.ok) {
       tellAboutCodex();
       refreshSettingsPage();
     }
     if (!codex.again) refreshUsage('startup');
+  }
+  // Hooks that are in and not as they should be: a change (of the port, say)
+  // that could not be written when it was made. They are put right when they
+  // can be, and until then they go on calling where they did.
+  if (agentOn('claude') && config.setupDone && hooksInstalled() && !hooksComplete() && owed('claude again')) {
+    if (paced('claude again', () => installHooks(false, true))()) {
+      livenessLog('hooks: put right');
+      if (config.statusLine) installStatusLine();
+      refreshSettingsPage();
+    }
+  }
+  if (agentOn('codex') && config.codexSetupDone && codexHookInstalled() && !codexHookComplete() && owed('codex again')) {
+    if (paced('codex again', () => installCodexHook(false, true))()) refreshSettingsPage();
   }
   // (whether or not it was set up just now: Codex may be put on this computer,
   // or taken off it, while the widget runs)
@@ -4619,6 +4644,14 @@ if (!app.requestSingleInstanceLock()) {
     if (agentOn('codex') && codexHookInstalled()) {
       writeCodexScript();
       if (!codexHookComplete()) installCodexHook(false);
+    }
+    // Until 3.3 a call heard from Codex's hook was written down as a time. It
+    // is now written down as the hook it was heard from: the one that is
+    // there, if it is as it should be.
+    if (config.codexHeardAt) {
+      if (!config.codexHeard && agentOn('codex') && codexHookInstalled() && codexHookComplete()) noteCodexHeard();
+      delete config.codexHeardAt;
+      saveConfig();
     }
     followCodex();
     cleanUpAfterRename();

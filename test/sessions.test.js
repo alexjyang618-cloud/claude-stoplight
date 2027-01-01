@@ -762,6 +762,22 @@ test('a subagent in the background is still at work after a restart, however qui
   const quiet = again();
   assert.ok(S.onTime(quiet, T0 + MIN + S.AGENT_QUIET_MS, false));
   assert.deepEqual([quiet.state, quiet.turnMs, Boolean(quiet.unreadAt)], ['ready', null, true]);
+  // where Claude Code does not say whether the session is busy, one brought
+  // back is let go of after the same silence; said to be busy, it stays
+  const unsaid = again();
+  assert.equal(S.onTime(unsaid, T0 + 6 * MIN, null), null);
+  assert.ok(S.onTime(unsaid, T0 + MIN + S.AGENT_QUIET_MS, null));
+  assert.equal(unsaid.state, 'ready');
+  const busy = again();
+  assert.equal(S.onTime(busy, T0 + MIN + S.AGENT_QUIET_MS, true), null);
+  assert.equal(busy.state, 'working');
+  // (one that was heard to start in this run is not doubted for a status that says nothing)
+  const seen = play();
+  seen.at(0, 'UserPromptSubmit', { prompt: 'go' });
+  seen.at(1, 'SubagentStart', agent('a1'));
+  seen.at(2, 'Stop', running('a1'));
+  assert.equal(S.onTime(seen.s, T0 + MIN + S.AGENT_QUIET_MS, null), null);
+  assert.equal(seen.s.agents.size, 1);
   // (heard to have ended, it is)
   p.s = again();
   p.at(300, 'Stop', running());

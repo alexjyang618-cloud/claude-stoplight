@@ -253,6 +253,30 @@ test('a first setup that failed is not recorded as done, and is tried again with
   assert.deepStrictEqual(asked, [false, true, false, true]);
 });
 
+test('what keeps failing is tried again less and less often, up to once an hour', () => {
+  const pace = new Map();
+  const MIN = 60 * 1000;
+  let now = 1000;
+  const tries = [];
+  // the widget looks every minute, for six hours
+  for (let minute = 0; minute <= 360; minute += 1) {
+    now = 1000 + minute * MIN;
+    if (!hooks.due(pace, 'claude', now)) continue;
+    tries.push(minute);
+    hooks.paced(pace, 'claude', false, now);
+  }
+  assert.deepStrictEqual(tries.slice(0, 7), [0, 1, 3, 7, 15, 31, 63]);
+  assert.strictEqual(tries[8] - tries[7], 60);
+  assert.ok(tries.length < 14);
+  // another thing is not held up by it, and a success clears the wait
+  assert.strictEqual(hooks.due(pace, 'codex', now), true);
+  hooks.paced(pace, 'claude', true, now);
+  assert.strictEqual(hooks.due(pace, 'claude', now + 1), true);
+  // a clock put back is no reason to wait
+  hooks.paced(pace, 'claude', false, now);
+  assert.strictEqual(hooks.due(pace, 'claude', now - MIN), true);
+});
+
 test('once an agent has had its hooks they are not put back, until it is set up afresh', () => {
   const config = {};
   const tried = new Set();

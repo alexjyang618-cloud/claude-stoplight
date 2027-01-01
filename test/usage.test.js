@@ -512,6 +512,31 @@ test('a spend limit is a month\'s, and is kept as long', () => {
   assert.deepEqual(usage.restore(JSON.parse(JSON.stringify(usage.serialize(s))), T0 + usage.SPEND_KEEP_MS + MIN).readings, {});
 });
 
+test('a figure that has really gone down is believed once sessions at work have said nothing higher for a while', () => {
+  const HOUR = 60 * MIN;
+  const resets = (T0 + 2 * 24 * HOUR) / 1000;
+  const say = (percent) => usage.fromStatusLine({ rate_limits: { seven_day: { used_percentage: percent, resets_at: resets } } }, 0);
+  const s = usage.createState();
+  const heard = (now) => ({ now, fresh: true, activeAt: now });
+  const idle = (now) => ({ now, fresh: false, activeAt: T0 });
+  usage.applyStatusLine(s, say(96), heard(T0));
+  // a larger plan is taken: every reply says 20 from now on
+  assert.equal(usage.applyStatusLine(s, say(20), heard(T0 + MIN)), false);
+  assert.equal(usage.applyStatusLine(s, say(20), heard(T0 + 5 * MIN)), false);
+  // (a session that has sat idle goes on sending what it was told before: it settles nothing)
+  assert.equal(usage.applyStatusLine(s, say(96), idle(T0 + 6 * MIN)), false);
+  assert.equal(s.readings.weekly.percent, 96);
+  assert.equal(usage.applyStatusLine(s, say(21), heard(T0 + MIN + usage.LOWER_STANDS_MS)), true);
+  assert.deepEqual([s.readings.weekly.percent, s.readings.weekly.asOf], [21, T0 + MIN + usage.LOWER_STANDS_MS]);
+  // but one session's old figure does not stand while another at work says more
+  const t = usage.createState();
+  usage.applyStatusLine(t, say(96), heard(T0));
+  usage.applyStatusLine(t, say(65), heard(T0 + MIN));
+  usage.applyStatusLine(t, say(97), heard(T0 + 6 * MIN));
+  assert.equal(usage.applyStatusLine(t, say(65), heard(T0 + MIN + usage.LOWER_STANDS_MS)), false);
+  assert.equal(t.readings.weekly.percent, 97);
+});
+
 test('within one window a status line does not take a figure back down, however lately its session was heard from', () => {
   const HOUR = 60 * MIN;
   const resets = (T0 + 2 * HOUR) / 1000;

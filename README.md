@@ -168,7 +168,7 @@ On first launch it sets up whichever agents it finds:
 - **Claude Code**: its status hooks and its status line command go in your user-level settings (`%USERPROFILE%\.claude\settings.json`, or under `CLAUDE_CONFIG_DIR` if you have set that).
 - **Codex**: its one hook goes in `%USERPROFILE%\.codex\hooks.json` (or under `CODEX_HOME`), and a notification says that Codex will ask you to trust it.
 
-If the hooks cannot be put in at that first start (the file is not valid JSON, or another program is holding it), Telltale tries again every minute until they are in. Hooks you have removed are not put back.
+If the hooks cannot be put in at that first start (the file is not valid JSON, or another program is holding it), Telltale tries again until they are in: a minute later, then less and less often, up to once an hour. The same goes for hooks that are in but could not be brought up to date (after a change of port, say): until they can be, they go on as they were. A try that fails leaves nothing behind, not even its backup. Hooks you have removed are not put back.
 
 Before either file is changed a timestamped backup is saved next to it (the newest ten are kept). Only Telltale's own entries are ever touched: a hook of yours stays as it is, even one in the same group as one of Telltale's. The file is replaced in one step, never written in place, so nothing can find it half-written. If the backup cannot be saved, or the file cannot be replaced (another program is holding it, say), it is left as it was and Telltale says so. Sessions already running show up in the widget right away.
 

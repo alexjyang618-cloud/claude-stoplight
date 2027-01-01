@@ -67,7 +67,7 @@
 - **Removing the hooks could remove a hook of your own** that merely named Telltale's script; a status line command of your own that merely contained its route was taken for Telltale's and replaced.
 - **Your own status line could be lost** when saving the record of it failed before it was wrapped.
 - **Choosing a port that was in use disconnected the hooks**: the new port was saved and the hooks rewritten before it was known the port could be had. The old one is kept.
-- **Codex's hook was reported installed when its script could not be written**, and a first setup that failed was never tried again.
+- **Codex's hook was reported installed when its script could not be written**, and a first setup that failed was never tried again. It is now, a minute later and then less and less often; and so are hooks that could not be brought up to date when the port was changed.
 - **Settings said Codex trusted the hook because a call was once heard**, after the hook had been moved or the trust withdrawn.
 - **A port change while the status line wrapper was being tried left it posting to the old port.**
 - **A renewal run that did not finish left Claude Code running** behind the shell that was ended, and so did a Codex that did not answer.
