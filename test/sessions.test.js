@@ -708,3 +708,12 @@ test('a session is called by its folder, and one in the user\'s own folder is ca
   assert.strictEqual(S.folderLabel('', 'C:\\Users\\sam'), null);
   assert.strictEqual(S.folderLabel('C:\\Users\\sam', ''), 'sam');
 });
+
+test('a saved row that cannot be read is left out by itself, and the rest are brought back', () => {
+  const p = play();
+  p.at(0, 'UserPromptSubmit');
+  const good = S.serialize(p.s);
+  const rows = [null, 7, 'x', {}, [], ['no record'], ['nothing', null], ['nonsense', { nonsense: 1 }], [null, good], [42, good], ['', good], ['x', good]];
+  assert.deepEqual(S.restoreAll(rows, T0 + SEC).map(([id, s]) => [id, s.state]), [['x', 'working']]);
+  for (const none of [undefined, null, 'rows', { x: good }]) assert.deepEqual(S.restoreAll(none, T0), []);
+});

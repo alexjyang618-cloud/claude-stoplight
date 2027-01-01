@@ -18,6 +18,7 @@ const desk = windowsLib.open(); // the desktop's windows and processes
 const usageLib = require('./lib/usage');
 const activityLib = require('./lib/activity');
 const dismissLib = require('./lib/dismiss');
+const savedLib = require('./lib/saved');
 const statusline = require('./lib/statusline');
 const renewal = require('./lib/renew');
 const hooksLib = require('./lib/hooks');
@@ -225,11 +226,6 @@ const removed = new Map();
 
 // ---------------------------------------------------------------- config/state
 
-function clampInt(v, lo, hi, dflt) {
-  v = Math.round(Number(v));
-  return Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : dflt;
-}
-
 // (a scripted run with no settings of its own keeps off the port a widget in
 // use on the same computer would be listening on)
 const SMOKE_PORT = 47716;
@@ -237,10 +233,10 @@ const SMOKE_PORT = 47716;
 function loadConfig() {
   const saved = readJson(CONFIG_PATH);
   config = Object.assign({}, DEFAULTS, SMOKE && !saved ? { port: SMOKE_PORT } : null, saved || {});
-  config.port = clampInt(config.port, 1024, 65535, DEFAULTS.port);
-  config.sizePct = clampInt(config.sizePct, SIZE_MIN, SIZE_MAX, DEFAULTS.sizePct);
-  config.pruneHours = clampInt(config.pruneHours, 1, 168, DEFAULTS.pruneHours);
-  config.notifyAfterSec = clampInt(config.notifyAfterSec, 0, 3600, DEFAULTS.notifyAfterSec);
+  config.port = savedLib.number(config.port, 1024, 65535, DEFAULTS.port);
+  config.sizePct = savedLib.number(config.sizePct, SIZE_MIN, SIZE_MAX, DEFAULTS.sizePct);
+  config.pruneHours = savedLib.number(config.pruneHours, 1, 168, DEFAULTS.pruneHours);
+  config.notifyAfterSec = savedLib.number(config.notifyAfterSec, 0, 3600, DEFAULTS.notifyAfterSec);
   config.statusLine = config.statusLine !== false;
   config.usageRenew = config.usageRenew !== false;
   config.answer = config.answer !== false;
@@ -248,7 +244,7 @@ function loadConfig() {
   config.notifyUsage = config.notifyUsage !== false;
   config.statusLineShow = config.statusLineShow === true;
   config.hideFullscreen = config.hideFullscreen === true;
-  config.idleHours = clampInt(config.idleHours, 0, 168, DEFAULTS.idleHours);
+  config.idleHours = savedLib.number(config.idleHours, 0, 168, DEFAULTS.idleHours);
   config.pushUrl = pushLib.addressOf(config.pushUrl) ? String(config.pushUrl).trim() : '';
   config.theme = THEMES.includes(config.theme) ? config.theme : DEFAULTS.theme;
   config.shortcut = shortcutOf(config.shortcut, DEFAULTS.shortcut);
@@ -308,11 +304,8 @@ function loadSessions() {
   ended = restoreEnded(saved && saved.ended, Date.now());
   if (saved && Array.isArray(saved.sessions)) {
     const now = Date.now();
-    for (const [id, r] of saved.sessions) {
-      if (dismissed.has(id)) continue;
-      const s = sessionLib.restore(r, now);
-      if (!s || (!s.pid && now - s.lastEvent > RESTORE_UNVERIFIED_MS)) continue;
-      if (r.used === true) s.used = true;
+    for (const [id, s] of sessionLib.restoreAll(saved.sessions, now)) {
+      if (dismissed.has(id) || (!s.pid && now - s.lastEvent > RESTORE_UNVERIFIED_MS)) continue;
       sessions.set(id, s);
     }
     pruneSessions();
@@ -353,7 +346,7 @@ function flushSessions() {
   if (!persistTimer) return;
   clearTimeout(persistTimer);
   persistTimer = null;
-  const kept = [...sessions].map(([id, s]) => [id, Object.assign(sessionLib.serialize(s), { used: s.used === true })]);
+  const kept = [...sessions].map(([id, s]) => [id, sessionLib.serialize(s)]);
   try {
     writeJson(STATE_PATH, { sessions: kept, dismissed: [...dismissed], ended });
   } catch {}
@@ -2026,7 +2019,7 @@ function defaultLamp() {
 // screen's, so the widget stays where it was put.
 function migrateLamp() {
   const { x, y } = config;
-  if (typeof x !== 'number' || typeof y !== 'number') return null;
+  if (!savedLib.point({ x, y })) return null;
   const k = 0.7 * scale();
   const old = { x, y, width: Math.round(264 * k), height: Math.round(124 * k) };
   const centre = { x: old.x + old.width / 2, y: old.y + old.height / 2 };
@@ -2042,13 +2035,9 @@ function migrateLamp() {
   return lampAt(pos, c);
 }
 
-function validPoint(p) {
-  return Boolean(p && Number.isFinite(p.x) && Number.isFinite(p.y));
-}
-
 // The window's position from config; sets `corner` to match.
 function restorePosition() {
-  if (!validPoint(config.lamp)) {
+  if (!savedLib.point(config.lamp)) {
     config.lamp = migrateLamp() || defaultLamp();
     saveConfig();
   }
@@ -2290,11 +2279,11 @@ function applyTheme() {
 function applySettings(next) {
   const was = Object.assign({}, config);
   const flag = (key, dflt) => (typeof next[key] === 'boolean' ? next[key] : dflt);
-  config.port = clampInt(next.port, 1024, 65535, was.port);
-  config.sizePct = clampInt(next.sizePct, SIZE_MIN, SIZE_MAX, was.sizePct);
-  config.pruneHours = clampInt(next.pruneHours, 1, 168, was.pruneHours);
-  config.idleHours = clampInt(next.idleHours, 0, 168, was.idleHours);
-  config.notifyAfterSec = clampInt(next.notifyAfterSec, 0, 3600, was.notifyAfterSec);
+  config.port = savedLib.number(next.port, 1024, 65535, was.port);
+  config.sizePct = savedLib.number(next.sizePct, SIZE_MIN, SIZE_MAX, was.sizePct);
+  config.pruneHours = savedLib.number(next.pruneHours, 1, 168, was.pruneHours);
+  config.idleHours = savedLib.number(next.idleHours, 0, 168, was.idleHours);
+  config.notifyAfterSec = savedLib.number(next.notifyAfterSec, 0, 3600, was.notifyAfterSec);
   for (const key of ['statusLine', 'statusLineShow', 'usageRenew', 'dimIdle', 'clickThroughIdle', 'hideFullscreen', 'notify', 'notifySound', 'notifyDone', 'notifyUsage', 'answer']) {
     config[key] = flag(key, Boolean(was[key]));
   }
@@ -3771,7 +3760,7 @@ ipcMain.handle('settings:action', async (_e, name) => {
 ipcMain.on('settings:height', (_e, height) => {
   if (!settingsWin || settingsWin.isDestroyed()) return;
   const area = screen.getDisplayMatching(settingsWin.getBounds()).workArea;
-  settingsWin.setContentSize(SETTINGS_W, clampInt(height, 200, Math.max(200, area.height - 60), SETTINGS_H));
+  settingsWin.setContentSize(SETTINGS_W, savedLib.number(height, 200, Math.max(200, area.height - 60), SETTINGS_H));
   if (!settingsWin.isVisible()) {
     settingsWin.center();
     settingsWin.show();
