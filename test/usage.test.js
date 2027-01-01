@@ -497,3 +497,17 @@ test('a longer wait the service asks for is kept to, up to a day, and through a 
   assert.equal(usage.settleClock(back, T0 + 2 * MIN), false);
   assert.equal(usage.restore({ retryAt: T0 + 99 * DAY }, T0).retryAt, T0 + DAY);
 });
+
+test('a spend limit is a month\'s, and is kept as long', () => {
+  const DAY = 24 * 60 * MIN;
+  const s = usage.createState();
+  const got = usage.fromStatusLine({ rate_limits: { spend_limit: { used_percentage: 100, resets_at: (T0 + 20 * DAY) / 1000 }, seven_day: { used_percentage: 40 } } }, T0);
+  usage.applyStatusLine(s, got, { now: T0, fresh: true, activeAt: T0 });
+  const later = T0 + 19 * DAY;
+  assert.deepEqual(usage.snapshot(s, later).bars.map((b) => [b.key, b.percent]), [['spend', 100]]);
+  const back = usage.restore(JSON.parse(JSON.stringify(usage.serialize(s))), later);
+  assert.deepEqual(Object.keys(back.readings), ['spend']);
+  // but not for ever
+  assert.deepEqual(usage.snapshot(s, T0 + usage.SPEND_KEEP_MS + MIN).bars, []);
+  assert.deepEqual(usage.restore(JSON.parse(JSON.stringify(usage.serialize(s))), T0 + usage.SPEND_KEEP_MS + MIN).readings, {});
+});
