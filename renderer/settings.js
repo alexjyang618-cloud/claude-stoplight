@@ -120,13 +120,18 @@ function write(id) {
   written[id] = $(id).value = value === undefined ? '' : value;
 }
 
-function show(s) {
+// `back`: the last change could not be saved, so what it put in a field that is
+// still being used goes too (unless more has been done there since).
+function show(s, back) {
   settings = s;
   $('size').min = s.sizeMin;
   $('size').max = s.sizeMax;
+  // (it goes by fives, and a slider shows nothing between its steps: a size
+  // given in the settings file that is none of them is shown by ones)
+  if (!busy('size')) $('size').step = s.sizePct % 5 ? 1 : 5;
   for (const [id, key] of Object.entries(FIELDS)) {
     if ($(id).type === 'checkbox') $(id).checked = Boolean(s[key]);
-    else if (!busy(id)) write(id);
+    else if (!busy(id) || (back && $(id).value === String(written[id]))) write(id);
   }
   $('sizeVal').textContent = `${$('size').value}%`;
   // why a port asked for was not taken, and the field back to the one in use
@@ -134,7 +139,8 @@ function show(s) {
     $('port-said').textContent = s.portNote || '';
     if (s.portNote) write('port');
   }
-  showDial(s);
+  $('unsaved').textContent = s.saveNote || '';
+  showDial(s, back);
   for (const b of themes) {
     const on = b.value === (s.theme || 'system');
     b.setAttribute('aria-checked', on);
@@ -220,7 +226,7 @@ function save(change) {
     }
     if (mine !== changes) return;
     saving = null;
-    show(Object.assign({}, settings, s));
+    show(Object.assign({}, settings, s), Boolean(s && s.saveNote));
   })();
   saving = done;
   return done;
@@ -296,7 +302,7 @@ document.addEventListener('pointerup', () => (moving = false)); // (let go where
 // agent followed), and is drawn again only when it has changed, so that it is
 // not pulled from under a pointer that is choosing from it.
 let dialList = '';
-function showDial(s) {
+function showDial(s, back) {
   const list = s.dialChoices || [];
   const key = JSON.stringify(list);
   if (key !== dialList) {
@@ -310,7 +316,7 @@ function showDial(s) {
       })
     );
   }
-  if ($('dial') !== document.activeElement || $('dial').value === '') $('dial').value = s.dial || 'auto';
+  if (back || $('dial') !== document.activeElement || $('dial').value === '') $('dial').value = s.dial || 'auto';
 }
 $('dial').addEventListener('change', () => {
   if ($('dial').value !== settings.dial) save({ dial: $('dial').value });

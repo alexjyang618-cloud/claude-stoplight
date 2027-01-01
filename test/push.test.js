@@ -50,3 +50,14 @@ test('a token given as a password with no name is sent; a sign-in that cannot be
   assert.equal(push.addressOf('https://alex:100%@ntfy.example.com/topic'), null);
   assert.equal(push.request('https://alex:100%@ntfy.example.com/topic', { title: 't', body: 'b' }), null);
 });
+
+test('a server that passed the request on is believed only where what came back is the notification', () => {
+  const req = push.request('https://ntfy.sh/my-topic', { title: 't', body: 'b' });
+  const receipt = JSON.stringify({ id: 'x1', time: 1, event: 'message', topic: 'my-topic', title: 't', message: 'b' });
+  assert.equal(push.isReceipt(receipt, req), true);
+  // what a redirect that turned the post into a visit brings back: the server's own page
+  assert.equal(push.isReceipt('<!doctype html><title>ntfy</title>', req), false);
+  assert.equal(push.isReceipt('{"healthy":true}', req), false);
+  assert.equal(push.isReceipt(receipt.replace('my-topic', 'other'), req), false);
+  for (const not of ['', 'null', '[]', undefined]) assert.equal(push.isReceipt(not, req), false, String(not));
+});

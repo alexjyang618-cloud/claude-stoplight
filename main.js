@@ -7,8 +7,8 @@ const path = require('path');
 const os = require('os');
 const G = require('./renderer/geometry.js'); // the opened widget's shape, shared with the page
 const Pace = require('./renderer/pace.js'); // what a limit is called, and which one the lamp's ring may be set to
-const { readJson, writeFile, writeJson, changeJson, bringOver } = require('./lib/files');
-const { takeOver } = require('./lib/listen');
+const { readJson, readKept, setAside, writeFile, writeChanged, writeJson, changeJson, bringOver } = require('./lib/files');
+const { takeOver, insist } = require('./lib/listen');
 const sessionLib = require('./lib/sessions');
 const registry = require('./lib/registry');
 const contextLib = require('./lib/context');
@@ -257,9 +257,24 @@ const looked = { claude: false, codex: false };
 // use on the same computer would be listening on)
 const SMOKE_PORT = 47716;
 
+// The settings are there and could not be read, and are not copied aside yet.
+let configUnread = false;
+
 function loadConfig() {
-  const saved = readJson(CONFIG_PATH);
+  const { there, value: saved } = readKept(CONFIG_PATH);
   config = Object.assign({}, DEFAULTS, SMOKE && !saved ? { port: SMOKE_PORT } : null, saved || {});
+  if (there && !saved) {
+    // The usual ones are used instead, but this is no first start: what one
+    // does once (the hooks, "Start with Windows") the user may have undone.
+    Object.assign(config, { setupDone: true, codexSetupDone: true, autostartDone: true });
+    configUnread = true;
+    livenessLog('the settings could not be read, so the usual ones are used');
+    try {
+      keepUnread();
+    } catch (err) {
+      livenessLog(`nor could they be copied (${err.message}): nothing is saved until they can be`);
+    }
+  }
   config.port = savedLib.number(config.port, 1024, 65535, DEFAULTS.port);
   config.sizePct = savedLib.number(config.sizePct, SIZE_MIN, SIZE_MAX, DEFAULTS.sizePct);
   config.pruneHours = savedLib.number(config.pruneHours, 1, 168, DEFAULTS.pruneHours);
@@ -311,9 +326,18 @@ function agentPresent(agent) {
 const agentOn = (agent) => config[agent] !== false && agentPresent(agent);
 const agentsOn = () => AGENTS.filter(agentOn);
 
+// Nothing is written over settings that could not be read before there is a copy
+// of them, for the user to take what they want from. Throws where there is none.
+function keepUnread() {
+  const copy = setAside(CONFIG_PATH);
+  configUnread = false;
+  if (copy) livenessLog(`what was there is kept in ${copy}`);
+}
+
 // Says whether it was written, for what must not go ahead otherwise.
 function saveConfig() {
   try {
+    if (configUnread) keepUnread();
     writeJson(CONFIG_PATH, config);
     return true;
   } catch (err) {
@@ -1714,40 +1738,67 @@ function hookServer() {
   });
 }
 
-function startServer() {
-  server = hookServer();
-  server.on('error', (err) => {
-    // (a scripted run has nobody to read a dialog: it says so in the log, and ends)
-    if (err.code === 'EADDRINUSE' && SMOKE) {
-      livenessLog(`port ${config.port} is in use: the run cannot go on`);
-      console.error(`Port ${config.port} is in use, so the scripted run cannot go on. Put another in config.json in ${DATA_DIR}.`);
-      app.exit(3);
-    } else if (err.code === 'EADDRINUSE') {
-      dialog.showErrorBox(
-        NAME,
-        `Port ${config.port} is already in use, so hook events can't be received.\n` +
-          `If ${LEGACY.name}, which ${NAME} replaces, is still running, quit it from its tray icon and start ${NAME} again. ` +
-          `Otherwise pick a different port in Settings (tray menu) and the hooks will be reinstalled automatically.`
-      );
-    } else {
-      livenessLog(`server error: ${err && err.message}`);
-    }
-  });
-  server.listen(config.port, '127.0.0.1');
+// (a port that is had goes on being listened on; until then there is no server)
+const LISTEN_AGAIN_MS = 30 * 1000;
+let stopTrying = () => {};
+
+function listeningOn(next) {
+  next.on('error', (err) => livenessLog(`server error: ${err && err.message}`));
+  server = next;
 }
 
-// Move to another port, as asked in the settings. Says whether it could be had:
-// where not, the one in use goes on being listened on (lib/listen.js).
-async function takePort(port) {
+function startServer() {
+  const { port } = config;
+  const failed = (err) => {
+    // (a scripted run has nobody to read a dialog: it says so in the log, and ends)
+    if (err.code === 'EADDRINUSE' && SMOKE) {
+      livenessLog(`port ${port} is in use: the run cannot go on`);
+      console.error(`Port ${port} is in use, so the scripted run cannot go on. Put another in config.json in ${DATA_DIR}.`);
+      app.exit(3);
+      return;
+    }
+    livenessLog(`port ${port} could not be opened (${err.code || err.message}): trying again every half minute`);
+    if (SMOKE) return;
+    dialog.showErrorBox(
+      NAME,
+      (err.code === 'EADDRINUSE'
+        ? `Port ${port} is already in use, so hook events can't be received.\n` +
+          `If ${LEGACY.name}, which ${NAME} replaces, is still running, quit it from its tray icon: ${NAME} tries the port again every half minute. `
+        : `Port ${port} could not be opened (${err.code || err.message}), so hook events can't be received.\n${NAME} tries it again every half minute. `) +
+        `Otherwise pick a different port in Settings (tray menu) and the hooks will be reinstalled automatically.`
+    );
+  };
+  let late = false;
+  stopTrying = insist(hookServer, port, {
+    every: LISTEN_AGAIN_MS,
+    had: (next) => {
+      listeningOn(next);
+      if (late) livenessLog(`port ${port} is free now, and listened on`);
+    },
+    failed: (err) => {
+      late = true;
+      failed(err);
+    },
+  });
+}
+
+// Move to another port, as asked in the settings. `keep` writes the change down,
+// and says whether it could. Resolves to null once it is made, or to why it is
+// not: then the one in use goes on being listened on (lib/listen.js).
+async function takePort(port, keep) {
   const next = hookServer();
-  const err = await takeOver(server, next, port);
+  const had = server;
+  const err = await takeOver(had, next, port, keep);
   if (err) {
     livenessLog(`port ${port} could not be opened (${err.code || err.message}); still on ${config.port}`);
-    return false;
+    return err;
   }
-  next.on('error', (e) => livenessLog(`server error: ${e && e.message}`));
-  server = next;
-  return true;
+  // (one that could not be had at the start is not wanted any more, and is let
+  // go of if it was had while this one was being opened)
+  stopTrying();
+  if (server && server !== had) server.close();
+  listeningOn(next);
+  return null;
 }
 
 // ---------------------------------------------------------------- liveness
@@ -2063,7 +2114,8 @@ function watchSessionsDir() {
 const claudeKit = () => hooksLib.claude({ port: config.port, answer: config.answer });
 // (Windows' own programs are named in full in the hook's line: lib/hooks.js)
 const SYSTEM32 = process.platform === 'win32' && (process.env.SystemRoot || process.env.windir) ? path.win32.join(process.env.SystemRoot || process.env.windir, 'System32') : '';
-const codexKit = () => hooksLib.codex({ script: CODEX_SCRIPT, port: config.port, system: SYSTEM32 });
+const codexOpts = () => ({ script: CODEX_SCRIPT, port: config.port, system: SYSTEM32 });
+const codexKit = () => hooksLib.codex(codexOpts());
 
 function hooksInstalled() {
   return hooksLib.installed(readJson(CLAUDE_SETTINGS));
@@ -2160,12 +2212,7 @@ function codexHookComplete() {
 // whether the script is there as it should be.
 function writeCodexScript() {
   try {
-    const text = hooksLib.codexScript(config.port);
-    let had = null;
-    try {
-      had = fs.readFileSync(CODEX_SCRIPT, 'utf8');
-    } catch {}
-    if (had !== text) writeFile(CODEX_SCRIPT, text);
+    writeChanged(CODEX_SCRIPT, hooksLib.codexScript(config.port));
     return true;
   } catch (err) {
     livenessLog(`codex: the hook's script could not be written (${err && err.message})`);
@@ -2466,6 +2513,7 @@ let placeTimer = null;
 function replaceWindow() {
   clearTimeout(placeTimer);
   placeTimer = setTimeout(() => {
+    fitSettings();
     if (!win || win.isDestroyed()) return;
     const was = corner;
     moveWindow(restorePosition());
@@ -2510,14 +2558,18 @@ function sendConfigToWidget() {
 }
 
 // The size setting changed: the lamp stays where it is (docked edges stay
-// docked) and the window is resized around it.
+// docked) and the window is resized around it. Where the lamp belongs on a
+// display that is not there now, that is not written over with where it is
+// meanwhile: the display may come back (as in replaceWindow).
 function applyWidgetSize() {
   if (!win || win.isDestroyed()) return;
   const p = place(config.lamp, config.dock);
   corner = p.corner;
-  config.lamp = lampAt(p.pos, corner);
-  config.corner = corner;
-  saveConfig();
+  if (savedLib.onDisplay(config.lamp, screen.getAllDisplays().map((d) => d.bounds))) {
+    config.lamp = lampAt(p.pos, corner);
+    config.corner = corner;
+    saveConfig();
+  }
   moveWindow(p.pos);
 }
 
@@ -2614,6 +2666,13 @@ function createWindow() {
   win.webContents.on('render-process-gone', (_e, details) => {
     livenessLog(`the page's process is gone (${details && details.reason}); loading it again`);
     if (quitting || !win || win.isDestroyed() || (details && details.reason === 'clean-exit')) return;
+    // (the new page knows of no pointer, and is told only when it comes or
+    // goes: with nothing there to be on, one that has stayed where it was comes
+    // afresh once the page has said where the lamp is)
+    live = NOT_THERE;
+    hovered = false;
+    pointerAt = '';
+    letClicksPass();
     setTimeout(() => {
       if (win && !win.isDestroyed()) win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
     }, 1000);
@@ -2630,6 +2689,19 @@ function createWindow() {
 const SETTINGS_W = 640;
 const SETTINGS_H = 440; // until the page has said how tall it is
 
+let settingsAsked = SETTINGS_H; // how tall the page has said it is
+
+// (the page says it once: the display is looked at again when the window has
+// been moved to another, or the display itself has changed)
+function fitSettings() {
+  if (!settingsWin || settingsWin.isDestroyed()) return;
+  const bounds = settingsWin.getBounds();
+  const [width, inside] = settingsWin.getContentSize();
+  const to = windowsLib.fitTo(screen.getDisplayMatching(bounds).workArea, bounds, inside, settingsAsked);
+  if (to.height !== inside || width !== SETTINGS_W) settingsWin.setContentSize(SETTINGS_W, to.height);
+  if (to.y !== bounds.y) settingsWin.setPosition(bounds.x, to.y);
+}
+
 function openSettings() {
   if (settingsWin && !settingsWin.isDestroyed()) {
     settingsWin.show();
@@ -2637,6 +2709,7 @@ function openSettings() {
     return;
   }
   portNote = '';
+  saveNote = '';
   settingsWin = new BrowserWindow({
     parent: ownerWin,
     width: SETTINGS_W,
@@ -2667,6 +2740,9 @@ function openSettings() {
   settingsWin.setSkipTaskbar(true);
   neverZoomed(settingsWin);
   settingsWin.loadFile(path.join(__dirname, 'renderer', 'settings.html'));
+  // (gone to sign in to Codex and come back, its user looks here at once)
+  settingsWin.on('focus', offerAgents);
+  settingsWin.on('moved', fitSettings);
   settingsWin.on('closed', () => {
     settingsWin = null;
     setShortcut(); // in case it was closed while choosing one
@@ -2681,28 +2757,40 @@ function applyTheme() {
 
 // One change from the settings page at a time. A new port is listened on before
 // anything is made of it: nothing is saved, and no hook rewritten, for one that
-// cannot be had.
+// cannot be had. And nothing comes of a change before it is on disk: one that
+// could not be written would be gone at the next start, with the hooks, say,
+// left on a port nobody listens on.
 let settingsTurn = Promise.resolve();
 let portNote = ''; // why the last port asked for was not taken, for the page
+let saveNote = ''; // and that the last change could not be saved
 
 function saveSettings(next) {
   const turn = settingsTurn.then(async () => {
     const port = savedLib.number(next.port, 1024, 65535, config.port);
-    let kept = next;
-    if (port !== config.port) {
-      const had = await takePort(port);
-      portNote = had ? '' : `Port ${port} could not be opened (another program may be using it), so ${NAME} is still on ${config.port}.`;
-      if (!had) kept = Object.assign({}, next, { port: config.port });
+    let was = null; // the settings before the change, once it is kept
+    let asked = next;
+    const keep = () => Boolean((was = keepSettings(asked)));
+    if (port === config.port) keep();
+    else {
+      const err = await takePort(port, keep);
+      portNote = !err || err.code === 'NOTKEPT' ? '' : `Port ${port} could not be opened (another program may be using it), so ${NAME} is still set to ${config.port}.`;
+      if (portNote) {
+        asked = Object.assign({}, next, { port: config.port });
+        keep();
+      }
     }
-    applySettings(kept);
+    saveNote = was ? '' : 'The change could not be saved, so nothing was changed. The log says why.';
+    if (was) applySettings(asked, was);
     return settingsForPage();
   });
   settingsTurn = turn.catch(() => {});
   return turn;
 }
 
-// (a port in `next` that differs from the one set is already being listened on)
-function applySettings(next) {
+// What was asked for on the page, made fit to keep, and kept. Returns the
+// settings as they were before; or null where they could not be written, and
+// then they are still as they were.
+function keepSettings(next) {
   const was = Object.assign({}, config);
   const flag = (key, dflt) => (typeof next[key] === 'boolean' ? next[key] : dflt);
   config.port = savedLib.number(next.port, 1024, 65535, was.port);
@@ -2721,7 +2809,14 @@ function applySettings(next) {
   }
   config.shortcut = shortcutOf(next.shortcut, was.shortcut);
   for (const agent of AGENTS) if (typeof next[agent] === 'boolean') config[agent] = next[agent];
-  saveConfig();
+  if (saveConfig()) return was;
+  Object.assign(config, was);
+  return null;
+}
+
+// What comes of the settings having changed from what they `was`.
+// (a port that differs is already being listened on)
+function applySettings(next, was) {
   if (config.theme !== was.theme) applyTheme();
   if (config.shortcut !== was.shortcut) setShortcut();
   const portChanged = config.port !== was.port;
@@ -2730,7 +2825,7 @@ function applySettings(next) {
   if ((portChanged || config.answer !== was.answer) && agentOn('claude') && hooksInstalled()) installHooks(false);
   // Codex's has it in its script, so the line Codex's user agreed to stands
   if (portChanged && agentOn('codex') && codexHookInstalled()) {
-    if (!writeCodexScript()) dialog.showErrorBox(NAME, `${CODEX_SCRIPT} could not be written, so Codex's hook still calls port ${was.port}. It is written again when ${NAME} next starts.`);
+    if (!writeCodexScript()) dialog.showErrorBox(NAME, `${CODEX_SCRIPT} could not be written, so Codex's hook still calls port ${was.port}. ${NAME} tries again by itself.`);
     else if (!codexHookComplete()) installCodexHook(false);
   }
   for (const agent of AGENTS) if (config[agent] !== was[agent]) switchAgent(agent);
@@ -2788,13 +2883,22 @@ function switchAgent(agent) {
 const dialChoices = (usage) => Pace.choices({ agents: agentsOn().map((id) => ({ id, name: AGENT_NAMES[id] })), providers: usage.providers, chosen: config.dial });
 let dialChoicesGiven = '';
 
+// Which agents are on this computer and whether Codex is signed in, by which
+// the page says what can be turned on; and how that stood when it was last told.
+// (Codex keeps its sign-in in a file only when it is signed in with ChatGPT in
+// the usual way. It is only looked for here, and not read.)
+const agentsHere = () => ({ claude: agentPresent('claude'), codex: agentPresent('codex'), signedIn: agentPresent('codex') && fs.existsSync(CODEX_AUTH) });
+let agentsHereGiven = '';
+
 // What the settings page shows.
 function settingsForPage() {
   const offered = dialChoices(usageNow());
   dialChoicesGiven = JSON.stringify(offered);
+  const here = agentsHere();
+  agentsHereGiven = JSON.stringify(here);
   return {
-    // each agent: whether it is on this computer, and whether it is followed
-    agents: AGENTS.map((agent) => ({ id: agent, name: PROGRAM_NAMES[agent], present: agentPresent(agent), on: config[agent] !== false })),
+    // each agent: whether it is on this computer; and whether it is followed
+    agents: AGENTS.map((agent) => ({ id: agent, present: here[agent] })),
     claude: config.claude !== false,
     codex: config.codex !== false,
     // Codex's hook: there or not, and whether its user has agreed to it
@@ -2804,11 +2908,10 @@ function settingsForPage() {
     // the sessions that run in the cloud: shown or not
     claudeCloud: config.claudeCloud !== false,
     codexCloud: config.codexCloud === true,
-    // (Codex keeps its sign-in in a file only when it is signed in with ChatGPT in the usual way)
-    codexSignedIn: agentPresent('codex') && fs.existsSync(CODEX_AUTH),
-    name: NAME,
+    codexSignedIn: here.signedIn,
     port: config.port,
     portNote,
+    saveNote,
     sizePct: config.sizePct,
     pruneHours: config.pruneHours,
     idleHours: config.idleHours,
@@ -2851,6 +2954,12 @@ function refreshSettingsPage() {
 // away). Only then is it told: figures arrive often.
 function offerNewLimits(usage) {
   if (settingsWin && !settingsWin.isDestroyed() && JSON.stringify(dialChoices(usage)) !== dialChoicesGiven) refreshSettingsPage();
+}
+
+// The same for an agent put on this computer or taken off it while the page is
+// open, and for Codex signed in or out: nothing tells the widget of either.
+function offerAgents() {
+  if (settingsWin && !settingsWin.isDestroyed() && JSON.stringify(agentsHere()) !== agentsHereGiven) refreshSettingsPage();
 }
 
 // The buttons on the settings page. Each resolves to { note }: a sentence for
@@ -2896,9 +3005,9 @@ async function settingsAction(name) {
 
 // ---------------------------------------------------------------- going to a session
 
-// Bring a session's window to the front (lib/windows.js), and count what it
-// had to show as looked at. Says so on the panel when there is no window to be
-// found, rather than doing nothing.
+// Bring a session's window to the front (lib/windows.js), and once it is there
+// count what it had to show as looked at. Says so on the panel when there is no
+// window to be found, or Windows would not bring it, rather than doing nothing.
 const whereabouts = (s) => ({ pid: s.pid, folder: folderName(s.cwd) });
 
 function goToSession(id) {
@@ -2908,21 +3017,30 @@ function goToSession(id) {
     goToCloud(id, s);
     return;
   }
-  let found = false;
+  let at = null;
   try {
-    found = desk.focus(whereabouts(s));
+    at = desk.bring(whereabouts(s));
   } catch (err) {
     livenessLog(`window: ${err && err.message}`);
   }
-  livenessLog(`window: ${String(id).slice(0, 8)} pid=${s.pid || '?'} ${!found ? 'not found' : found === 'title' ? 'brought forward, by its title' : 'brought forward'}`);
-  if (found) {
+  const log = (how) => livenessLog(`window: ${String(id).slice(0, 8)} pid=${s.pid || '?'} ${how}`);
+  const say = (text) => {
+    if (!win || win.isDestroyed()) return;
+    if (!live.open) openPanel();
+    win.webContents.send('note', { id, text });
+  };
+  if (!at) {
+    log('not found');
+    say('Its window could not be found');
+    return;
+  }
+  windowsLib.cameForward(() => desk.reached(at.hwnd)).then((came) => {
+    log(`${came ? 'brought forward' : 'found, and did not come forward'}${at.sure ? '' : ', by its title'}`);
+    if (!came) say('Windows would not bring its window forward');
     // (one found by nothing but a folder's name in its title may be anything's:
     // what the session had to show has not been seen for sure)
-    if (found === 'sure') markSeen([id]);
-  } else if (win && !win.isDestroyed()) {
-    if (!live.open) openPanel();
-    win.webContents.send('note', { id, text: 'Its window could not be found' });
-  }
+    else if (at.sure) markSeen([id]);
+  });
 }
 
 // The shortcut: to whoever needs the user most, and pressed again, to the next.
@@ -3018,7 +3136,11 @@ async function sendToPhone(what, address = config.pushUrl) {
   const timer = setTimeout(() => ctl.abort(), PUSH_TIMEOUT_MS);
   try {
     const res = await fetch(req.url, Object.assign({ signal: ctl.signal }, req.options));
-    if (res.ok) return null;
+    if (res.ok && (!res.redirected || pushLib.isReceipt(await res.text(), req))) return null;
+    if (res.ok) {
+      livenessLog('phone: not sent (the server passed it on to another address, and it was lost on the way)');
+      return `It was passed on to ${new URL(res.url).origin} and lost on the way. Try the address there.`;
+    }
     livenessLog(`phone: the server answered ${res.status}`);
     return `The server answered ${res.status}.`;
   } catch (err) {
@@ -3564,10 +3686,11 @@ function wrapperGone(entry) {
   return Boolean(script) && !fs.existsSync(script);
 }
 
+// (Claude Code may be running them as they are written, after any reply: each is
+// there whole, before and after, and one that is right already is left alone)
 function writeWrapperFiles(original) {
-  fs.mkdirSync(DATA_DIR, { recursive: true });
   for (const file of statusline.wrapperFiles(original, config.port)) {
-    fs.writeFileSync(path.join(DATA_DIR, file.name), statusline.encode(file));
+    writeChanged(path.join(DATA_DIR, file.name), statusline.encode(file));
   }
   // the shell it found last time may not be the one it runs under now
   try {
@@ -3591,13 +3714,13 @@ function tryWrapper() {
     let done = false;
     let timer = null;
     let child = null;
-    const finish = (ok, why) => {
+    const finish = (ok, why, after) => {
       if (done) return;
       done = true;
       clearTimeout(timer);
       wrapperTrials.delete(nonce);
       livenessLog(ok ? 'status line: the wrapper works' : `status line: the wrapper was not used (${why})`);
-      resolve(ok);
+      resolve(after ? after.then(() => ok) : ok);
     };
     wrapperTrials.set(nonce, () => {
       heard = true;
@@ -3612,12 +3735,9 @@ function tryWrapper() {
       finish(false, err.message);
       return;
     }
-    timer = setTimeout(() => {
-      try {
-        child.kill();
-      } catch {}
-      finish(false, 'it did not finish in 20 s');
-    }, 20000);
+    // (the user's own command is what hangs, two processes further down, and
+    // ending the wrapper alone would leave it there: lib/renew.js)
+    timer = setTimeout(() => finish(false, 'it did not finish in 20 s', renewal.endTree(child)), 20000);
     child.stdout.on('data', (chunk) => {
       printed += chunk.length;
     });
@@ -3786,7 +3906,8 @@ let hovered = false;
 // beside it shows the usage, and the rectangles to hit-test, in window px; and
 // while a plate stands taller than the panel, the corner between the two (a
 // triangle: geometry.js, bridge)
-let live = { open: false, pinned: false, usage: false, rects: [], bridge: null };
+const NOT_THERE = { open: false, pinned: false, usage: false, rects: [], bridge: null };
+let live = NOT_THERE;
 let hoverPaused = false; // a scripted run moves the pointer itself
 let pointerAt = '';
 const HOVER_IDLE_MS = 120; // watching for the cursor to arrive
@@ -4221,15 +4342,33 @@ function buildMenu() {
   ]);
 }
 
+let openedOver = 0; // the window that had the keyboard when the panel took it
+
 // Opens the panel and leaves it open, with the keyboard on it, until the user
 // presses Esc or goes elsewhere; asked again, it closes. The way in for the
 // keyboard, and for a widget set to let clicks through.
 function openPanel() {
   if (!win || win.isDestroyed()) return;
+  try {
+    if (!win.isFocused()) openedOver = desk.front();
+  } catch {}
   hiddenForFullscreen = false; // asked for, it is shown whatever is in front
   win.show();
   win.focus();
   win.webContents.send('toggle');
+  // Clicked to shut a panel that was open, the tray icon has taken the keyboard
+  // off it, and so shut it, by the time of the click: the page then has nothing
+  // to report, and nothing to do with the keyboard it has just been given. (It
+  // is asked something first, to know that it has heard.)
+  setTimeout(() => {
+    if (!win || win.isDestroyed()) return;
+    win.webContents
+      .executeJavaScript('0')
+      .then(() => {
+        if (!live.open) giveKeyboardBack();
+      })
+      .catch(() => {});
+  }, 200);
 }
 
 function createTray() {
@@ -4246,6 +4385,7 @@ ipcMain.on('widget:live', (_e, region) => {
   // (the plate with the activity figures on it: the usage, or the day's work)
   const usage = Boolean(r.open && r.usage);
   const wasOpen = live.open;
+  const wasPinned = live.pinned;
   live = {
     open: Boolean(r.open),
     pinned: Boolean(r.open && r.pinned),
@@ -4254,6 +4394,9 @@ ipcMain.on('widget:live', (_e, region) => {
     bridge: r.open && Array.isArray(r.bridge) && r.bridge.length === 3 && r.bridge.every((q) => q && Number.isFinite(q.x) && Number.isFinite(q.y)) ? r.bridge.map((q) => ({ x: q.x, y: q.y })) : null,
   };
   if (live.open !== wasOpen) letClicksPass();
+  // A panel opened for the keyboard has been shut from it (Esc, or the shortcut
+  // again): what is typed next is for the window it was opened over.
+  if (wasPinned && !live.open) giveKeyboardBack();
   // The panel has opened, however it was opened: what it shows is worth
   // bringing up to date. (Both are spaced out by those who do them.)
   if (live.open && !wasOpen) {
@@ -4262,6 +4405,15 @@ ipcMain.on('widget:live', (_e, region) => {
     refreshActivity('open');
   }
 });
+function giveKeyboardBack() {
+  const to = openedOver;
+  openedOver = 0;
+  try {
+    if (win && !win.isDestroyed()) desk.giveBack(win.getNativeWindowHandle(), to);
+  } catch (err) {
+    livenessLog(`window: ${err && err.message}`);
+  }
+}
 // finished turns the user has had in front of them for a moment
 ipcMain.on('widget:seen', (_e, ids) => markSeen(Array.isArray(ids) ? ids : []));
 function markSeen(ids) {
@@ -4299,8 +4451,8 @@ ipcMain.handle('settings:action', async (_e, name) => {
 // allows, and then the page scrolls.
 ipcMain.on('settings:height', (_e, height) => {
   if (!settingsWin || settingsWin.isDestroyed()) return;
-  const area = screen.getDisplayMatching(settingsWin.getBounds()).workArea;
-  settingsWin.setContentSize(SETTINGS_W, savedLib.number(height, 200, Math.max(200, area.height - 60), SETTINGS_H));
+  settingsAsked = savedLib.number(height, 200, 10000, SETTINGS_H);
+  fitSettings();
   if (!settingsWin.isVisible()) {
     settingsWin.center();
     settingsWin.show();
@@ -4352,21 +4504,28 @@ function setUpAgents() {
   }
   // Hooks that are in and not as they should be: a change (of the port, say)
   // that could not be written when it was made. They are put right when they
-  // can be, and until then they go on calling where they did.
-  if (agentOn('claude') && config.setupDone && hooksInstalled() && !hooksComplete() && owed('claude again')) {
-    if (paced('claude again', () => installHooks(false, true))()) {
+  // can be, and until then they go on calling where they did. (Each file is
+  // read once, and only when there is a try to be made.)
+  if (agentOn('claude') && config.setupDone && owed('claude again')) {
+    const settings = readJson(CLAUDE_SETTINGS);
+    if (hooksLib.installed(settings) && !hooksLib.complete(settings, claudeKit()) && paced('claude again', () => installHooks(false, true))()) {
       livenessLog('hooks: put right');
       if (config.statusLine) installStatusLine();
       refreshSettingsPage();
     }
   }
-  if (agentOn('codex') && config.codexSetupDone && codexHookInstalled() && !codexHookComplete() && owed('codex again')) {
-    if (paced('codex again', () => installCodexHook(false, true))()) refreshSettingsPage();
+  if (agentOn('codex') && config.codexSetupDone && owed('codex again')) {
+    const amiss = hooksLib.codexAmiss(readJson(CODEX_HOOKS), codexOpts(), readText(CODEX_SCRIPT));
+    if (amiss && paced('codex again', () => (amiss === 'hook' ? installCodexHook(false, setupPace.has('codex again')) : writeCodexScript()))()) {
+      livenessLog('codex: the hook is put right');
+      refreshSettingsPage();
+    }
   }
   // (whether or not it was set up just now: Codex may be put on this computer,
   // or taken off it, while the widget runs)
   followCodex();
   followCloud();
+  offerAgents();
 }
 
 // Codex will not run the hook until its user has agreed to it, and nothing on
@@ -4641,10 +4800,6 @@ if (!app.requestSingleInstanceLock()) {
       if (config.statusLine && hooksInstalled()) installStatusLine();
       else if (!config.statusLine && statusLineInstalled()) removeStatusLine();
     }
-    if (agentOn('codex') && codexHookInstalled()) {
-      writeCodexScript();
-      if (!codexHookComplete()) installCodexHook(false);
-    }
     // Until 3.3 a call heard from Codex's hook was written down as a time. It
     // is now written down as the hook it was heard from: the one that is
     // there, if it is as it should be.
@@ -4653,7 +4808,6 @@ if (!app.requestSingleInstanceLock()) {
       delete config.codexHeardAt;
       saveConfig();
     }
-    followCodex();
     cleanUpAfterRename();
     if (app.isPackaged && !config.autostartDone && !SMOKE) {
       setAutostart(true);

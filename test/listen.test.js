@@ -1,7 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const http = require('http');
-const { listen, takeOver } = require('../lib/listen');
+const { listen, takeOver, insist } = require('../lib/listen');
 
 const server = () => http.createServer((_req, res) => res.end('here'));
 
@@ -34,6 +34,74 @@ test('a port that another program has leaves the old one listening, and says why
   assert.equal(await answers(old), true);
   other.close();
   old.close();
+});
+
+test('a port another program has is tried again until it is had, and that is said once', async () => {
+  const other = server();
+  await listen(other, 0);
+  const { port } = other.address();
+  const made = [];
+  const failed = [];
+  const make = () => {
+    made.push(server());
+    return made.at(-1);
+  };
+  const had = await new Promise((resolve) => {
+    insist(make, port, {
+      every: 20,
+      had: resolve,
+      failed: (err) => {
+        failed.push(err.code);
+        setTimeout(() => other.close(), 50);
+      },
+    });
+  });
+  assert.equal(await answers(had), true);
+  assert.equal(had.address().port, port);
+  assert.deepEqual(failed, ['EADDRINUSE']);
+  assert.ok(made.length > 2, String(made.length));
+  had.close();
+});
+
+test('one no longer wanted is not tried again, and is given back if it was had just then', async () => {
+  const other = server();
+  await listen(other, 0);
+  let tries = 0;
+  const stop = insist(() => (tries++, server()), other.address().port, { every: 10, had: () => assert.fail('had'), failed: () => stop() });
+  await new Promise((resolve) => setTimeout(resolve, 60));
+  assert.equal(tries, 1);
+  const late = server();
+  insist(() => late, 0, { every: 10, had: () => assert.fail('had'), failed: () => {} })();
+  await new Promise((resolve) => setTimeout(resolve, 60));
+  assert.equal(late.listening, false);
+  other.close();
+});
+
+test('a port that is had and cannot be kept is given back, and the old one goes on', async () => {
+  const old = server();
+  const next = server();
+  await listen(old, 0);
+  let asked = 0;
+  const err = await takeOver(old, next, 0, () => {
+    asked += 1;
+    // it is asked with both of them listening
+    assert.equal(old.listening && next.listening, true);
+    return false;
+  });
+  assert.equal(err.code, 'NOTKEPT');
+  assert.equal(asked, 1);
+  assert.equal(next.listening, false);
+  assert.equal(await answers(old), true);
+  // and one that is not had is not asked about
+  const other = server();
+  await listen(other, 0);
+  assert.equal((await takeOver(old, server(), other.address().port, () => assert.fail('asked'))).code, 'EADDRINUSE');
+  // kept, it is as without the question
+  const third = server();
+  assert.equal(await takeOver(old, third, 0, () => true), null);
+  assert.equal(old.listening, false);
+  other.close();
+  third.close();
 });
 
 test('one that never got its own port to begin with can still take another', async () => {
