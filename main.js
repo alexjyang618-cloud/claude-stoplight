@@ -7,7 +7,7 @@ const path = require('path');
 const os = require('os');
 const G = require('./renderer/geometry.js'); // the opened widget's shape, shared with the page
 const Pace = require('./renderer/pace.js'); // what a limit is called, and which one the lamp's ring may be set to
-const { readJson, writeJson, bringOver } = require('./lib/files');
+const { readJson, writeFile, writeJson, backup, bringOver } = require('./lib/files');
 const sessionLib = require('./lib/sessions');
 const registry = require('./lib/registry');
 const contextLib = require('./lib/context');
@@ -289,7 +289,9 @@ const agentsOn = () => AGENTS.filter(agentOn);
 function saveConfig() {
   try {
     writeJson(CONFIG_PATH, config);
-  } catch {}
+  } catch (err) {
+    livenessLog(`the settings could not be saved (${err.message})`);
+  }
 }
 
 // design units (see renderer/geometry.js) to screen px
@@ -1696,28 +1698,6 @@ function hooksComplete() {
   return hooksLib.complete(readJson(CLAUDE_SETTINGS), claudeKit());
 }
 
-// a timestamped copy beside a file of someone else's, before each change we
-// make to it; the newest few are kept
-const BACKUPS_KEPT = 10;
-function backup(file) {
-  const dir = path.dirname(file);
-  // (the second is what they were called before the widget took its present name)
-  const tags = [`${path.basename(file)}.backup-${SLUG}-`, `${path.basename(file)}.backup-stoplight-`];
-  const stamp = (name) => {
-    const tag = tags.find((t) => name.startsWith(t));
-    return tag && /^\d+$/.test(name.slice(tag.length)) ? Number(name.slice(tag.length)) : null;
-  };
-  try {
-    fs.copyFileSync(file, `${file}.backup-${SLUG}-${Date.now()}`);
-    const old = fs
-      .readdirSync(dir)
-      .filter((name) => stamp(name) !== null)
-      .sort((a, b) => stamp(b) - stamp(a))
-      .slice(BACKUPS_KEPT);
-    for (const name of old) fs.unlinkSync(path.join(dir, name));
-  } catch {}
-}
-
 function installHooks(interactive) {
   let settings = {};
   if (fs.existsSync(CLAUDE_SETTINGS)) {
@@ -1730,14 +1710,17 @@ function installHooks(interactive) {
       );
       return false;
     }
-    backup(CLAUDE_SETTINGS);
   }
+  const existed = fs.existsSync(CLAUDE_SETTINGS);
   // (only what is ours is replaced: lib/hooks.js)
   hooksLib.install(settings, claudeKit());
   try {
+    // (no backup, no change: lib/files.js)
+    if (existed) backup(CLAUDE_SETTINGS);
     writeJson(CLAUDE_SETTINGS, settings);
   } catch (err) {
-    dialog.showErrorBox(NAME, `Could not write ${CLAUDE_SETTINGS}: ${err.message}`);
+    livenessLog(`hooks: not installed (${err.message})`);
+    dialog.showErrorBox(NAME, `${CLAUDE_SETTINGS} could not be changed, so it was left as it was: ${err.message}`);
     return false;
   }
   if (interactive) {
@@ -1756,12 +1739,13 @@ function installHooks(interactive) {
 function removeHooks(interactive) {
   const settings = readJson(CLAUDE_SETTINGS);
   if (!settings || !hooksLib.installed(settings)) return;
-  backup(CLAUDE_SETTINGS);
   hooksLib.remove(settings);
   try {
+    backup(CLAUDE_SETTINGS);
     writeJson(CLAUDE_SETTINGS, settings);
   } catch (err) {
-    dialog.showErrorBox(NAME, `Could not write ${CLAUDE_SETTINGS}: ${err.message}`);
+    livenessLog(`hooks: not removed (${err.message})`);
+    dialog.showErrorBox(NAME, `${CLAUDE_SETTINGS} could not be changed, so it was left as it was: ${err.message}`);
     return;
   }
   if (interactive) {
@@ -1843,14 +1827,15 @@ function installCodexHook(interactive) {
       config.codexHeardAt = 0;
       saveConfig();
     }
-    backup(CODEX_HOOKS);
   }
+  const existed = fs.existsSync(CODEX_HOOKS);
   writeCodexScript();
   hooksLib.install(settings, codexKit());
   try {
+    if (existed) backup(CODEX_HOOKS);
     writeJson(CODEX_HOOKS, settings);
   } catch (err) {
-    say(`Could not write ${CODEX_HOOKS}: ${err.message}`);
+    say(`${CODEX_HOOKS} could not be changed, so it was left as it was: ${err.message}`);
     return false;
   }
   livenessLog('codex: the hook is installed');
@@ -1871,12 +1856,13 @@ function installCodexHook(interactive) {
 function removeCodexHook(interactive) {
   const settings = readJson(CODEX_HOOKS);
   if (!settings || !hooksLib.installed(settings)) return;
-  backup(CODEX_HOOKS);
   hooksLib.remove(settings);
   try {
+    backup(CODEX_HOOKS);
     writeJson(CODEX_HOOKS, settings);
   } catch (err) {
-    if (interactive) dialog.showErrorBox(NAME, `Could not write ${CODEX_HOOKS}: ${err.message}`);
+    livenessLog(`codex: the hook is not removed (${err.message})`);
+    dialog.showErrorBox(NAME, `${CODEX_HOOKS} could not be changed, so it was left as it was: ${err.message}`);
     return;
   }
   try {
