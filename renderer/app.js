@@ -1637,7 +1637,10 @@ function endSplit() {
 const REACTIONS = { done: 'ping', flinch: 'flinch' };
 
 function oneShot(cls) {
-  if (!expanded) return;
+  // (Where nothing may move there is nothing to mark it with; and the class,
+  // with no animation to end and take it off, would stay on and play it
+  // whenever motion was next allowed, on a lamp long since shut.)
+  if (!expanded || stillness.matches) return;
   lampEl.classList.remove('ping', 'flinch');
   void lampEl.offsetWidth; // restart the animation if it is already running
   lampEl.classList.add(cls);
@@ -1672,8 +1675,13 @@ function setBlink(on) {
   root.classList.remove('blink');
 }
 const stillness = window.matchMedia('(prefers-reduced-motion: reduce)');
-// (asked for while a light is blinking, it stops at once)
-stillness.addEventListener('change', () => render());
+// (asked for while a light is blinking, it stops at once; and so does a ring
+// going out from the lamp, or its lights' start, which is then over: it has no
+// end to take its class off, and is not to begin again when motion is allowed)
+stillness.addEventListener('change', () => {
+  lampEl.classList.remove('ping', 'flinch');
+  render();
+});
 
 // ----------------------------------------------------------------- the timer
 
