@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { readJson, writeJson, bringOver } = require('../lib/files');
+const { readJson, writeJson, bringOver, backup } = require('../lib/files');
 
 const scratch = () => fs.mkdtempSync(path.join(os.tmpdir(), 'telltale-files-'));
 
@@ -46,6 +46,80 @@ test('what cannot be read is null: missing, damaged; a byte-order mark is not da
   assert.equal(readJson(path.join(dir, 'bad.json')), null);
   fs.writeFileSync(path.join(dir, 'bom.json'), '\uFEFF{"a":1}');
   assert.deepEqual(readJson(path.join(dir, 'bom.json')), { a: 1 });
+});
+
+// fs.renameSync standing in for a file another program is holding
+function held(times, run) {
+  const rename = fs.renameSync;
+  let tries = 0;
+  fs.renameSync = (from, to) => {
+    tries += 1;
+    if (tries <= times) throw Object.assign(new Error('held'), { code: 'EPERM' });
+    return rename(from, to);
+  };
+  try {
+    run();
+  } finally {
+    fs.renameSync = rename;
+  }
+  return tries;
+}
+
+test('a file held for a moment is written once it is let go', () => {
+  const dir = scratch();
+  const file = path.join(dir, 'settings.json');
+  writeJson(file, { n: 1 });
+  assert.equal(held(2, () => writeJson(file, { n: 2 })), 3);
+  assert.deepEqual(readJson(file), { n: 2 });
+});
+
+test('one that goes on being held is left as it was, and the caller is told', () => {
+  const dir = scratch();
+  const file = path.join(dir, 'settings.json');
+  writeJson(file, { n: 1 });
+  const before = fs.readFileSync(file, 'utf8');
+  assert.equal(held(Infinity, () => assert.throws(() => writeJson(file, { n: 2 }), { code: 'EPERM' })), 6);
+  assert.equal(fs.readFileSync(file, 'utf8'), before);
+  assert.deepEqual(fs.readdirSync(dir), ['settings.json']);
+});
+
+test("a copy of someone else's file is kept beside it before a change, and only the newest ten", () => {
+  const dir = scratch();
+  const file = path.join(dir, 'settings.json');
+  writeJson(file, { n: 1 });
+  // (one from when the widget had another name counts among them)
+  fs.writeFileSync(`${file}.backup-stoplight-5`, 'old');
+  fs.writeFileSync(`${file}.backup-mine`, 'not ours');
+  for (let now = 100; now < 111; now++) backup(file, now);
+  const names = fs.readdirSync(dir).filter((n) => n.includes('.backup-')).sort();
+  assert.deepEqual(names, [...Array.from({ length: 10 }, (_, i) => `settings.json.backup-telltale-${101 + i}`), 'settings.json.backup-mine'].sort());
+  assert.deepEqual(readJson(`${file}.backup-telltale-110`), { n: 1 });
+});
+
+test('a copy that cannot be made is not passed over: the file is not to be changed without one', () => {
+  const dir = scratch();
+  const file = path.join(dir, 'settings.json');
+  writeJson(file, { n: 1 });
+  const copy = fs.copyFileSync;
+  fs.copyFileSync = () => {
+    throw Object.assign(new Error('no room'), { code: 'ENOSPC' });
+  };
+  try {
+    assert.throws(() => backup(file), { code: 'ENOSPC' });
+  } finally {
+    fs.copyFileSync = copy;
+  }
+  // clearing old ones away is no such matter
+  const unlink = fs.unlinkSync;
+  fs.unlinkSync = () => {
+    throw Object.assign(new Error('held'), { code: 'EBUSY' });
+  };
+  try {
+    for (let now = 100; now < 112; now++) backup(file, now);
+  } finally {
+    fs.unlinkSync = unlink;
+  }
+  assert.ok(fs.existsSync(`${file}.backup-telltale-111`));
 });
 
 test('the files kept under an earlier name are brought over once, and nothing is written over', () => {

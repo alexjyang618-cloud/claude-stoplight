@@ -1,5 +1,8 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
 const W = require('../lib/windows');
 const { openConsole } = require('../lib/console-window');
 
@@ -71,6 +74,19 @@ test('the folder in a title is the last resort, and never ours or one that is no
   assert.equal(W.choose({ pid: 50, folder: 'none' }, p, wins, SELF), null);
 });
 
+test("a window found by its title alone is said to be a guess, one found by the session's process is not", () => {
+  const p = procs([[50, 40, 'claude.exe'], [40, 20, 'cmd.exe'], [20, 1, 'explorer.exe']]);
+  const browser = win(70, 'client - Browser');
+  assert.deepEqual(W.locate({ pid: null, folder: 'client' }, p, [browser], SELF), { hwnd: browser.hwnd, sure: false });
+  assert.deepEqual(W.locate({ pid: 50, folder: 'client' }, p, [browser], SELF), { hwnd: browser.hwnd, sure: false });
+  const own = win(40, 'cmd', { cls: 'ConsoleWindowClass' });
+  assert.deepEqual(W.locate({ pid: 50, folder: 'client' }, p, [browser, own], SELF), { hwnd: own.hwnd, sure: true });
+  const host = win(40, 'anything');
+  assert.deepEqual(W.locate({ pid: 50, folder: 'client' }, p, [browser, host], SELF), { hwnd: host.hwnd, sure: true });
+  assert.deepEqual(W.locate({ pid: 50, folder: 'client' }, p, [browser], SELF, browser.hwnd), { hwnd: browser.hwnd, sure: true });
+  assert.equal(W.locate({ pid: 50, folder: 'none' }, p, [browser], SELF), null);
+});
+
 test('elsewhere than on Windows it finds nothing, and says so', () => {
   const none = W.open('linux', 'x64');
   assert.equal(none.available, false);
@@ -85,7 +101,20 @@ test('on Windows, a real console window is found from the process in it', { skip
   assert.ok(all.has(process.pid), 'this process is in the list');
   assert.match(all.get(process.pid).name, /^node/);
   const title = `telltale-test-${process.pid}`;
-  const console = await openConsole(title);
+  // a temporary folder of its own, to see that nothing is left behind in it
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'telltale-windows-'));
+  const had = { TEMP: process.env.TEMP, TMP: process.env.TMP };
+  Object.assign(process.env, { TEMP: temp, TMP: temp });
+  let console;
+  try {
+    console = await openConsole(title);
+    assert.deepEqual(fs.readdirSync(temp).filter((name) => name.startsWith('telltale-console-')), []);
+  } finally {
+    Object.assign(process.env, had);
+    try {
+      fs.rmSync(temp, { recursive: true, force: true });
+    } catch {} // (the console may have something of its own open in it)
+  }
   try {
     const list = desk.processes();
     assert.ok(list.has(console.pid), 'the program in it is in the list');
@@ -102,7 +131,7 @@ test('on Windows, a real console window is found from the process in it', { skip
     };
     assert.ok(found, `its window is found: ${near()}`);
     assert.ok(found.title.includes(title), `${found.title}: ${near()}`);
-    assert.equal(desk.focus({ pid: console.pid }), true);
+    assert.equal(desk.focus({ pid: console.pid }), 'sure');
   } finally {
     console.close();
   }
@@ -126,4 +155,12 @@ test('a full-screen window covers its display exactly; the desktop, our own and 
   assert.equal(W.isFullscreen(front({ visible: false }), 9), false);
   assert.equal(W.isFullscreen(null, 9), false);
   assert.equal(W.isFullscreen(front({ rect: { left: 0, top: 0, right: 0, bottom: 0 }, display: { left: 0, top: 0, right: 0, bottom: 0 } }), 9), false);
+});
+
+test('a panel opened only by the pointer resting on it does not keep the widget over a full-screen app', () => {
+  assert.equal(W.mayHide({ needed: false, menu: false, pinned: false }), true);
+  // what does: an agent waiting on the user, a menu up, a panel they opened themselves
+  assert.equal(W.mayHide({ needed: true, menu: false, pinned: false }), false);
+  assert.equal(W.mayHide({ needed: false, menu: true, pinned: false }), false);
+  assert.equal(W.mayHide({ needed: false, menu: false, pinned: true }), false);
 });

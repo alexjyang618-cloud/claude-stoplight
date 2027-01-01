@@ -7,7 +7,8 @@ const path = require('path');
 const os = require('os');
 const G = require('./renderer/geometry.js'); // the opened widget's shape, shared with the page
 const Pace = require('./renderer/pace.js'); // what a limit is called, and which one the lamp's ring may be set to
-const { readJson, writeJson, bringOver } = require('./lib/files');
+const { readJson, writeFile, writeJson, backup, bringOver } = require('./lib/files');
+const { takeOver } = require('./lib/listen');
 const sessionLib = require('./lib/sessions');
 const registry = require('./lib/registry');
 const contextLib = require('./lib/context');
@@ -289,7 +290,9 @@ const agentsOn = () => AGENTS.filter(agentOn);
 function saveConfig() {
   try {
     writeJson(CONFIG_PATH, config);
-  } catch {}
+  } catch (err) {
+    livenessLog(`the settings could not be saved (${err.message})`);
+  }
 }
 
 // design units (see renderer/geometry.js) to screen px
@@ -1038,12 +1041,7 @@ async function codexHook(event, payload, res) {
   try {
     const id = payload && typeof payload.session_id === 'string' ? payload.session_id.toLowerCase() : null;
     if (event !== 'PermissionRequest' || !id || !agentOn('codex')) return nothing();
-    // (it has run, so its user has agreed to it: lib/codex-trust.js cannot always tell)
-    if (!config.codexHeardAt) {
-      config.codexHeardAt = Date.now();
-      saveConfig();
-      refreshSettingsPage();
-    }
+    noteCodexHeard();
     const thread = typeof payload.agent_id === 'string' && payload.agent_id ? payload.agent_id.toLowerCase() : id;
     if (thread === id) codexWatch.know(id, payload.transcript_path);
     let t = codexWatch.thread(thread);
@@ -1290,8 +1288,9 @@ function salvagePayload(text) {
   return payload;
 }
 
-function startServer() {
-  server = http.createServer((req, res) => {
+// what hears the hooks, not yet listening
+function hookServer() {
+  return http.createServer((req, res) => {
     const url = req.url || '';
     // What was registered under the widget's old name is still heard: a session
     // that started before the hooks were rewritten goes on posting there.
@@ -1372,6 +1371,10 @@ function startServer() {
     });
     req.on('error', () => {});
   });
+}
+
+function startServer() {
+  server = hookServer();
   server.on('error', (err) => {
     // (a scripted run has nobody to read a dialog: it says so in the log, and ends)
     if (err.code === 'EADDRINUSE' && SMOKE) {
@@ -1392,11 +1395,18 @@ function startServer() {
   server.listen(config.port, '127.0.0.1');
 }
 
-function restartServer() {
-  try {
-    if (server) server.close();
-  } catch {}
-  startServer();
+// Move to another port, as asked in the settings. Says whether it could be had:
+// where not, the one in use goes on being listened on (lib/listen.js).
+async function takePort(port) {
+  const next = hookServer();
+  const err = await takeOver(server, next, port);
+  if (err) {
+    livenessLog(`port ${port} could not be opened (${err.code || err.message}); still on ${config.port}`);
+    return false;
+  }
+  next.on('error', (e) => livenessLog(`server error: ${e && e.message}`));
+  server = next;
+  return true;
 }
 
 // ---------------------------------------------------------------- liveness
@@ -1697,50 +1707,38 @@ function hooksComplete() {
   return hooksLib.complete(readJson(CLAUDE_SETTINGS), claudeKit());
 }
 
-// a timestamped copy beside a file of someone else's, before each change we
-// make to it; the newest few are kept
-const BACKUPS_KEPT = 10;
-function backup(file) {
-  const dir = path.dirname(file);
-  // (the second is what they were called before the widget took its present name)
-  const tags = [`${path.basename(file)}.backup-${SLUG}-`, `${path.basename(file)}.backup-stoplight-`];
-  const stamp = (name) => {
-    const tag = tags.find((t) => name.startsWith(t));
-    return tag && /^\d+$/.test(name.slice(tag.length)) ? Number(name.slice(tag.length)) : null;
-  };
-  try {
-    fs.copyFileSync(file, `${file}.backup-${SLUG}-${Date.now()}`);
-    const old = fs
-      .readdirSync(dir)
-      .filter((name) => stamp(name) !== null)
-      .sort((a, b) => stamp(b) - stamp(a))
-      .slice(BACKUPS_KEPT);
-    for (const name of old) fs.unlinkSync(path.join(dir, name));
-  } catch {}
-}
-
-function installHooks(interactive) {
+// (`quiet`: a try that has been made before, and failed, and been told of)
+function installHooks(interactive, quiet) {
   let settings = {};
   if (fs.existsSync(CLAUDE_SETTINGS)) {
     settings = readJson(CLAUDE_SETTINGS);
     if (settings === null || typeof settings !== 'object' || Array.isArray(settings)) {
-      dialog.showErrorBox(
-        NAME,
-        `${CLAUDE_SETTINGS} could not be parsed as JSON, so hooks were NOT installed. ` +
-          `Fix the file and use "Install Claude Code hooks" in the tray menu.`
-      );
+      if (!quiet) {
+        dialog.showErrorBox(
+          NAME,
+          `${CLAUDE_SETTINGS} could not be parsed as JSON, so hooks were NOT installed. ` +
+            `Fix the file and use "Install Claude Code hooks" in the tray menu.`
+        );
+      }
       return false;
     }
-    backup(CLAUDE_SETTINGS);
   }
+  const existed = fs.existsSync(CLAUDE_SETTINGS);
   // (only what is ours is replaced: lib/hooks.js)
   hooksLib.install(settings, claudeKit());
   try {
+    // (no backup, no change: lib/files.js)
+    if (existed) backup(CLAUDE_SETTINGS);
     writeJson(CLAUDE_SETTINGS, settings);
   } catch (err) {
-    dialog.showErrorBox(NAME, `Could not write ${CLAUDE_SETTINGS}: ${err.message}`);
+    if (!quiet) {
+      livenessLog(`hooks: not installed (${err.message})`);
+      dialog.showErrorBox(NAME, `${CLAUDE_SETTINGS} could not be changed, so it was left as it was: ${err.message}`);
+    }
     return false;
   }
+  hooksLib.settle(config, 'claude');
+  saveConfig();
   if (interactive) {
     dialog.showMessageBox({
       type: 'info',
@@ -1757,14 +1755,17 @@ function installHooks(interactive) {
 function removeHooks(interactive) {
   const settings = readJson(CLAUDE_SETTINGS);
   if (!settings || !hooksLib.installed(settings)) return;
-  backup(CLAUDE_SETTINGS);
   hooksLib.remove(settings);
   try {
+    backup(CLAUDE_SETTINGS);
     writeJson(CLAUDE_SETTINGS, settings);
   } catch (err) {
-    dialog.showErrorBox(NAME, `Could not write ${CLAUDE_SETTINGS}: ${err.message}`);
+    livenessLog(`hooks: not removed (${err.message})`);
+    dialog.showErrorBox(NAME, `${CLAUDE_SETTINGS} could not be changed, so it was left as it was: ${err.message}`);
     return;
   }
+  hooksLib.settle(config, 'claude');
+  saveConfig();
   if (interactive) {
     dialog.showMessageBox({
       type: 'info',
@@ -1787,7 +1788,8 @@ function codexHookComplete() {
 
 // The script the hook runs. It has the port in it, which the hook's own line
 // has not, so it is written afresh at every start and whenever the port
-// changes; the line in Codex's file stays as its user agreed to it.
+// changes; the line in Codex's file stays as its user agreed to it. Says
+// whether the script is there as it should be.
 function writeCodexScript() {
   try {
     const text = hooksLib.codexScript(config.port);
@@ -1795,11 +1797,11 @@ function writeCodexScript() {
     try {
       had = fs.readFileSync(CODEX_SCRIPT, 'utf8');
     } catch {}
-    if (had === text) return;
-    fs.mkdirSync(DATA_DIR, { recursive: true });
-    fs.writeFileSync(CODEX_SCRIPT, text);
+    if (had !== text) writeFile(CODEX_SCRIPT, text);
+    return true;
   } catch (err) {
     livenessLog(`codex: the hook's script could not be written (${err && err.message})`);
+    return false;
   }
 }
 
@@ -1811,6 +1813,16 @@ const readText = (file) => {
   }
 };
 
+// A call from the hook has come in: it has run, so its user has agreed to it,
+// which lib/codex-trust.js cannot always tell from the config.
+function noteCodexHeard() {
+  const heard = codexTrust.witness({ text: readText(CODEX_CONFIG), file: CODEX_HOOKS, places: hooksLib.places(readJson(CODEX_HOOKS)) });
+  if (heard === config.codexHeard) return;
+  config.codexHeard = heard;
+  saveConfig();
+  refreshSettingsPage();
+}
+
 // Codex runs a hook only once its user has agreed to it, and what they agreed
 // to is that hook as it then stood. Whether they have is in Codex's config
 // (lib/codex-trust.js): 'none' (no hook of ours is there), 'untrusted',
@@ -1818,14 +1830,14 @@ const readText = (file) => {
 function codexTrustNow() {
   const places = hooksLib.places(readJson(CODEX_HOOKS));
   if (!places.length) return 'none';
-  const how = codexTrust.status({ text: readText(CODEX_CONFIG), file: CODEX_HOOKS, places, stale: config.codexStale });
-  // (it has run since it was last changed, which says the same)
-  return how === 'untrusted' && config.codexHeardAt ? 'trusted' : how;
+  return codexTrust.status({ text: readText(CODEX_CONFIG), file: CODEX_HOOKS, places, stale: config.codexStale, heard: config.codexHeard });
 }
 
-function installCodexHook(interactive) {
+function installCodexHook(interactive, quiet) {
   let settings = { hooks: {} };
+  let outdated = null; // the approvals of a hook of ours that is about to change
   const say = (message) => {
+    if (quiet) return;
     livenessLog(`codex: ${message}`);
     if (interactive) dialog.showErrorBox(NAME, message);
   };
@@ -1839,22 +1851,32 @@ function installCodexHook(interactive) {
     // holds: it is remembered as out of date, so that it is not taken for
     // agreement to the new one.
     if (hooksLib.installed(settings) && !hooksLib.complete(settings, codexKit())) {
-      const had = codexTrust.hashes({ text: readText(CODEX_CONFIG), file: CODEX_HOOKS, places: hooksLib.places(settings) });
-      config.codexStale = [...new Set([...config.codexStale, ...had])].slice(-20);
-      config.codexHeardAt = 0;
-      saveConfig();
+      outdated = codexTrust.hashes({ text: readText(CODEX_CONFIG), file: CODEX_HOOKS, places: hooksLib.places(settings) });
     }
-    backup(CODEX_HOOKS);
   }
-  writeCodexScript();
+  const existed = fs.existsSync(CODEX_HOOKS);
+  // no hook is put in that has nothing to run
+  if (!writeCodexScript()) {
+    say(`${CODEX_SCRIPT} could not be written, so the hook was not installed.`);
+    return false;
+  }
   hooksLib.install(settings, codexKit());
   try {
+    if (existed) backup(CODEX_HOOKS);
     writeJson(CODEX_HOOKS, settings);
   } catch (err) {
-    say(`Could not write ${CODEX_HOOKS}: ${err.message}`);
+    say(`${CODEX_HOOKS} could not be changed, so it was left as it was: ${err.message}`);
     return false;
   }
   livenessLog('codex: the hook is installed');
+  // (only now that it has changed: a write that failed leaves the old one, and
+  // its approval, good)
+  if (outdated) {
+    config.codexStale = [...new Set([...config.codexStale, ...outdated])].slice(-20);
+    config.codexHeard = '';
+  }
+  hooksLib.settle(config, 'codex');
+  saveConfig();
   if (interactive) {
     dialog.showMessageBox({
       type: 'info',
@@ -1872,14 +1894,18 @@ function installCodexHook(interactive) {
 function removeCodexHook(interactive) {
   const settings = readJson(CODEX_HOOKS);
   if (!settings || !hooksLib.installed(settings)) return;
-  backup(CODEX_HOOKS);
   hooksLib.remove(settings);
   try {
+    backup(CODEX_HOOKS);
     writeJson(CODEX_HOOKS, settings);
   } catch (err) {
-    if (interactive) dialog.showErrorBox(NAME, `Could not write ${CODEX_HOOKS}: ${err.message}`);
+    livenessLog(`codex: the hook is not removed (${err.message})`);
+    dialog.showErrorBox(NAME, `${CODEX_HOOKS} could not be changed, so it was left as it was: ${err.message}`);
     return;
   }
+  config.codexHeard = '';
+  hooksLib.settle(config, 'codex');
+  saveConfig();
   try {
     fs.unlinkSync(CODEX_SCRIPT);
   } catch {}
@@ -2246,6 +2272,7 @@ function openSettings() {
     settingsWin.focus();
     return;
   }
+  portNote = '';
   settingsWin = new BrowserWindow({
     parent: ownerWin,
     width: SETTINGS_W,
@@ -2288,6 +2315,29 @@ function applyTheme() {
   nativeTheme.themeSource = config.theme;
 }
 
+// One change from the settings page at a time. A new port is listened on before
+// anything is made of it: nothing is saved, and no hook rewritten, for one that
+// cannot be had.
+let settingsTurn = Promise.resolve();
+let portNote = ''; // why the last port asked for was not taken, for the page
+
+function saveSettings(next) {
+  const turn = settingsTurn.then(async () => {
+    const port = clampInt(next.port, 1024, 65535, config.port);
+    let kept = next;
+    if (port !== config.port) {
+      const had = await takePort(port);
+      portNote = had ? '' : `Port ${port} could not be opened (another program may be using it), so ${NAME} is still on ${config.port}.`;
+      if (!had) kept = Object.assign({}, next, { port: config.port });
+    }
+    applySettings(kept);
+    return settingsForPage();
+  });
+  settingsTurn = turn.catch(() => {});
+  return turn;
+}
+
+// (a port in `next` that differs from the one set is already being listened on)
 function applySettings(next) {
   const was = Object.assign({}, config);
   const flag = (key, dflt) => (typeof next[key] === 'boolean' ? next[key] : dflt);
@@ -2311,14 +2361,13 @@ function applySettings(next) {
   if (config.theme !== was.theme) applyTheme();
   if (config.shortcut !== was.shortcut) setShortcut();
   const portChanged = config.port !== was.port;
-  if (portChanged) restartServer();
   if (!config.answer) for (const ask of [...asks.keys()]) letGo(ask);
   // hooks embed the port in their URL, and one of them whether it waits
   if ((portChanged || config.answer !== was.answer) && agentOn('claude') && hooksInstalled()) installHooks(false);
   // Codex's has it in its script, so the line Codex's user agreed to stands
   if (portChanged && agentOn('codex') && codexHookInstalled()) {
-    writeCodexScript();
-    if (!codexHookComplete()) installCodexHook(false);
+    if (!writeCodexScript()) dialog.showErrorBox(NAME, `${CODEX_SCRIPT} could not be written, so Codex's hook still calls port ${was.port}. It is written again when ${NAME} next starts.`);
+    else if (!codexHookComplete()) installCodexHook(false);
   }
   for (const agent of AGENTS) if (config[agent] !== was[agent]) switchAgent(agent);
   // so does the status line command, and whether what comes back is shown
@@ -2339,8 +2388,9 @@ function switchAgent(agent) {
   livenessLog(`${PROGRAM_NAMES[agent]} is ${on ? 'followed' : 'no longer followed'}`);
   if (agent === 'claude') {
     if (on) {
-      if (installHooks(false) && config.statusLine) installStatusLine();
-      config.setupDone = true;
+      hooksLib.unsettle(config, setupTried, agent);
+      const first = hooksLib.firstSetup(config, agent, setupTried, (quiet) => installHooks(false, quiet));
+      if (first.ok && config.statusLine) installStatusLine();
       syncSessions();
     } else {
       if (statusLineInstalled()) removeStatusLine();
@@ -2350,8 +2400,8 @@ function switchAgent(agent) {
     }
   } else {
     if (on) {
-      installCodexHook(false);
-      config.codexSetupDone = true;
+      hooksLib.unsettle(config, setupTried, agent);
+      hooksLib.firstSetup(config, agent, setupTried, (quiet) => installCodexHook(false, quiet));
     } else removeCodexHook(false);
     followCodex();
   }
@@ -2378,6 +2428,7 @@ function settingsForPage() {
     codexTrust: agentPresent('codex') ? codexTrustNow() : 'none',
     name: NAME,
     port: config.port,
+    portNote,
     sizePct: config.sizePct,
     pruneHours: config.pruneHours,
     idleHours: config.idleHours,
@@ -2474,9 +2525,11 @@ function goToSession(id) {
   } catch (err) {
     livenessLog(`window: ${err && err.message}`);
   }
-  livenessLog(`window: ${String(id).slice(0, 8)} pid=${s.pid || '?'} ${found ? 'brought forward' : 'not found'}`);
+  livenessLog(`window: ${String(id).slice(0, 8)} pid=${s.pid || '?'} ${!found ? 'not found' : found === 'title' ? 'brought forward, by its title' : 'brought forward'}`);
   if (found) {
-    markSeen([id]);
+    // (one found by nothing but a folder's name in its title may be anything's:
+    // what the session had to show has not been seen for sure)
+    if (found === 'sure') markSeen([id]);
   } else if (win && !win.isDestroyed()) {
     if (!live.open) openPanel();
     win.webContents.send('note', { id, text: 'Its window could not be found' });
@@ -3344,7 +3397,7 @@ function checkFullscreen() {
   const lamp = sessionLib.lamp(sessions.values());
   const needed = lamp === 'permission' || lamp === 'failed';
   let covered = false;
-  if (config.hideFullscreen && !needed && !live.open && !menuUp) {
+  if (config.hideFullscreen && windowsLib.mayHide({ needed, menu: Boolean(menuUp), pinned: live.pinned })) {
     try {
       covered = desk.fullscreenOver(win.getNativeWindowHandle());
     } catch (err) {
@@ -3437,8 +3490,9 @@ async function checkForUpdatesQuietly() {
 
 function installUpdate() {
   if (!updater || !updateReady) return;
-  // (it closes the windows itself, before the app says it is quitting)
-  quitting = true;
+  // (nothing is said here of quitting. The updater quits by app.quit(), which
+  // says so, in before-quit, ahead of closing any window; and one that cannot
+  // run the installer does not quit at all)
   updater.quitAndInstall();
 }
 
@@ -3634,7 +3688,7 @@ function toggleCodexHook(interactive) {
     removeCodexHook(interactive);
     return codexHookInstalled() ? 'It could not be removed.' : 'Removed. Codex is still followed, but not when it asks for permission.';
   }
-  if (!installCodexHook(interactive)) return 'It could not be installed: hooks.json could not be read or written.';
+  if (!installCodexHook(interactive)) return 'It could not be installed: hooks.json, or the script the hook runs, could not be read or written.';
   return 'Installed. Codex asks you to trust it the next time it starts.';
 }
 
@@ -3682,7 +3736,11 @@ function buildMenu() {
       label: 'Start with Windows',
       type: 'checkbox',
       checked: autostartEnabled(),
-      click: (item) => setAutostart(item.checked),
+      // (an open settings page sends all it shows with its next change: it is to show this)
+      click: (item) => {
+        setAutostart(item.checked);
+        refreshSettingsPage();
+      },
     },
     ...(agentOn('claude') ? [{ label: hooksInstalled() ? 'Remove Claude Code hooks' : 'Install Claude Code hooks', click: () => toggleHooks(true) }] : []),
     ...(agentOn('codex') ? [{ label: codexHookInstalled() ? 'Remove the Codex hook' : 'Install the Codex hook', click: () => toggleCodexHook(true) }] : []),
@@ -3782,32 +3840,34 @@ ipcMain.on('settings:choosing', (_e, on) => {
   if (on) globalShortcut.unregisterAll();
   else setShortcut();
 });
-ipcMain.handle('settings:save', (_e, s) => {
-  applySettings(s && typeof s === 'object' ? s : {});
-  return settingsForPage();
-});
+ipcMain.handle('settings:save', (_e, s) => saveSettings(s && typeof s === 'object' ? s : {}));
 
 // ------------------------------------------------------------- first things
 
 // An agent that is on this computer and has not been set up yet gets its hooks:
 // at the first start, and whenever one is found that was not there before.
-// Done once for each; after that its hooks are the user's to remove and put
-// back.
+// Done once for each (lib/hooks.js: firstSetup); after that its hooks are the
+// user's to remove and put back.
+const setupTried = new Set();
+
 function setUpAgents() {
-  if (agentOn('claude') && !config.setupDone) {
-    installHooks(false);
-    config.setupDone = true;
-    saveConfig();
+  // (looked up afresh: an answer kept from just before one was installed would
+  // leave it another whole minute, and the README says within one)
+  presence.clear();
+  const claude = agentOn('claude') && hooksLib.firstSetup(config, 'claude', setupTried, (quiet) => installHooks(false, quiet));
+  if (claude && (claude.ok || !claude.again)) {
     if (config.statusLine && hooksInstalled()) statusLineSettled = installStatusLine();
     watchSessionsDir();
     syncSessions();
+    refreshSettingsPage();
   }
-  if (agentOn('codex') && !config.codexSetupDone) {
-    const installed = installCodexHook(false);
-    config.codexSetupDone = true;
-    saveConfig();
-    if (installed) tellAboutCodex();
-    refreshUsage('startup');
+  const codex = agentOn('codex') && hooksLib.firstSetup(config, 'codex', setupTried, (quiet) => installCodexHook(false, quiet));
+  if (codex) {
+    if (codex.ok) {
+      tellAboutCodex();
+      refreshSettingsPage();
+    }
+    if (!codex.again) refreshUsage('startup');
   }
   // (whether or not it was set up just now: Codex may be put on this computer,
   // or taken off it, while the widget runs)

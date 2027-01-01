@@ -72,19 +72,19 @@ It is on by default. **Settings → Sessions → Allow and deny from the panel**
 - **Each is one row**: its mark, its name, what it is about, and at the end how it stands and since when (*Ready 4m*, *Working 40s*, *Needs you 1m*, *Finished 12m ago*, *Stopped 31m ago*). What it is about is the call it is on while it works (*Edit: main.js*, *Shell: npm test*, *2 subagents at work*, *Compacting the conversation*), and otherwise the start of what you last asked it, or a command left in the background (*Still running npm run dev*), or why it stopped. One that needs you says what for, with *Allow Bash?* on the row and the command or the question under it.
 - **Whose it is** is the shape of its mark: round for Claude's, square for Codex's. The plate says so in words.
 - **The most urgent is nearest the lamp.** The order holds still while the pointer is on the list, so a session never changes places as you go to click it. With more than fit, the list scrolls, a whole row at a time.
-- **A click** brings that session's window to the front. It is found from the session's own process: the terminal window its console is in, or else the program it runs under, such as an editor or a desktop app. It cannot pick a tab within a window, or a session within an app. If there is no window to be found, the row says so.
+- **A click** brings that session's window to the front. It is found from the session's own process: the terminal window its console is in, or else the program it runs under, such as an editor or a desktop app. It cannot pick a tab within a window, or a session within an app. Where its process leads to no window, one with the folder's name in its title is brought forward instead. That is a guess, so what the session had to show still counts as unread. If there is no window to be found, the row says so.
 - **Context**: from 80% full, the row says so where it has room, since an agent compacts a conversation as it runs out of it. The plate always has the figure.
 - **Subagents are part of their session**, never sessions of their own. When an agent launches some and stops to wait for them, the session goes on working until the last has reported back. A background *command* (a dev server, say) is different: the agent may never hear from it again, so the session is ready, and says what is still running.
 - **Finished turns** are in bold until they have been in view for a moment. One scrolled out of sight stays marked.
 - **Names**: a session is named after its project folder, or by the name you gave it (`/rename` in Claude Code, or the name Codex has for the thread); two in the same folder are told apart by the agent's own names for them. One in your own user folder is called *Home*.
 - **Hide a session** with the word **Hide** that shows at the end of its row under the pointer, with the Delete key, or with **Remove from the list** in its right-click menu. The panel stays open, and the session keeps its place until it shuts: click it to undo. Hidden, it stays off the panel and out of the lamp until it is put to use again. **Reset sessions** in the menu brings back any that are still running.
 - **Right-click a session** to go to its window, open its folder, copy its folder's path, or copy the command that resumes it (`claude --resume …`, `codex resume …`).
-- **Take up a session that has ended.** The tray menu's **Resume a session** lists the last dozen that you had typed something into, each with how long ago it ended. Choosing one opens a terminal in its folder (Windows Terminal if you have it, else a plain console) with its agent resuming it. **Start a session in** does the same for a new one, in any of the folders lately used; with both agents followed there is one such menu for each.
+- **Take up a session that has ended.** The tray menu's **Resume a session** lists the last dozen that you had typed something into, each with how long ago it ended. Choosing one opens a terminal in its folder (Windows Terminal if you have it and it opens, else a plain console) with its agent resuming it. **Start a session in** does the same for a new one, in any of the folders lately used; with both agents followed there is one such menu for each.
 - **Idle sessions can put themselves away.** With **Settings → Sessions → Put away idle sessions after** set to a number of hours, a session nobody has used for that long is taken off the list as if you had hidden it, and is back the moment it is used. Never one with a result you have not looked at, or commands still running. Off (0) by default.
 - **Notifications**: once a session has waited on you for 30 seconds (adjustable), Windows shows a notification naming the session and what it wants. Another comes when a turn of two minutes or more finishes, with the start of what the agent said, or when any turn ends in an error. Click one to go to the session. Each goes by itself once the wait is over, or the result has been looked at. **Snooze notifications** in the tray menu holds them off for half an hour, an hour, four hours, or until tomorrow morning.
 - **On your phone too**, if you want: give Telltale the address of an [ntfy](https://ntfy.sh) topic (**Settings → Notifications**) and each notification is posted there as well. It is off until you give an address, and it is the one thing Telltale sends anywhere: the session's name and what it is asking, as the notification on the computer reads. **Send a test** tries it.
 - **A long wait**: after five minutes the lamp's housing turns red and the light blinks.
-- **Out of the way of a film or a game**, if you want: with **Settings → Widget → Hide over full-screen apps** on, the widget is hidden while a full-screen window is in front on its display. It comes back when that window goes, or at once when an agent needs you.
+- **Out of the way of a film or a game**, if you want: with **Settings → Widget → Hide over full-screen apps** on, the widget is hidden while a full-screen window is in front on its display. A panel you opened yourself, from the tray or by the shortcut, is not hidden; one left open by the pointer resting on it is. It comes back when that window goes, or at once when an agent needs you.
 
 **Not shown: cloud sessions.** They run on another computer, which reads none of the settings or files on yours.
 
@@ -138,7 +138,9 @@ On first launch it sets up whichever agents it finds:
 - **Claude Code**: its status hooks and its status line command go in your user-level settings (`%USERPROFILE%\.claude\settings.json`, or under `CLAUDE_CONFIG_DIR` if you have set that).
 - **Codex**: its one hook goes in `%USERPROFILE%\.codex\hooks.json` (or under `CODEX_HOME`), and a notification says that Codex will ask you to trust it.
 
-Before either file is changed a timestamped backup is saved next to it (the newest ten are kept). Only Telltale's own entries are ever touched: a hook of yours stays as it is, even one in the same group as one of Telltale's. The file is replaced in one step, never written in place, so nothing can find it half-written. Sessions already running show up in the widget right away.
+If the hooks cannot be put in at that first start (the file is not valid JSON, or another program is holding it), Telltale tries again every minute until they are in. Hooks you have removed are not put back.
+
+Before either file is changed a timestamped backup is saved next to it (the newest ten are kept). Only Telltale's own entries are ever touched: a hook of yours stays as it is, even one in the same group as one of Telltale's. The file is replaced in one step, never written in place, so nothing can find it half-written. If the backup cannot be saved, or the file cannot be replaced (another program is holding it, say), it is left as it was and Telltale says so. Sessions already running show up in the widget right away.
 
 ### Coming from Clawd
 
@@ -300,7 +302,7 @@ The scripted run is also there to use by hand: start the app with `TELLTALE_SMOK
 
 To run a second copy beside an installed one, point `TELLTALE_DATA_DIR`, `CLAUDE_CONFIG_DIR` and `CODEX_HOME` at scratch folders and give it another port in its `config.json`.
 
-If port `47615` clashes with something on your machine, pick a different port in Settings.
+If port `47615` clashes with something on your machine, pick a different port in Settings. The new one is listened on before anything is changed: if it cannot be had either, Telltale stays on the one it was using, and the page says so.
 
 ## License
 
