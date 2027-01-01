@@ -343,6 +343,40 @@ function cloud(now) {
   return base;
 }
 
+// As many sessions as are asked for (`count`, twelve if it is not said), for
+// looking at the lamp's lights: how many there are decides where they stand.
+// `mix` says what they are:
+//   mixed    (as it is if nothing is said) every colour and shape a light can
+//            have: the first asks, a third of them work, the rest are ready;
+//            every third is Codex's, and every fourth after the second runs in
+//            the cloud
+//   urgent   the same, and the first has been asking for six minutes, so the
+//            housing is red
+//   working  all Claude Code's, all at work: every light breathes
+//   ready    all Claude Code's, all ready: one colour, one shape
+function crowd(now, { count, mix } = {}) {
+  const base = calm(now);
+  const n = Math.max(1, Math.floor(Number(count)) || 12);
+  const plain = mix === 'working' || mix === 'ready';
+  base.state.sessions = Array.from({ length: n }, (_, i) => {
+    const state = plain ? mix : i === 0 ? 'permission' : i <= Math.ceil(n / 3) ? 'working' : 'ready';
+    const o = { label: `crowd-${i + 1}`, state, rank: { permission: 0, working: 2, ready: 4 }[state], since: now - (i + 1) * 50 * 1000 };
+    if (state === 'permission') {
+      o.since = now - (mix === 'urgent' ? 6 * MIN : 50 * 1000);
+      o.wait = { kind: 'permission', tool: 'Bash', subject: 'npm test', agent: null, ask: null, full: 'npm test', always: null, more: false };
+    }
+    if (!plain && i % 3 === 1) o.provider = 'codex';
+    if (!plain && i % 4 === 2) {
+      o.id = `cloud:${o.provider || 'claude'}:${o.label}`;
+      o.cwd = null;
+      o.cloud = { repo: 'sam/api-server', branch: `work/${i + 1}` };
+    }
+    return session(now, o);
+  });
+  base.state.lamp = base.state.sessions[0].state;
+  return base;
+}
+
 // Only Claude Code is followed, and its plan has one more limit than most.
 function solo(now) {
   const base = calm(now);
@@ -354,4 +388,4 @@ function solo(now) {
   return base;
 }
 
-module.exports = { calm, busy, working, done, stale, empty, solo, cloud };
+module.exports = { calm, busy, working, done, stale, empty, solo, cloud, crowd };

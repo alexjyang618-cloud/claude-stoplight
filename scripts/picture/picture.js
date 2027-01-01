@@ -8,9 +8,11 @@
 //     [--theme dark|light] [--corner br|bl|tr|tl] [--scale 1] [--eval "<js run in the page>"]
 //     [--describe]   (also prints the eval's result, and a short account of the page)
 //     [--root <checkout>]   (another checkout's renderer/, a worktree's say)
+//     [--count 12] [--mix mixed|urgent|working|ready]   (of the fixture crowd: how many sessions, and which)
+//     [--at <ms>]   (the panel as it is that long after it began to open, and held there)
 //
 // The fixtures are in fixtures.js beside this file: calm, busy, working, done,
-// stale, empty, solo, cloud; their sessions are named s-<label> (a cloud
+// stale, empty, solo, cloud, crowd; their sessions are named s-<label> (a cloud
 // one cloud:<agent>:<label>). --hot is what the
 // pointer is on, which brings out its plate. --eval runs once the fixture is in
 // and the panel is open: the page's callbacks are in __cb (__cb.usage({...}),
@@ -21,22 +23,7 @@ const { app, BrowserWindow, nativeTheme } = require('electron');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-
-function args() {
-  const out = {};
-  const list = process.argv.slice(2);
-  for (let i = 0; i < list.length; i++) {
-    if (!list[i].startsWith('--')) continue;
-    const name = list[i].slice(2);
-    const next = list[i + 1];
-    if (next === undefined || next.startsWith('--')) out[name] = true;
-    else {
-      out[name] = next;
-      i++;
-    }
-  }
-  return out;
-}
+const { args, wait, freeze } = require('./tools.js');
 
 const a = args();
 const root = path.resolve(String(a.root || path.join(__dirname, '..', '..')));
@@ -52,8 +39,6 @@ const name = Object.hasOwn(fixtures, String(a.fixture)) ? a.fixture : 'calm';
 app.setPath('userData', fs.mkdtempSync(path.join(os.tmpdir(), 'telltale-picture-')));
 app.commandLine.appendSwitch('disable-gpu-shader-disk-cache');
 nativeTheme.themeSource = theme;
-
-const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 app.whenReady().then(async () => {
   const G = require(path.join(root, 'renderer', 'geometry.js'));
@@ -73,7 +58,7 @@ app.whenReady().then(async () => {
   });
   await win.loadFile(path.join(root, 'renderer', 'index.html'));
   const run = (js) => win.webContents.executeJavaScript(js, true);
-  const f = fixtures[name](Date.now());
+  const f = fixtures[name](Date.now(), a);
   await run(`(() => {
     const f = ${JSON.stringify(f)};
     __cb.config({ scale: ${scale}, corner: ${JSON.stringify(corner)}, dimIdle: false, clickThroughIdle: false, home: 'C:\\\\Users\\\\sam' });
@@ -83,7 +68,7 @@ app.whenReady().then(async () => {
   })()`);
   await run('document.fonts.ready.then(() => undefined)');
   if (view === 'open') {
-    await run(`pointAt = () => {}; setExpanded(true, true); undefined`);
+    await run(`pointAt = () => {}; setExpanded(true, true); ${a.at === undefined ? '' : freeze(a.at)}; undefined`);
     await wait(600);
     if (a.hot) {
       await run(`setHot(${String(a.hot)}); undefined`);
