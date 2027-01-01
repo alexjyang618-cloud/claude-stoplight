@@ -1287,6 +1287,19 @@ async function readContext(id) {
   }
 }
 
+// The status line has been taken out, so a figure it gave will not be given
+// again: each session's transcript is read from here on, and now.
+function unpinContexts() {
+  for (const s of removed.values()) s.context = contextLib.unpinned(s.context);
+  for (const [id, s] of sessions) {
+    // (a Codex session's figures are its own file's, and stay)
+    if (s.provider === 'codex' || !s.context || !s.context.exact) continue;
+    s.context = contextLib.unpinned(s.context);
+    if (!contextReads.has(id)) contextReads.set(id, { file: null, at: 0, busy: false });
+    readContext(id);
+  }
+}
+
 // projects/<project>/<session id>.jsonl, for a session no hook has named one for
 async function findTranscript(id) {
   if (!/^[\w-]+$/.test(id)) return null;
@@ -2998,7 +3011,7 @@ function handleStatusLine(payload) {
     }
   }
   if (s && context) {
-    s.context = Object.assign({}, s.context, context, { tokens: null, exact: true });
+    s.context = contextLib.withStatusLine(s.context, context);
     pushState();
   }
   const readings = usageLib.fromStatusLine(payload, now);
@@ -3341,6 +3354,7 @@ function removeStatusLine() {
   config.statusLineState = 'off';
   saveConfig();
   removeWrapperFiles();
+  unpinContexts();
   return true;
 }
 
