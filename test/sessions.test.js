@@ -849,6 +849,45 @@ test('a subagent in the background is still at work after a restart, however qui
   assert.equal(late.state, 'ready');
 });
 
+test("what a subagent in the background was asking is still that subagent's after a restart, and is over when it is", () => {
+  const p = play();
+  p.at(0, 'UserPromptSubmit', { prompt: 'go' });
+  p.at(1, 'SubagentStart', agent('a1'));
+  p.at(1, 'SubagentStart', agent('a2'));
+  p.at(2, 'Stop', running('a1', 'a2'));
+  p.at(60, 'PermissionRequest', agent('a2', bash('curl -H "Authorization: secret"')));
+  const saved = JSON.parse(JSON.stringify(S.serialize(p.s)));
+  assert.ok(!JSON.stringify(saved).includes('secret'));
+  const again = (sec) => S.restore(JSON.parse(JSON.stringify(saved)), T0 + sec * SEC);
+  p.s = again(120);
+  assert.deepEqual([p.lamp(), p.s.since, p.view().wait.agent, p.view().agents.map((a) => a.waiting)], ['permission', T0 + MIN, 'Explore', [false, true]]);
+  // the other going on with its work is no answer; its own call having run is
+  p.at(125, 'PostToolUse', agent('a1', bash('ls')));
+  assert.equal(p.lamp(), 'permission');
+  p.at(130, 'PostToolUse', agent('a2', bash('curl -H "Authorization: secret"')));
+  assert.equal(p.lamp(), 'working');
+  // or it has ended, and what it asked went with it
+  p.s = again(120);
+  p.at(130, 'SubagentStop', agent('a2'));
+  p.at(131, 'SubagentStop', agent('a1'));
+  S.onTime(p.s, S.nextTime(p.s), null);
+  assert.equal(p.lamp(), 'ready');
+  // one that waits is quiet for as long as it does: it is not dropped for that
+  const late = again(60 + 30 * 60);
+  assert.deepEqual([late.state, [...late.agents.keys()], S.view('x', late, 'x').wait.agent], ['permission', ['a2'], 'Explore']);
+  assert.equal(S.onTime(late, T0 + 2 * 60 * MIN, false), null);
+  // what the main conversation asked is its own, as it was
+  p.s = again(120);
+  p.at(130, 'PostToolUse', agent('a2', bash('curl -H "Authorization: secret"')));
+  p.at(135, 'UserPromptSubmit', { prompt: 'and then' });
+  p.at(136, 'PermissionRequest', bash('npm publish'));
+  const own = S.restore(JSON.parse(JSON.stringify(S.serialize(p.s))), T0 + 140 * SEC);
+  assert.deepEqual([own.state, own.wait.kind, S.view('x', own, 'x').wait.agent, own.agents.size], ['permission', 'permission', null, 2]);
+  // and a file that names one who was not kept leaves it with the session
+  const lost = S.restore(Object.assign({}, saved, { waitAgent: 'a9' }), T0 + 120 * SEC);
+  assert.deepEqual([lost.state, lost.wait.kind], ['permission', 'permission']);
+});
+
 test('only subagents that outlive a turn are kept, and only those that make sense are brought back', () => {
   const p = play();
   p.at(0, 'UserPromptSubmit');
