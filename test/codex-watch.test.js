@@ -312,3 +312,25 @@ test('told to let go of everything in the middle of a look, it tells nothing mor
   assert.deepEqual(h.take().filter((e) => e[0] !== 'looked'), []);
   assert.equal(h.w.thread(A), null);
 });
+
+test('a thread being followed is followed again after a reset, however long it has been quiet', async () => {
+  const h = home();
+  h.write(A, meta(A) + started(NOW - 60000) + complete(NOW - 50000));
+  h.touch(A, NOW - 50000);
+  h.lock(A);
+  await h.w.sync();
+  assert.ok(h.w.thread(A));
+  h.take();
+  h.now = NOW + 7 * 60 * 60 * 1000;
+  h.w.clear();
+  await h.w.sync();
+  assert.ok(h.w.thread(A));
+  assert.deepEqual(h.take().at(-1), ['found', A]);
+  // one closed meanwhile is a thread like any other when it is next opened
+  h.w.clear();
+  h.lock(A, false);
+  await h.w.sync();
+  h.lock(A);
+  await h.w.sync();
+  assert.equal(h.w.thread(A), null);
+});
