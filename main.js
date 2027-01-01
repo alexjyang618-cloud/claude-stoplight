@@ -1596,7 +1596,7 @@ function reconcileSessions() {
     }
     if (!rec) continue;
     if (applyRegistryName(s, rec)) changed = true;
-    const fix = registry.dialog(s, rec) || registry.drift(s, rec, now);
+    const fix = registry.dialog(s, rec, now) || registry.drift(s, rec, now);
     if (fix) {
       const was = s.state;
       const before = statsLib.mark(s);

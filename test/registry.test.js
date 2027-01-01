@@ -228,6 +228,23 @@ test('a dialog that opens after the last hook event turns the session red', () =
   assert.equal(registry.dialog(t, record({ status: 'busy', statusAt: T0 + MIN })), null);
 });
 
+test('a prompt put away with Esc as soon as it came is over too, once the status has stood', () => {
+  const s = blocked(T0);
+  const idle = record({ status: 'idle', statusAt: T0 + 300 });
+  assert.equal(registry.dialog(s, idle, T0 + 700), null); // it may yet be written again
+  const now = T0 + 300 + registry.IDLE_STANDS_MS + 1;
+  sessions.correct(s, registry.dialog(s, idle, now), now);
+  assert.deepEqual([...state(s), s.turnStart, s.unreadAt], ['ready', T0 + 300, null, null]);
+  // an idle from before the prompt is only a status not yet rewritten, and a busy one is no cancelling
+  assert.equal(registry.dialog(blocked(T0), record({ status: 'idle', statusAt: T0 - 300 }), T0 + MIN), null);
+  assert.equal(registry.dialog(blocked(T0), record({ status: 'busy', statusAt: T0 + 300 }), T0 + MIN), null);
+  // a subagent in the background asks while the conversation is idle: that it is idle is no answer
+  const b = heard('ready', T0 - SEC);
+  b.agents.set('a1', { id: 'a1', type: 'Explore', since: T0, heard: T0, background: true, wait: { kind: 'permission', tool: 'Bash', subject: 'x', since: T0 }, later: [] });
+  sessions.settle(b, T0);
+  assert.equal(registry.dialog(b, idle, T0 + MIN), null);
+});
+
 test('a status ends only the waits that began before it was written', () => {
   const ask = (s, at, ask, extra) => sessions.onEvent(s, 'PermissionRequest', Object.assign({ session_id: 'x', tool_name: 'Bash', tool_input: { command: ask } }, extra), at, ask).session;
   const agent = { agent_id: 'a1', agent_type: 'Explore' };
