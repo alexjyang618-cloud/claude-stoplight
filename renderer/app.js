@@ -1,6 +1,7 @@
 const G = window.WidgetGeometry; // the widget's measurements, shared with main.js
 const Pace = window.WidgetPace; // how a usage figure stands against an even pace
 const Chart = window.WidgetChart; // the arithmetic of what the plates draw
+const Page = window.WidgetPage; // what the page works out apart from drawing
 
 const URGENT_MS = 5 * 60 * 1000; // red this long, the housing turns red too
 // A background command says nothing until it ends. One that has been running
@@ -1421,8 +1422,7 @@ function renderDial(lim, any) {
   setAttr(dialEl, 'class', !arc ? '' : lim.stale ? 'stale' : lim.tone);
 }
 
-// what a session's light says: needing the user, stopped, at work, or ready
-const lightOf = (s) => (s.wait ? 'permission' : s.failure && s.unread ? 'failed' : s.state);
+const { lightOf } = Page; // what a session's light says
 
 function renderLights() {
   const list = data.sessions.slice(0, G.LIGHTS_MAX);
@@ -1526,7 +1526,7 @@ function render() {
   restEl.classList.toggle('said', Boolean(word));
   if (!expanded) root.style.setProperty('--rest-w', `${restEl.offsetWidth}px`);
   // in words: the state, whose it is, and the limit the dial shows
-  const names = data.sessions.filter((s) => (data.lamp === 'failed' ? s.failure : s.state === data.lamp)).map((s) => s.label);
+  const names = Page.lampNames(data.lamp, data.sessions);
   const label = `${LAMP_LABEL[data.lamp]}${names.length ? `: ${names.join(', ')}` : ''}${lim ? `. ${upper(limitSaid(lim))} at ${lim.percent}%` : ''}`;
   setAttr(lampEl, 'aria-label', label);
   setAttr(footEl, 'aria-label', label);
