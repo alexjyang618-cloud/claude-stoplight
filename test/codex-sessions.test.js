@@ -716,3 +716,16 @@ test('a line written before a session was taken off the widget is no use of it, 
   assert.equal(comes('UserPromptSubmit', T + 9000), 'keep');
   assert.equal(comes('UserPromptSubmit', T + 11000), 'wake');
 });
+
+test('a call written down when it is already over is what the session last did, and not what it is doing', () => {
+  const p = player();
+  p.take(meta());
+  p.take(start(T));
+  // (a web search by the provider's own tool has no id, and no result follows it)
+  p.take(call(T + SEC, null, 'Web', 'weather in Oslo', { full: 'weather in Oslo' }));
+  assert.deepEqual([p.s.state, p.view().tool, p.view().subject, p.view().toolSince, p.view().full], ['working', 'Web', 'weather in Oslo', null, null]);
+  assert.equal(p.f.calls.size, 0);
+  // one with an id is timed until its result, as ever
+  p.take(call(T + 2 * SEC, 'c1', 'Shell', 'npm test'));
+  assert.equal(p.view().toolSince, T + 2 * SEC);
+});
