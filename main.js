@@ -7,7 +7,7 @@ const path = require('path');
 const os = require('os');
 const G = require('./renderer/geometry.js'); // the opened widget's shape, shared with the page
 const Pace = require('./renderer/pace.js'); // what a limit is called, and which one the lamp's ring may be set to
-const { readJson, writeFile, writeChanged, writeJson, changeJson, bringOver } = require('./lib/files');
+const { readJson, readKept, setAside, writeFile, writeChanged, writeJson, changeJson, bringOver } = require('./lib/files');
 const { takeOver } = require('./lib/listen');
 const sessionLib = require('./lib/sessions');
 const registry = require('./lib/registry');
@@ -259,9 +259,24 @@ const looked = { claude: false, codex: false };
 // use on the same computer would be listening on)
 const SMOKE_PORT = 47716;
 
+// The settings are there and could not be read, and are not copied aside yet.
+let configUnread = false;
+
 function loadConfig() {
-  const saved = readJson(CONFIG_PATH);
+  const { there, value: saved } = readKept(CONFIG_PATH);
   config = Object.assign({}, DEFAULTS, SMOKE && !saved ? { port: SMOKE_PORT } : null, saved || {});
+  if (there && !saved) {
+    // The usual ones are used instead, but this is no first start: what one
+    // does once (the hooks, "Start with Windows") the user may have undone.
+    Object.assign(config, { setupDone: true, codexSetupDone: true, autostartDone: true });
+    configUnread = true;
+    livenessLog('the settings could not be read, so the usual ones are used');
+    try {
+      keepUnread();
+    } catch (err) {
+      livenessLog(`nor could they be copied (${err.message}): nothing is saved until they can be`);
+    }
+  }
   config.port = savedLib.number(config.port, 1024, 65535, DEFAULTS.port);
   config.sizePct = savedLib.number(config.sizePct, SIZE_MIN, SIZE_MAX, DEFAULTS.sizePct);
   config.pruneHours = savedLib.number(config.pruneHours, 1, 168, DEFAULTS.pruneHours);
@@ -313,9 +328,18 @@ function agentPresent(agent) {
 const agentOn = (agent) => config[agent] !== false && agentPresent(agent);
 const agentsOn = () => AGENTS.filter(agentOn);
 
+// Nothing is written over settings that could not be read before there is a copy
+// of them, for the user to take what they want from. Throws where there is none.
+function keepUnread() {
+  const copy = setAside(CONFIG_PATH);
+  configUnread = false;
+  if (copy) livenessLog(`what was there is kept in ${copy}`);
+}
+
 // Says whether it was written, for what must not go ahead otherwise.
 function saveConfig() {
   try {
+    if (configUnread) keepUnread();
     writeJson(CONFIG_PATH, config);
     return true;
   } catch (err) {
