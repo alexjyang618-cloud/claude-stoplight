@@ -703,6 +703,9 @@ function renderList(now) {
       setText(r.count, '');
       setAttr(r.row, 'aria-label', `${s.label}, hidden until used again. Click to undo`);
       r.row.removeAttribute('aria-description');
+      // (hidden by the Delete key from one of its buttons, which go with it:
+      // the keyboard stays on the session, whose row is what takes it back)
+      if (r.acts.contains(document.activeElement) && document.activeElement.matches(':focus-visible')) r.row.focus({ preventScroll: true });
       r.ask.hidden = r.acts.hidden = true;
       r.up = null;
       if (listEl.children[i] !== r.row) listEl.insertBefore(r.row, listEl.children[i] || null);
