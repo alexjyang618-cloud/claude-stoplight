@@ -82,6 +82,10 @@
     return pace.runsOutAt ? 'amber' : '';
   }
 
+  // Codex's further limits, each some model's own, are keyed "<limit>:<window>"
+  // (lib/codex-usage.js); the plan's own have no colon.
+  const isFurther = (key) => String(key).includes(':');
+
   // Which of one agent's figures ([{ key, percent, resetsAt, windowMs }]) are
   // held by another: for each, the place in the list of the one that holds it,
   // or -1. A limit over a longer window that is reached holds those over
@@ -94,7 +98,7 @@
   function holders(list, now) {
     const all = list || [];
     const span = (b) => (b.windowMs > 0 ? b.windowMs : WINDOW_MS[b.key]) || 0;
-    const plain = (b) => Boolean(b) && b.key !== 'model' && b.key !== 'spend' && span(b) > 0;
+    const plain = (b) => Boolean(b) && !isFurther(b.key) && b.key !== 'model' && b.key !== 'spend' && span(b) > 0;
     return all.map((b, i) => {
       let by = -1;
       if (!plain(b)) return by;

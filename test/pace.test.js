@@ -1,6 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const Pace = require('../renderer/pace.js');
+const CodexUsage = require('../lib/codex-usage.js');
 
 const HOUR = 60 * 60 * 1000;
 const DAY = 24 * HOUR;
@@ -290,4 +291,22 @@ test('the ring shows the limit that was chosen, while it has a figure', () => {
   // and only what could be a choice is taken for one
   for (const good of ['auto', 'claude:weekly', 'codex:w1440', 'claude:model']) assert.ok(Pace.isChoice(good), good);
   for (const bad of ['', 'claude', 'claude:', ':weekly', 'claude:week ly', 'CLAUDE:weekly', 7, null, undefined, {}]) assert.ok(!Pace.isChoice(bad), String(bad));
+});
+
+// a Codex plan with a further, model's own limit, as the app-server says it
+// (lib/codex-usage.js), with that one's week used up
+function plan() {
+  const window = (used, mins, leftMs) => ({ usedPercent: used, windowDurationMins: mins, resetsAt: Math.round((NOW + leftMs) / 1000) });
+  const main = { limitId: 'codex', primary: window(95, 300, HOUR), secondary: window(40, 10080, 5 * DAY) };
+  const spark = { limitId: 'gpt_spark', limitName: 'GPT-5.3-Codex-Spark', primary: window(20, 300, 4 * HOUR), secondary: window(100, 10080, 3 * DAY) };
+  return CodexUsage.fromLimits({ rateLimits: main, rateLimitsByLimitId: { codex: main, gpt_spark: spark } }, NOW).readings;
+}
+
+test("a Codex model's own limit, used up, holds nothing and is held by nothing", () => {
+  const bars = plan();
+  assert.deepEqual(bars.map((b) => b.key), ['session', 'weekly', 'gpt_spark:session', 'gpt_spark:weekly']);
+  assert.deepEqual(Pace.holders(bars, NOW), [-1, -1, -1, -1]);
+  // and the plan's week, used up, does not hold the model's five hours
+  const full = bars.map((b) => (b.key === 'weekly' ? { ...b, percent: 100 } : b));
+  assert.deepEqual(Pace.holders(full, NOW), [1, -1, -1, -1]);
 });
