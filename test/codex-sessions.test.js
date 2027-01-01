@@ -488,12 +488,12 @@ test('a call that gives something back while its command waits to be allowed has
   const got = codex.asked(p.f, { tool_name: 'Bash', tool_input: { command: 'npm publish' } });
   p.s = sessions.onEvent(p.s, got.event[0], got.event[1], T + 2 * SEC, 'q1').session;
   // half a minute on, the program the command is in reports that it is still running
-  assert.deepEqual(p.take(Object.assign(result(T + 32 * SEC, 'c1'), { running: true })), { running: true });
+  assert.deepEqual(p.take(Object.assign(result(T + 32 * SEC, 'c1'), { running: true })), { running: true, yielded: true });
   assert.equal(p.s.state, 'permission');
   assert.equal(p.view().wait.ask, 'q1');
   // and the model waits on it, which is not a new thing for it to be doing
   assert.equal(p.take(call(T + 33 * SEC, 'w1', 'Wait', null)), null);
-  assert.deepEqual(p.take(Object.assign(result(T + 34 * SEC, 'w1'), { running: true })), { running: true });
+  assert.deepEqual(p.take(Object.assign(result(T + 34 * SEC, 'w1'), { running: true })), { running: true, yielded: true });
   assert.deepEqual([p.view().wait.tool, p.view().wait.subject], ['Shell', 'npm publish']);
   // allowed at last, it runs, and the wait that sees it finish is the answer
   p.take(call(T + 60 * SEC, 'w2', 'Wait', null));
@@ -617,4 +617,18 @@ test('a request is judged by what its process starts only while no other thread 
   // and so does a subagent of the same session, and the thread that launched them both
   assert.equal(codex.worksAlone(waiting, [waiting, thread('c', 'A', 's2')], pidOf), false);
   assert.equal(codex.worksAlone(waiting, [thread('A', 'A', 't1'), waiting], pidOf), false);
+});
+
+test('a call that comes back as still running says whether it is the one that was asked about', () => {
+  const p = asking([['a', 'Shell', 'npm publish'], ['b', 'Shell', 'npm run build']], bash('npm publish'));
+  // another, made alongside: Codex is still waiting for the answer, and it can still be given from the panel
+  assert.deepEqual(p.take(Object.assign(result(T + 32 * SEC, 'b'), { running: true, cell: '2' })), { running: true });
+  assert.equal(p.f.awaited.yielded, false);
+  assert.equal(p.view().wait.ask, 'q1');
+  // the one asked about: Codex has stopped waiting for it
+  assert.deepEqual(p.take(Object.assign(result(T + 33 * SEC, 'a'), { running: true, cell: '1' })), { running: true, yielded: true });
+  assert.equal(p.f.awaited.yielded, true);
+  // and where it is not known which was asked about, any of them may be it
+  const q = asking([['a', 'Shell', null, { full: 'tools.exec_command({cmd:`npm ${what}`})' }], ['b', 'Shell', 'git status']], bash('npm publish'));
+  assert.deepEqual(q.take(Object.assign(result(T + 32 * SEC, 'b'), { running: true, cell: '2' })), { running: true, yielded: true });
 });

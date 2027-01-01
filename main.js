@@ -947,9 +947,10 @@ function applyCodex(id, event, payload, now, ask, replay) {
 // A thread's file has moved on. If a request of its is being held for the
 // panel and the call it is about has come back as still running, Codex has
 // stopped waiting for it: it is let go of, so that Codex asks in its own
-// window, which is what stops its clock.
+// window, which is what stops its clock. (Another call made alongside, come
+// back as still running, says nothing of the one that is asked about.)
 function codexMoved(t, out) {
-  if (!out.running) return;
+  if (!out.yielded) return;
   for (const [ask, a] of [...asks]) {
     if (!a.codex || a.codex.t !== t) continue;
     livenessLog(`codex: ${ask} is let go of, Codex has stopped waiting for it`);
