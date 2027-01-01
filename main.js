@@ -8,7 +8,7 @@ const os = require('os');
 const G = require('./renderer/geometry.js'); // the opened widget's shape, shared with the page
 const Pace = require('./renderer/pace.js'); // what a limit is called, and which one the lamp's ring may be set to
 const { readJson, readKept, setAside, writeFile, writeChanged, writeJson, changeJson, bringOver } = require('./lib/files');
-const { takeOver } = require('./lib/listen');
+const { takeOver, insist } = require('./lib/listen');
 const sessionLib = require('./lib/sessions');
 const registry = require('./lib/registry');
 const contextLib = require('./lib/context');
@@ -1741,26 +1741,48 @@ function hookServer() {
   });
 }
 
+// (a port that is had goes on being listened on; until then there is no server)
+const LISTEN_AGAIN_MS = 30 * 1000;
+let stopTrying = () => {};
+
+function listeningOn(next) {
+  next.on('error', (err) => livenessLog(`server error: ${err && err.message}`));
+  server = next;
+}
+
 function startServer() {
-  server = hookServer();
-  server.on('error', (err) => {
+  const { port } = config;
+  const failed = (err) => {
     // (a scripted run has nobody to read a dialog: it says so in the log, and ends)
     if (err.code === 'EADDRINUSE' && SMOKE) {
-      livenessLog(`port ${config.port} is in use: the run cannot go on`);
-      console.error(`Port ${config.port} is in use, so the scripted run cannot go on. Put another in config.json in ${DATA_DIR}.`);
+      livenessLog(`port ${port} is in use: the run cannot go on`);
+      console.error(`Port ${port} is in use, so the scripted run cannot go on. Put another in config.json in ${DATA_DIR}.`);
       app.exit(3);
-    } else if (err.code === 'EADDRINUSE') {
-      dialog.showErrorBox(
-        NAME,
-        `Port ${config.port} is already in use, so hook events can't be received.\n` +
-          `If ${LEGACY.name}, which ${NAME} replaces, is still running, quit it from its tray icon and start ${NAME} again. ` +
-          `Otherwise pick a different port in Settings (tray menu) and the hooks will be reinstalled automatically.`
-      );
-    } else {
-      livenessLog(`server error: ${err && err.message}`);
+      return;
     }
+    livenessLog(`port ${port} could not be opened (${err.code || err.message}): trying again every half minute`);
+    if (SMOKE) return;
+    dialog.showErrorBox(
+      NAME,
+      (err.code === 'EADDRINUSE'
+        ? `Port ${port} is already in use, so hook events can't be received.\n` +
+          `If ${LEGACY.name}, which ${NAME} replaces, is still running, quit it from its tray icon: ${NAME} tries the port again every half minute. `
+        : `Port ${port} could not be opened (${err.code || err.message}), so hook events can't be received.\n${NAME} tries it again every half minute. `) +
+        `Otherwise pick a different port in Settings (tray menu) and the hooks will be reinstalled automatically.`
+    );
+  };
+  let late = false;
+  stopTrying = insist(hookServer, port, {
+    every: LISTEN_AGAIN_MS,
+    had: (next) => {
+      listeningOn(next);
+      if (late) livenessLog(`port ${port} is free now, and listened on`);
+    },
+    failed: (err) => {
+      late = true;
+      failed(err);
+    },
   });
-  server.listen(config.port, '127.0.0.1');
 }
 
 // Move to another port, as asked in the settings. `keep` writes the change down,
@@ -1768,13 +1790,17 @@ function startServer() {
 // not: then the one in use goes on being listened on (lib/listen.js).
 async function takePort(port, keep) {
   const next = hookServer();
-  const err = await takeOver(server, next, port, keep);
+  const had = server;
+  const err = await takeOver(had, next, port, keep);
   if (err) {
     livenessLog(`port ${port} could not be opened (${err.code || err.message}); still on ${config.port}`);
     return err;
   }
-  next.on('error', (e) => livenessLog(`server error: ${e && e.message}`));
-  server = next;
+  // (one that could not be had at the start is not wanted any more, and is let
+  // go of if it was had while this one was being opened)
+  stopTrying();
+  if (server && server !== had) server.close();
+  listeningOn(next);
   return null;
 }
 
@@ -2724,7 +2750,7 @@ function saveSettings(next) {
     if (port === config.port) keep();
     else {
       const err = await takePort(port, keep);
-      portNote = !err || err.code === 'NOTKEPT' ? '' : `Port ${port} could not be opened (another program may be using it), so ${NAME} is still on ${config.port}.`;
+      portNote = !err || err.code === 'NOTKEPT' ? '' : `Port ${port} could not be opened (another program may be using it), so ${NAME} is still set to ${config.port}.`;
       if (portNote) {
         asked = Object.assign({}, next, { port: config.port });
         keep();
