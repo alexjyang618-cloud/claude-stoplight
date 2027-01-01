@@ -13,3 +13,17 @@ test('the lamp names the failures nobody has looked at, and not the ones that ha
   assert.deepEqual(Page.lampNames('working', [...list, session('busy', { state: 'working' })]), ['busy']);
   assert.deepEqual(Page.lampNames('off', []), []);
 });
+
+test("only the user's own folder is written ~", () => {
+  const said = (cwd) => Page.tildePath(cwd, 'C:\\Users\\sam');
+  assert.equal(said('C:\\Users\\sam'), '~');
+  assert.equal(said('C:\\Users\\sam\\dev\\x'), '~\\dev\\x');
+  assert.equal(said('c:/users/Sam/dev'), '~/dev');
+  // the public folder, another's, and one whose name only begins the same
+  for (const other of ['C:\\Users\\Public', 'C:\\Users\\Public\\shared', 'C:\\Users\\alex\\dev', 'C:\\Users\\samantha', 'D:\\work']) assert.equal(said(other), other);
+  assert.equal(Page.tildePath('/home/sam/x', '/home/sam/'), '~/x');
+  assert.equal(Page.tildePath('/home/Sam', '/home/sam'), '/home/Sam');
+  // with no home folder told, nothing is taken for it
+  assert.equal(Page.tildePath('C:\\Users\\sam', ''), 'C:\\Users\\sam');
+  assert.equal(Page.tildePath(null, 'C:\\Users\\sam'), '');
+});

@@ -2114,6 +2114,8 @@ function sendConfigToWidget() {
       clickThroughIdle: !!config.clickThroughIdle,
       corner,
       dial: Pace.isChoice(config.dial) ? config.dial : Pace.AUTO,
+      // (a path in it is written ~ on the page)
+      home: os.homedir(),
     });
   }
 }

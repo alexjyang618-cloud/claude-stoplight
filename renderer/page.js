@@ -15,5 +15,19 @@
   // and is then as ready as any other.)
   const lampNames = (lamp, sessions) => sessions.filter((s) => (lamp === 'failed' ? lightOf(s) === 'failed' : s.state === lamp)).map((s) => s.label);
 
-  return { lightOf, lampNames };
+  // A folder as it is said: the user's own folder is written ~, so a path on
+  // show says no more about them than it must. (C:\Users\name\dev\x is
+  // ~\dev\x.) `home` is their folder as main has it: another's, or
+  // C:\Users\Public, is not theirs and is said as it is.
+  function tildePath(cwd, home) {
+    const path = String(cwd || '');
+    const own = String(home || '').replace(/[\\/]+$/, '');
+    if (!own) return path;
+    // (Windows takes either slash, and either case, for the same folder)
+    const written = (p) => (/^[A-Za-z]:/.test(own) ? p.replace(/\//g, '\\').toLowerCase() : p);
+    const rest = path.slice(own.length);
+    return written(path.slice(0, own.length)) === written(own) && /^($|[\\/])/.test(rest) ? `~${rest}` : path;
+  }
+
+  return { lightOf, lampNames, tildePath };
 });

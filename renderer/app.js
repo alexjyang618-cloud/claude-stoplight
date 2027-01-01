@@ -61,7 +61,7 @@ let data = { lamp: 'off', sessions: [], agents: [] };
 let usage = { providers: [] };
 // recent activity: { ready, windows: [{ key, tokens, sessions, ... }], providers: { <agent>: the same of its own } }
 let activity = { ready: false, windows: [] };
-let cfg = { scale: 1, dimIdle: false, clickThroughIdle: false, corner: 'br', dial: 'auto' };
+let cfg = { scale: 1, dimIdle: false, clickThroughIdle: false, corner: 'br', dial: 'auto', home: '' };
 
 // ------------------------------------------------------------------- wording
 
@@ -115,12 +115,8 @@ function fmtTokens(n) {
   return `${v >= 9.95 ? Math.round(v) : Math.round(v * 10) / 10}${unit}`;
 }
 
-// A folder as it is said: the user's own folder is written ~, so a path on
-// show says no more about them than it must. (C:\Users\name\dev\x is ~\dev\x.)
-function tildePath(cwd) {
-  const m = /^([A-Za-z]:[\\/]Users[\\/][^\\/]+|\/(?:home|Users)\/[^/]+)(?=$|[\\/])/.exec(String(cwd || ''));
-  return m ? `~${String(cwd).slice(m[0].length)}` : String(cwd || '');
-}
+// A folder as it is said, the user's own written ~ (renderer/page.js)
+const tildePath = (cwd) => Page.tildePath(cwd, cfg.home);
 
 // a command is broken between its words, not in the middle of --a-flag
 const unbroken = (text) => text.replace(/-/g, '-\u2060');
