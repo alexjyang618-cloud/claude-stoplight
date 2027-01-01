@@ -1900,6 +1900,7 @@ function refreshNames() {
 //    for a long command, is only when it finishes). lib/registry.js decides.
 let settleTimer = null; // a sync for records too new to judge
 function syncSessions() {
+  watchSessionsDir(); // (does nothing while the watch holds)
   try {
     reconcileSessions();
     if (refreshNames()) reconcileSessions();
@@ -2041,22 +2042,52 @@ function reconcileSessions() {
 }
 
 // Sync soon after the registry folder changes (a session starts, ends, or
-// flips between idle and busy), so the light follows within a second.
+// flips between idle and busy), so the light follows within a second. The
+// folder may not be there when the watching starts, and a watch may fail or
+// lose its folder: it is set again at the next sync, as Codex's is
+// (lib/codex-watch.js: watchLocks).
 let watchTimer = null;
-let watchingSessions = false;
+let sessionsWatch = null; // the watch, while it holds
+let watchMade = false; // the folder has been made for it, which is done once
+let watchFailure = null; // why it could not be set, so that it is said once
+
+function unwatchSessionsDir(w, why) {
+  livenessLog(`watch let go of: ${why}`);
+  try {
+    w.close();
+  } catch {}
+  if (sessionsWatch === w) sessionsWatch = null;
+}
+
 function watchSessionsDir() {
   // (not where there is no Claude Code: making its folder would be taken for it later)
-  if (watchingSessions || !agentPresent('claude')) return;
-  watchingSessions = true;
+  if (sessionsWatch || !agentPresent('claude')) return;
   try {
-    fs.mkdirSync(CLAUDE_SESSIONS_DIR, { recursive: true });
-    const w = fs.watch(CLAUDE_SESSIONS_DIR, { persistent: false }, () => {
+    // The folder is made the first time, so that it is watched before Claude
+    // Code has run. One that has gone since was deleted, and is not made again
+    // from here: Claude Code makes its own when it next starts a session.
+    if (!watchMade) fs.mkdirSync(CLAUDE_SESSIONS_DIR, { recursive: true });
+    else if (!fs.existsSync(CLAUDE_SESSIONS_DIR)) return;
+    watchMade = true;
+    const w = fs.watch(CLAUDE_SESSIONS_DIR, { persistent: false }, (event) => {
+      // The folder itself has been deleted. Windows gives no error for that: it
+      // says "rename" of the folder without end, and for as long as the watch
+      // is held nothing can be made under that name again (seen with Electron
+      // 45). So the watch is let go of at the first.
+      if (event === 'rename' && !fs.existsSync(CLAUDE_SESSIONS_DIR)) {
+        unwatchSessionsDir(w, 'its folder has gone');
+        return;
+      }
       clearTimeout(watchTimer);
       watchTimer = setTimeout(syncSessions, SYNC_DEBOUNCE_MS);
     });
-    w.on('error', (err) => livenessLog(`watch error: ${err && err.message}`));
+    w.on('error', (err) => unwatchSessionsDir(w, err && err.message));
+    sessionsWatch = w;
+    watchFailure = null;
   } catch (err) {
-    livenessLog(`watch failed: ${err && err.message}`);
+    const why = String(err && err.message);
+    if (why !== watchFailure) livenessLog(`watch failed: ${why}`);
+    watchFailure = why;
   }
 }
 
