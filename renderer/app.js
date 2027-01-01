@@ -1290,7 +1290,7 @@ function pointAt(x, y, settled) {
   // between the two, which is nothing, and that began to shut it.)
   if (at && at.closest('#plate')) {
     if (shown) setHot(shown);
-    readDay(at.closest('.bars'), x); // (last: it draws the plate anew, without what the pointer was found on)
+    readDay(at.closest('.bars'), x); // (last: it draws the plate again, and what the pointer was found on may be changed by that)
     return;
   }
   readDay(null);
