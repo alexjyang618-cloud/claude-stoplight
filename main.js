@@ -3687,7 +3687,7 @@ function toggleCodexHook(interactive) {
     removeCodexHook(interactive);
     return codexHookInstalled() ? 'It could not be removed.' : 'Removed. Codex is still followed, but not when it asks for permission.';
   }
-  if (!installCodexHook(interactive)) return 'It could not be installed: hooks.json could not be read or written.';
+  if (!installCodexHook(interactive)) return 'It could not be installed: hooks.json, or the script the hook runs, could not be read or written.';
   return 'Installed. Codex asks you to trust it the next time it starts.';
 }
 
