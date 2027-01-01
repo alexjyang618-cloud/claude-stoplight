@@ -165,10 +165,8 @@ const RESTORE_UNVERIFIED_MS = 10 * 60 * 1000;
 const NAMES_AGE_MS = 10 * 60 * 1000;
 const NAMES_SPACING_MS = 10 * 1000;
 // How full a session's context is is read from the end of its transcript, at
-// most this often while it works, and this much of the end to begin with.
+// most this often while it works (and how much of the end: lib/context.js).
 const CONTEXT_SPACING_MS = 10 * 1000;
-const TAIL_BYTES = 256 * 1024;
-const TAIL_MAX_BYTES = 4 * 1024 * 1024;
 // A permission prompt that can be answered from the panel is a hook that has
 // not returned yet, and Claude Code shows its own prompt meanwhile. It is let
 // go of after this long: a subagent's sooner, as Claude Code may refuse those
@@ -500,12 +498,14 @@ const branchOf = gitLib.watcher({
 // The tokens each has used, from the activity books: looked up again when the
 // books have been read, a session has come or gone, or a while has passed.
 const TOTALS_AGE_MS = 20 * 1000;
-let sessionTotals = null; // { at, count, map }
+let sessionTotals = null; // { at, ids, map }
 
 function totalsNow() {
   const now = Date.now();
-  if (!sessionTotals || sessionTotals.count !== sessions.size || Math.abs(now - sessionTotals.at) > TOTALS_AGE_MS) {
-    sessionTotals = { at: now, count: sessions.size, map: activityLib.sessionTotals(activityState, sessions.keys()) };
+  // (by who is there and not how many: one may have taken another's place)
+  const ids = [...sessions.keys()].join();
+  if (!sessionTotals || sessionTotals.ids !== ids || Math.abs(now - sessionTotals.at) > TOTALS_AGE_MS) {
+    sessionTotals = { at: now, ids, map: activityLib.sessionTotals(activityState, sessions.keys()) };
   }
   return sessionTotals.map;
 }
@@ -1517,7 +1517,7 @@ function goToCloud(id, s) {
 
 // How full a session's context is (lib/context.js). A terminal session's
 // status line says; for any other, its transcript does.
-const contextReads = new Map(); // session_id -> { file, at, busy, size }
+const contextReads = new Map(); // session_id -> { file, at, busy, last: { file, reply } }
 
 function noteContext(id, s, event, payload) {
   const said = contextLib.fromHook(payload);
@@ -1544,7 +1544,12 @@ async function readContext(id) {
   read.at = Date.now();
   try {
     if (!read.file) read.file = await findTranscript(id);
-    const found = read.file && (await lastReply(read.file));
+    // (an event may name another file while this one is being read)
+    const file = read.file;
+    if (!file) return;
+    const last = await lastReply(file, read.last && read.last.file === file ? read.last.reply : null);
+    read.last = { file, reply: last };
+    const found = last.found;
     if (!found || sessions.get(id) !== s || (s.context && s.context.exact)) return;
     const c = Object.assign({ model: null, size: null }, s.context, { tokens: found.tokens });
     if (found.model) c.model = found.model;
@@ -1583,18 +1588,10 @@ async function findTranscript(id) {
   return null;
 }
 
-async function lastReply(file) {
+async function lastReply(file, last) {
   const f = await fs.promises.open(file, 'r');
   try {
-    const { size } = await f.stat();
-    // one enormous tool result may be all that the first look takes in
-    for (let want = TAIL_BYTES; ; want *= 4) {
-      const take = Math.min(size, want);
-      const buf = Buffer.alloc(take);
-      const { bytesRead } = await f.read(buf, 0, take, size - take);
-      const found = contextLib.fromTranscript(buf.toString('utf8', 0, bytesRead));
-      if (found || take === size || want >= TAIL_MAX_BYTES) return found;
-    }
+    return await contextLib.lastReply(f, last);
   } finally {
     await f.close();
   }
@@ -3362,17 +3359,20 @@ function handleStatusLine(payload) {
   // own count
   const cost = payload.cost && typeof payload.cost === 'object' ? payload.cost : null;
   const figure = (v) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : null);
+  let news = false; // (most of its runs say what the last one did)
   if (s && cost) {
     const extra = { cost: figure(cost.total_cost_usd), added: figure(cost.total_lines_added), removed: figure(cost.total_lines_removed) };
     if (JSON.stringify(extra) !== JSON.stringify(extras.get(payload.session_id))) {
       extras.set(payload.session_id, extra);
-      if (!context) pushState();
+      news = true;
     }
   }
   if (s && context) {
-    s.context = contextLib.withStatusLine(s.context, context);
-    pushState();
+    const had = s.context;
+    s.context = contextLib.withStatusLine(had, context);
+    if (s.context !== had) news = true;
   }
+  if (news) pushState();
   const readings = usageLib.fromStatusLine(payload, now);
   if (usageLib.applyStatusLine(usageState, readings, { now, fresh, activeAt: heard ? s.lastEvent : 0 })) {
     saveUsage();
