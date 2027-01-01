@@ -19,6 +19,7 @@ const desk = windowsLib.open(); // the desktop's windows and processes
 const usageLib = require('./lib/usage');
 const activityLib = require('./lib/activity');
 const dismissLib = require('./lib/dismiss');
+const savedLib = require('./lib/saved');
 const statusline = require('./lib/statusline');
 const renewal = require('./lib/renew');
 const hooksLib = require('./lib/hooks');
@@ -221,15 +222,15 @@ const reaped = new Map();
 const badPids = new Map();
 // session_id -> when the user took it off the widget (lib/dismiss.js)
 let dismissed = new Map();
-// session_id -> the session as it was when it was, for taking that back
+// session_id -> a session the user has hidden, while it is still open. It is
+// shown nowhere, but kept up to date: taking the hiding back shows it as it is
+// by then, and when it ends it is noted like any other.
 const removed = new Map();
+// whose sessions have been looked at since the widget started: Claude Code's
+// in its list of processes, Codex's at its locks and files (lib/dismiss.js: idle)
+const looked = { claude: false, codex: false };
 
 // ---------------------------------------------------------------- config/state
-
-function clampInt(v, lo, hi, dflt) {
-  v = Math.round(Number(v));
-  return Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : dflt;
-}
 
 // (a scripted run with no settings of its own keeps off the port a widget in
 // use on the same computer would be listening on)
@@ -238,10 +239,10 @@ const SMOKE_PORT = 47716;
 function loadConfig() {
   const saved = readJson(CONFIG_PATH);
   config = Object.assign({}, DEFAULTS, SMOKE && !saved ? { port: SMOKE_PORT } : null, saved || {});
-  config.port = clampInt(config.port, 1024, 65535, DEFAULTS.port);
-  config.sizePct = clampInt(config.sizePct, SIZE_MIN, SIZE_MAX, DEFAULTS.sizePct);
-  config.pruneHours = clampInt(config.pruneHours, 1, 168, DEFAULTS.pruneHours);
-  config.notifyAfterSec = clampInt(config.notifyAfterSec, 0, 3600, DEFAULTS.notifyAfterSec);
+  config.port = savedLib.number(config.port, 1024, 65535, DEFAULTS.port);
+  config.sizePct = savedLib.number(config.sizePct, SIZE_MIN, SIZE_MAX, DEFAULTS.sizePct);
+  config.pruneHours = savedLib.number(config.pruneHours, 1, 168, DEFAULTS.pruneHours);
+  config.notifyAfterSec = savedLib.number(config.notifyAfterSec, 0, 3600, DEFAULTS.notifyAfterSec);
   config.statusLine = config.statusLine !== false;
   config.usageRenew = config.usageRenew !== false;
   config.answer = config.answer !== false;
@@ -249,7 +250,7 @@ function loadConfig() {
   config.notifyUsage = config.notifyUsage !== false;
   config.statusLineShow = config.statusLineShow === true;
   config.hideFullscreen = config.hideFullscreen === true;
-  config.idleHours = clampInt(config.idleHours, 0, 168, DEFAULTS.idleHours);
+  config.idleHours = savedLib.number(config.idleHours, 0, 168, DEFAULTS.idleHours);
   config.pushUrl = pushLib.addressOf(config.pushUrl) ? String(config.pushUrl).trim() : '';
   config.theme = THEMES.includes(config.theme) ? config.theme : DEFAULTS.theme;
   config.shortcut = shortcutOf(config.shortcut, DEFAULTS.shortcut);
@@ -314,13 +315,9 @@ function loadSessions() {
   ended = restoreEnded(saved && saved.ended, Date.now());
   if (saved && Array.isArray(saved.sessions)) {
     const now = Date.now();
-    for (const [id, r] of saved.sessions) {
-      if (dismissed.has(id)) continue;
-      const s = sessionLib.restore(r, now);
-      if (!s || (!s.pid && now - s.lastEvent > RESTORE_UNVERIFIED_MS)) continue;
-      if (r.used === true) s.used = true;
-      sessions.set(id, s);
-    }
+    const back = (rows) => sessionLib.restoreAll(rows, now).filter(([, s]) => s.pid || now - s.lastEvent <= RESTORE_UNVERIFIED_MS);
+    for (const [id, s] of back(saved.hidden)) if (dismissed.has(id)) removed.set(id, s);
+    for (const [id, s] of back(saved.sessions)) if (!dismissed.has(id)) sessions.set(id, s);
     pruneSessions();
   }
 }
@@ -343,10 +340,55 @@ function restoreEnded(saved, now) {
 // it was heard from through its hooks, in a folder, and is not one of our own
 // runs of Claude Code or a script's.
 function noteEnded(id, s, label) {
+  // (a script's run of a conversation leaves what was noted of it before)
+  if (s && s.script) return;
   ended = ended.filter((e) => e.id !== id);
   if (!s || s.registryOnly || !s.cwd || !/^[\w-]{1,80}$/.test(id) || !s.used) return;
   ended.unshift({ id, label: String(label || folderName(s.cwd) || id.slice(0, 8)).slice(0, 80), cwd: s.cwd, at: Date.now(), provider: s.provider === 'codex' ? 'codex' : 'claude' });
   ended = ended.slice(0, ENDED_MAX);
+}
+
+// Nothing more is kept of a session: on the widget, or hidden from it.
+function forget(id) {
+  sessions.delete(id);
+  removed.delete(id);
+  contextReads.delete(id);
+  extras.delete(id);
+  codexRestored.delete(id);
+  codexHistory.delete(id);
+}
+
+// A session is over, whether it was on the widget or hidden from it: noted, to
+// be taken up again (unless `note` is false), and let go of. One that has ended
+// has nothing left to be held off. Returns whether there was one.
+function endSession(id, note = true) {
+  const s = sessions.get(id) || removed.get(id);
+  if (s && note) noteEnded(id, s, sessions.has(id) ? sessionLabels().get(id) : ownLabel(id, s).label);
+  forget(id);
+  dismissed.delete(id);
+  return Boolean(s);
+}
+
+// A hidden session goes back on the widget, as the copy kept of it has it now.
+function bringBack(id) {
+  const s = removed.get(id);
+  removed.delete(id);
+  dismissed.delete(id);
+  if (!s || sessions.has(id)) return;
+  // what it was asking was let go of when it was taken off (sweepAsks): it is
+  // still up in its own window, and can only be answered there now
+  for (const ask of sessionLib.openAsks(s)) if (!asks.has(ask)) sessionLib.unask(s, ask);
+  sessions.set(id, s);
+  if (s.provider === 'codex') aboutCodex(id, s);
+}
+
+// What a hidden session goes on to do, short of being put to use, is taken into
+// the copy kept of it. Nothing of it is shown or counted.
+function keepHidden(id, event, payload, at, ask) {
+  const s = removed.get(id);
+  if (!s || !sessionLib.onEvent(s, event, payload, at, ask)) return;
+  if (s.provider === 'codex' && event === 'UserPromptSubmit') s.used = true;
+  persistSessions();
 }
 
 let persistTimer = null;
@@ -359,9 +401,9 @@ function flushSessions() {
   if (!persistTimer) return;
   clearTimeout(persistTimer);
   persistTimer = null;
-  const kept = [...sessions].map(([id, s]) => [id, Object.assign(sessionLib.serialize(s), { used: s.used === true })]);
+  const rows = (map) => [...map].map(([id, s]) => [id, sessionLib.serialize(s)]);
   try {
-    writeJson(STATE_PATH, { sessions: kept, dismissed: [...dismissed], ended });
+    writeJson(STATE_PATH, { sessions: rows(sessions), hidden: rows(removed), dismissed: [...dismissed], ended });
   } catch {}
 }
 
@@ -379,6 +421,13 @@ function folderName(cwd) {
   return (cwd && path.basename(cwd)) || null;
 }
 
+// What a session is called taken by itself: the name given with /rename if
+// there is one, else the project folder.
+function ownLabel(id, s) {
+  const chosen = Boolean(s.name && s.nameSource && s.nameSource !== 'derived');
+  return { chosen, label: chosen ? s.name : sessionLib.folderLabel(s.cwd, os.homedir()) || s.name || `session ${id.slice(0, 8)}` };
+}
+
 // What each session is called in the widget and in notifications: the name
 // given with /rename if there is one, else the project folder ("Home" for the
 // user's own folder: lib/sessions.js, folderLabel). Two sessions in
@@ -389,10 +438,7 @@ function folderName(cwd) {
 // there); anywhere else, in a notification or a menu, the name says it.
 function sessionLabels(marked = false) {
   const base = new Map();
-  for (const [id, s] of sessions) {
-    const chosen = Boolean(s.name && s.nameSource && s.nameSource !== 'derived');
-    base.set(id, { chosen, label: chosen ? s.name : sessionLib.folderLabel(s.cwd, os.homedir()) || s.name || `session ${id.slice(0, 8)}` });
-  }
+  for (const [id, s] of sessions) base.set(id, ownLabel(id, s));
   const count = new Map();
   const whose = new Map(); // label -> agent -> how many
   for (const [id, b] of base) {
@@ -563,13 +609,15 @@ function passTime(id, s, rec, now) {
 function pruneSessions() {
   const cutoff = Date.now() - config.pruneHours * 60 * 60 * 1000;
   let changed = dismissLib.prune(dismissed, Date.now());
-  for (const [id, s] of sessions) {
-    // (a Codex session is vouched for by its lock, for as long as that is held)
-    if (s.pid || (s.provider === 'codex' && codexWatch.thread(id))) continue;
-    if (!s.lastEvent || s.lastEvent < cutoff) {
-      sessions.delete(id);
-      changed = true;
+  for (const [id, s] of [...sessions, ...removed]) {
+    // (a copy is only of a session that is still held off)
+    if (!removed.has(id) || dismissed.has(id)) {
+      // (a Codex session is vouched for by its lock, for as long as that is held)
+      if (s.pid || (s.provider === 'codex' && codexWatch.thread(id))) continue;
+      if (s.lastEvent && s.lastEvent >= cutoff) continue;
     }
+    forget(id);
+    changed = true;
   }
   if (changed) {
     persistSessions();
@@ -585,7 +633,7 @@ function pruneSessions() {
 // Never one with something still to show: a result not looked at, commands in
 // the background.
 function putAwayIdle() {
-  const idle = dismissLib.idle(sessions, config.idleHours, Date.now());
+  const idle = dismissLib.idle(sessions, config.idleHours, Date.now(), looked);
   if (idle.length) removeSessions(idle);
 }
 
@@ -602,7 +650,7 @@ let askCount = 0;
 function canAsk(payload) {
   if (!config.answer || sessionLib.waitKindOf(payload.tool_name) !== 'permission') return false;
   const rec = registryNow().byId.get(payload.session_id);
-  return Boolean(rec && rec.entrypoint && !/^sdk/.test(rec.entrypoint));
+  return Boolean(rec && rec.entrypoint && !registry.isScript(rec));
 }
 
 // Keep a hook's request open until there is an answer to give it. `codex`: the
@@ -698,28 +746,28 @@ function handleEvent(event, payload, ask) {
   if (!id || !agentOn('claude')) return;
   // our own run of Claude Code (it loads no hooks; a version that did would land here)
   if (renewal.isRunDir(payload.cwd, RENEW_DIR, process.platform)) return;
+  const now = Date.now();
   // a session the user took off the widget stays off until it is put to use
   if (dismissed.has(id)) {
-    if (!dismissLib.wakes(event, payload, sessionLib.BLOCKED)) {
-      if (event !== 'SessionEnd') return;
+    const what = dismissLib.hidden(event, payload, sessionLib.BLOCKED);
+    if (what === 'keep') {
+      keepHidden(id, event, payload, now, ask);
+      return;
     }
-    dismissed.delete(id);
+    if (what === 'wake') bringBack(id);
     persistSessions();
   }
   if (event === 'SessionEnd') {
-    const gone = sessions.get(id);
-    if (!gone) return;
+    // (a run too short for the sync to have met it is still in Claude Code's list)
+    const ending = sessions.get(id);
+    if (ending && registry.isScript(registryNow().byId.get(id))) ending.script = true;
     // (a conversation cleared or swapped for another is not one to go back to
     // by that name: /clear starts a new one, and a resumed one comes back)
-    if (payload.reason !== 'clear') noteEnded(id, gone, sessionLabels().get(id));
-    sessions.delete(id);
-    contextReads.delete(id);
-    extras.delete(id);
+    if (!endSession(id, payload.reason !== 'clear')) return;
     persistSessions();
     pushState();
     return;
   }
-  const now = Date.now();
   const known = sessions.get(id) || null;
   const before = statsLib.mark(known);
   const r = sessionLib.onEvent(known, event, payload, now, ask);
@@ -728,11 +776,6 @@ function handleEvent(event, payload, ask) {
   // someone has typed something into it: it is a session worth remembering
   if (event === 'UserPromptSubmit' && s.asked) s.used = true;
   noteStats(before, s, now);
-  // taken up again: no longer one that has ended, and still one worth going back to
-  if (ended.some((e) => e.id === id)) {
-    ended = ended.filter((e) => e.id !== id);
-    s.used = true;
-  }
   if (!known) {
     sessions.set(id, s);
     if (reaped.has(id)) {
@@ -750,6 +793,11 @@ function handleEvent(event, payload, ask) {
     }
   }
   if (!s.pid) identifySession(id);
+  // taken up again: no longer one that has ended, and still one worth going back to
+  if (!s.script && ended.some((e) => e.id === id)) {
+    ended = ended.filter((e) => e.id !== id);
+    s.used = true;
+  }
   noteContext(id, s, event, payload);
   persistSessions();
   pushState();
@@ -792,8 +840,11 @@ function codexChanged() {
 function applyCodex(id, event, payload, now, ask, replay) {
   if (dismissed.has(id)) {
     // one the user took off the widget stays off until it is put to use
-    if (replay || !dismissLib.wakes(event, payload, sessionLib.BLOCKED)) return null;
-    dismissed.delete(id);
+    if (dismissLib.hidden(event, payload, sessionLib.BLOCKED, { replay, at: now, removedAt: dismissed.get(id) }) !== 'wake') {
+      keepHidden(id, event, payload, now, ask);
+      return null;
+    }
+    bringBack(id);
   }
   const known = sessions.get(id) || null;
   const before = replay ? null : statsLib.mark(known);
@@ -846,7 +897,7 @@ function codexTook(t, out, rec, { replay }) {
   // (one remembered from before the widget was last shut: what its own history
   // says over again is not news of it. codexFound puts it back.)
   if (replay && own && (out.events || []).length && !codexHistory.has(id) && !codexRestored.has(id)) {
-    const known = sessions.get(id);
+    const known = sessions.get(id) || removed.get(id);
     if (known) codexRestored.set(id, { unreadAt: known.unreadAt, lastEvent: known.lastEvent });
   }
   for (const [event, payload] of out.events || []) {
@@ -862,7 +913,7 @@ function codexTook(t, out, rec, { replay }) {
       checkLimits();
     }
   }
-  const s = sessions.get(id);
+  const s = sessions.get(id) || removed.get(id);
   if (!s) return;
   if (!own) {
     // what a subagent was told to do is its task
@@ -895,7 +946,7 @@ function codexTook(t, out, rec, { replay }) {
 function codexFound(t) {
   livenessLog(`codex: following ${t.thread.slice(0, 8)}${codexLib.isAgent(t.f) ? ' (a subagent)' : ''}`);
   if (!codexLib.isSession(t.f)) return;
-  const s = sessions.get(t.thread);
+  const s = sessions.get(t.thread) || removed.get(t.thread);
   if (!s) return;
   // What it finished before anyone was following it is not marked as new. And
   // one that was remembered is as it was left, looked at or not: its history
@@ -921,14 +972,10 @@ function codexGone(t) {
 }
 
 function dropCodex(id, why) {
-  const gone = sessions.get(id);
+  const gone = sessions.get(id) || removed.get(id);
   if (!gone || gone.provider !== 'codex') return;
   livenessLog(`codex: drop ${id.slice(0, 8)} (${why})`);
-  noteEnded(id, gone, sessionLabels().get(id));
-  sessions.delete(id);
-  extras.delete(id);
-  codexRestored.delete(id);
-  codexHistory.delete(id);
+  endSession(id);
   persistSessions();
   pushState();
 }
@@ -963,7 +1010,7 @@ function refreshCodexNames() {
   }
   codexNames = { stamp, map };
   let changed = false;
-  for (const [id, s] of sessions) if (s.provider === 'codex' && nameCodex(id, s)) changed = true;
+  for (const [id, s] of [...sessions, ...removed]) if (s.provider === 'codex' && nameCodex(id, s)) changed = true;
   if (changed) codexChanged();
 }
 
@@ -987,6 +1034,7 @@ function aboutCodex(id, s) {
   refreshCodexNames();
   nameCodex(id, s);
   const t = codexWatch.thread(id);
+  if (t && codexLib.isScript(t.f)) s.script = true;
   if (!t || (s.pid && running(s.pid))) return;
   let list = [];
   try {
@@ -1008,9 +1056,14 @@ const CODEX_GRACE_MS = 30 * 1000;
 
 function reconcileCodex() {
   const now = Date.now();
-  for (const [id, s] of [...sessions]) {
+  for (const [id, s] of [...sessions, ...removed]) {
     if (s.provider !== 'codex' || codexWatch.thread(id) || Math.abs(now - s.lastEvent) < CODEX_GRACE_MS) continue;
     dropCodex(id, 'no thread of it is open');
+  }
+  // (every thread that is open has had its file read by now)
+  if (!looked.codex) {
+    looked.codex = true;
+    putAwayIdle();
   }
 }
 
@@ -1019,11 +1072,12 @@ let codexStarted = false;
 // Follow Codex, or stop following it, as it stands now.
 function followCodex() {
   const on = agentOn('codex');
+  const theirs = () => [...sessions, ...removed].filter(([, s]) => s.provider === 'codex').map(([id]) => id);
   if (on === codexStarted) {
     // (not followed, and not since the start: the sessions remembered from
     // before are nobody's to keep up to date, and are not shown)
-    if (!on && [...sessions.values()].some((s) => s.provider === 'codex')) {
-      for (const [id, s] of [...sessions]) if (s.provider === 'codex') sessions.delete(id);
+    if (!on && theirs().length) {
+      theirs().forEach(forget);
       persistSessions();
       pushState();
     }
@@ -1036,7 +1090,8 @@ function followCodex() {
   }
   codexWatch.stop();
   codexWatch.clear();
-  for (const [id, s] of [...sessions]) if (s.provider === 'codex') sessions.delete(id);
+  looked.codex = false;
+  theirs().forEach(forget);
   persistSessions();
   pushState();
 }
@@ -1255,6 +1310,19 @@ async function readContext(id) {
     if (!err || err.code !== 'ENOENT') livenessLog(`context: ${String(id).slice(0, 8)} could not be read (${err && err.message})`);
   } finally {
     read.busy = false;
+  }
+}
+
+// The status line has been taken out, so a figure it gave will not be given
+// again: each session's transcript is read from here on, and now.
+function unpinContexts() {
+  for (const s of removed.values()) s.context = contextLib.unpinned(s.context);
+  for (const [id, s] of sessions) {
+    // (a Codex session's figures are its own file's, and stay)
+    if (s.provider === 'codex' || !s.context || !s.context.exact) continue;
+    s.context = contextLib.unpinned(s.context);
+    if (!contextReads.has(id)) contextReads.set(id, { file: null, at: 0, busy: false });
+    readContext(id);
   }
 }
 
@@ -1506,6 +1574,7 @@ function attachProcess(id, s, rec) {
   s.pid = rec.pid;
   s.pstart = rec.pstart;
   s.pname = names.get(rec.pid) || null;
+  s.script = registry.isScript(rec);
   if (!s.cwd && rec.cwd) s.cwd = rec.cwd;
   applyRegistryName(s, rec);
   livenessLog(`attach ${String(id).slice(0, 8)} pid=${rec.pid}`);
@@ -1572,7 +1641,8 @@ function refreshNames() {
 //  - drop a session whose process is gone (the same pid under a different image
 //    name means the pid was recycled; a process that started before the current
 //    boot cannot be alive — its pid survived in state.json across a reboot) or
-//    whose process has moved on to another session id (/clear, /resume);
+//    whose process has moved on to another session id (/clear, /resume), unless
+//    it has already been taken up in another process;
 //  - add live registry sessions we have never heard from (already running, or
 //    sitting idle, when the widget started), in the state the registry gives;
 //  - attach pids to sessions that still lack one;
@@ -1600,10 +1670,18 @@ function reconcileSessions() {
   let changed = false;
   const alive = (pid, pname, pstart) =>
     running(pid) && !(pname && names.has(pid) && names.get(pid) !== pname) && !(pstart && pstart < bootTime - 5000);
-  for (const [id, s] of [...sessions]) {
+  // a hidden one that Claude Code's record shows at work again is hidden no longer
+  for (const id of [...removed.keys()]) {
+    const rec = reg.byId.get(id);
+    if (!rec || !alive(rec.pid, null, rec.pstart) || !dismissLib.activeSince(rec, dismissed.get(id))) continue;
+    bringBack(id);
+    changed = true;
+  }
+  // (a hidden one's process is watched too: it ends like any other)
+  for (const [id, s] of [...sessions, ...removed]) {
     // (Codex's are kept in line with its locks: reconcileCodex)
     if (s.provider === 'codex') {
-      if (passTime(id, s, null, now)) changed = true;
+      if (!removed.has(id) && passTime(id, s, null, now)) changed = true;
       continue;
     }
     const rec = reg.byId.get(id);
@@ -1620,21 +1698,39 @@ function reconcileSessions() {
       const other = reg.byPid.get(s.pid);
       const replaced = Boolean(other && other.id !== id);
       if (replaced || !alive(s.pid, s.pname, s.pstart)) {
-        livenessLog(
-          `drop ${short} pid=${s.pid} was=${s.pname || '?'}` + (replaced ? ` (process moved on to ${other.id.slice(0, 8)})` : '')
-        );
-        noteEnded(id, s, sessionLabels().get(id));
-        sessions.delete(id);
-        extras.delete(id);
-        reaped.set(id, { at: now, pid: s.pid });
-        while (reaped.size > 200) reaped.delete(reaped.keys().next().value);
-        contextReads.delete(id);
-        changed = true;
-        continue;
+        // resumed since: the same session, with what has been heard of it from
+        // its new process
+        const next = registry.successor(s, rec, (r) => alive(r.pid, null, r.pstart), badPids.get(id));
+        if (next) {
+          attachProcess(id, s, next);
+          changed = true;
+        } else {
+          livenessLog(
+            `drop ${short} pid=${s.pid} was=${s.pname || '?'}` + (replaced ? ` (process moved on to ${other.id.slice(0, 8)})` : '')
+          );
+          endSession(id);
+          reaped.set(id, { at: now, pid: s.pid });
+          while (reaped.size > 200) reaped.delete(reaped.keys().next().value);
+          changed = true;
+          continue;
+        }
       }
     }
     if (!rec) continue;
     if (applyRegistryName(s, rec)) changed = true;
+    const command = registry.background(s, rec);
+    if (command) {
+      Object.assign(s, command);
+      changed = true;
+    }
+    // (what a hidden one is doing is put right when it is back)
+    if (removed.has(id)) continue;
+    // one brought back from before a restart has its transcript read now, as one
+    // just found has, and not only at its next hook
+    if (!contextReads.has(id)) {
+      contextReads.set(id, { file: null, at: 0, busy: false });
+      readContext(id);
+    }
     const fix = registry.dialog(s, rec, now) || registry.drift(s, rec, now);
     if (fix) {
       const was = s.state;
@@ -1677,6 +1773,7 @@ function reconcileSessions() {
         pid: rec.pid,
         pname: names.get(rec.pid) || null,
         pstart: rec.pstart,
+        script: registry.isScript(rec),
       })
     );
     livenessLog(`discover ${rec.id.slice(0, 8)} pid=${rec.pid} status=${rec.status || '?'}`);
@@ -1688,12 +1785,14 @@ function reconcileSessions() {
   // file changes again, so come back for it instead of leaving it to the timer.
   clearTimeout(settleTimer);
   if (holdFor) settleTimer = setTimeout(syncSessions, holdFor);
+  const first = !looked.claude;
+  looked.claude = true;
   if (changed) {
     persistSessions();
     pushState();
-    // (one found that has been idle too long already is not left up for a minute)
-    putAwayIdle();
   }
+  // (one found that has been idle too long already is not left up for a minute)
+  if (changed || first) putAwayIdle();
 }
 
 // Sync soon after the registry folder changes (a session starts, ends, or
@@ -2082,7 +2181,7 @@ function defaultLamp() {
 // screen's, so the widget stays where it was put.
 function migrateLamp() {
   const { x, y } = config;
-  if (typeof x !== 'number' || typeof y !== 'number') return null;
+  if (!savedLib.point({ x, y })) return null;
   const k = 0.7 * scale();
   const old = { x, y, width: Math.round(264 * k), height: Math.round(124 * k) };
   const centre = { x: old.x + old.width / 2, y: old.y + old.height / 2 };
@@ -2098,13 +2197,9 @@ function migrateLamp() {
   return lampAt(pos, c);
 }
 
-function validPoint(p) {
-  return Boolean(p && Number.isFinite(p.x) && Number.isFinite(p.y));
-}
-
 // The window's position from config; sets `corner` to match.
 function restorePosition() {
-  if (!validPoint(config.lamp)) {
+  if (!savedLib.point(config.lamp)) {
     config.lamp = migrateLamp() || defaultLamp();
     saveConfig();
   }
@@ -2352,7 +2447,7 @@ let portNote = ''; // why the last port asked for was not taken, for the page
 
 function saveSettings(next) {
   const turn = settingsTurn.then(async () => {
-    const port = clampInt(next.port, 1024, 65535, config.port);
+    const port = savedLib.number(next.port, 1024, 65535, config.port);
     let kept = next;
     if (port !== config.port) {
       const had = await takePort(port);
@@ -2370,11 +2465,11 @@ function saveSettings(next) {
 function applySettings(next) {
   const was = Object.assign({}, config);
   const flag = (key, dflt) => (typeof next[key] === 'boolean' ? next[key] : dflt);
-  config.port = clampInt(next.port, 1024, 65535, was.port);
-  config.sizePct = clampInt(next.sizePct, SIZE_MIN, SIZE_MAX, was.sizePct);
-  config.pruneHours = clampInt(next.pruneHours, 1, 168, was.pruneHours);
-  config.idleHours = clampInt(next.idleHours, 0, 168, was.idleHours);
-  config.notifyAfterSec = clampInt(next.notifyAfterSec, 0, 3600, was.notifyAfterSec);
+  config.port = savedLib.number(next.port, 1024, 65535, was.port);
+  config.sizePct = savedLib.number(next.sizePct, SIZE_MIN, SIZE_MAX, was.sizePct);
+  config.pruneHours = savedLib.number(next.pruneHours, 1, 168, was.pruneHours);
+  config.idleHours = savedLib.number(next.idleHours, 0, 168, was.idleHours);
+  config.notifyAfterSec = savedLib.number(next.notifyAfterSec, 0, 3600, was.notifyAfterSec);
   for (const key of ['statusLine', 'statusLineShow', 'usageRenew', 'dimIdle', 'clickThroughIdle', 'hideFullscreen', 'notify', 'notifySound', 'notifyDone', 'notifyUsage', 'answer']) {
     config[key] = flag(key, Boolean(was[key]));
   }
@@ -2579,14 +2674,14 @@ function goToSession(id) {
 }
 
 // The shortcut: to whoever needs the user most, and pressed again, to the next.
-// With nobody waiting it opens the panel instead.
-let jumped = { id: null, at: 0 };
+// With nothing to go to it opens the panel instead.
+let jumped = { place: null, at: 0 };
 
 function jump() {
   const now = Date.now();
-  const id = sessionLib.nextToVisit(sessions, now - jumped.at < JUMP_AGAIN_MS ? jumped.id : null);
-  jumped = { id, at: now };
-  if (id) goToSession(id);
+  const place = sessionLib.nextToVisit(sessions, now - jumped.at < JUMP_AGAIN_MS ? jumped.place : null);
+  jumped = { place, at: now };
+  if (place) goToSession(place.id);
   else openPanel();
 }
 
@@ -3027,7 +3122,7 @@ function handleStatusLine(payload) {
     }
   }
   if (s && context) {
-    s.context = Object.assign({}, s.context, context, { tokens: null, exact: true });
+    s.context = contextLib.withStatusLine(s.context, context);
     pushState();
   }
   const readings = usageLib.fromStatusLine(payload, now);
@@ -3417,6 +3512,7 @@ function removeStatusLine() {
   saveConfig();
   // (a command of the user's own that runs the wrapper still needs its files)
   if (!statusline.runsWrapper((readJson(CLAUDE_SETTINGS) || {}).statusLine, DATA_DIR)) removeWrapperFiles();
+  unpinContexts();
   return true;
 }
 
@@ -3621,7 +3717,6 @@ function removeSessions(ids) {
     sessions.delete(id);
     dismissed.set(id, now);
     removed.set(id, s);
-    while (removed.size > 50) removed.delete(removed.keys().next().value);
     // the page leaves something in its place while the panel is open
     if (win && !win.isDestroyed()) win.webContents.send('removed', { id, label: labels.get(id) });
     livenessLog(`removed ${String(id).slice(0, 8)} by hand`);
@@ -3633,15 +3728,7 @@ function removeSessions(ids) {
 }
 
 function restoreSession(id) {
-  const s = removed.get(id);
-  removed.delete(id);
-  dismissed.delete(id);
-  if (s && !sessions.has(id)) {
-    // what it was asking was let go of when it was taken off (sweepAsks): it is
-    // still up in its own window, and can only be answered there now
-    for (const ask of sessionLib.openAsks(s)) if (!asks.has(ask)) sessionLib.unask(s, ask);
-    sessions.set(id, s);
-  }
+  bringBack(id);
   persistSessions();
   pushState();
   syncSessions(); // it may have moved on, or ended, meanwhile
@@ -3750,6 +3837,7 @@ function resetSessions() {
   dismissed.clear();
   removed.clear();
   extras.clear();
+  contextReads.clear();
   persistSessions();
   pushState();
   // those still running come back at once
@@ -3928,7 +4016,7 @@ ipcMain.handle('settings:action', async (_e, name) => {
 ipcMain.on('settings:height', (_e, height) => {
   if (!settingsWin || settingsWin.isDestroyed()) return;
   const area = screen.getDisplayMatching(settingsWin.getBounds()).workArea;
-  settingsWin.setContentSize(SETTINGS_W, clampInt(height, 200, Math.max(200, area.height - 60), SETTINGS_H));
+  settingsWin.setContentSize(SETTINGS_W, savedLib.number(height, 200, Math.max(200, area.height - 60), SETTINGS_H));
   if (!settingsWin.isVisible()) {
     settingsWin.center();
     settingsWin.show();

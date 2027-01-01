@@ -82,3 +82,31 @@ test('a session that has sat unused long enough is put away; one with something 
   assert.deepEqual(dismiss.idle(all, undefined, now), []);
   assert.deepEqual(dismiss.idle(new Map(), 4, now), []);
 });
+
+test('nothing is put away before what it is doing has been looked at', () => {
+  const HOUR = 60 * 60 * 1000;
+  const now = Date.UTC(2026, 11, 30, 12, 0, 0);
+  // as they were left when the widget was shut, three hours ago
+  const s = (provider) => ({ provider, state: 'ready', since: now - 3 * HOUR, lastEvent: now - 3 * HOUR, unreadAt: null, bg: null, registryOnly: false });
+  const all = new Map([
+    ['a', s('claude')],
+    ['b', s('codex')],
+  ]);
+  assert.deepEqual(dismiss.idle(all, 1, now, {}), []);
+  assert.deepEqual(dismiss.idle(all, 1, now, { claude: true }), ['a']);
+  assert.deepEqual(dismiss.idle(all, 1, now, { codex: true }), ['b']);
+});
+
+test('an event of a hidden session ends it, brings it back, or is only taken into the copy kept of it', () => {
+  const at = (event, when) => dismiss.hidden(event, {}, BLOCKED, when);
+  assert.equal(at('SessionEnd'), 'end');
+  assert.equal(at('UserPromptSubmit'), 'wake');
+  assert.equal(at('Stop'), 'keep');
+  assert.equal(at('PostToolUse'), 'keep');
+  // read from a Codex file after the fact: put to use only if that was after it was hidden
+  assert.equal(at('UserPromptSubmit', { replay: true, at: NOW - 1, removedAt: NOW }), 'keep');
+  assert.equal(at('UserPromptSubmit', { replay: true, at: NOW + 1, removedAt: NOW }), 'wake');
+  assert.equal(at('Stop', { replay: true, at: NOW + 1, removedAt: NOW }), 'keep');
+  // one read as it is written is news, whatever the line says of when
+  assert.equal(at('PreToolUse', { replay: false, at: NOW - 1, removedAt: NOW }), 'wake');
+});
