@@ -426,21 +426,24 @@ function forecastSaid(r, now) {
 // The limit the lamp's ring shows, with whose it is: the one chosen in the
 // settings, while it has a figure; otherwise, of every agent's, the one that
 // binds first (pace.js: chosen, tightest). null when no figure is known.
-function tightestNow(now) {
-  const all = limitsNow(now);
+// (`all`, here and below: every agent's limits as limitsNow has them, from
+// whoever has worked them out for this moment already. render has, and each
+// redraw works them out once.)
+function tightestNow(now, all = limitsNow(now)) {
   return Pace.chosen(all, cfg.dial) || Pace.tightest(all.filter((r) => r.begun));
 }
 
 // The limit to say aloud beside the resting lamp: of every agent's, the most
 // pressing of those at red (pace.js: reddest), or null when none is. (Not a
 // figure too old to trust: on the panel that one is drawn dim, and not in red.)
-function reddestNow(now) {
-  return Pace.reddest(limitsNow(now).filter((r) => r.begun && !r.stale));
+function reddestNow(now, all = limitsNow(now)) {
+  return Pace.reddest(all.filter((r) => r.begun && !r.stale));
 }
 
-// every agent's limits in one list, each with whose it is
-function limitsNow(now) {
-  return usageNow(now).flatMap((p) => p.list.map((r) => Object.assign({ agent: p.name, provider: p.id }, r)));
+// every agent's limits in one list, each with whose it is (`figures`: the
+// agents with theirs, as usageNow has them, when that is worked out already)
+function limitsNow(now, figures = usageNow(now)) {
+  return figures.flatMap((p) => p.list.map((r) => Object.assign({ agent: p.name, provider: p.id }, r)));
 }
 
 // The agents that have figures, each with them: [{ id, name, plan, list }].
@@ -458,8 +461,7 @@ function usageHint() {
   return on.length ? 'Usage appears when Claude replies in a terminal' : '';
 }
 
-function renderUsage(now) {
-  const all = usageNow(now);
+function renderUsage(now, all = usageNow(now)) {
   setText(usageNone, usageHint());
   usageNone.hidden = all.length > 0 || !usageNone.textContent;
   limitsEl.hidden = !all.length;
@@ -1124,8 +1126,8 @@ const fmtReset = (t, now) => (t - now > 7 * 24 * 60 * MIN ? new Date(t).toLocale
 
 // Over an agent's figures: of each limit what the panel does not say, what its
 // sessions have used, and the last days one by one.
-function usagePlate(now, id) {
-  const p = usageNow(now).find((x) => x.id === id);
+function usagePlate(now, id, figures = usageNow(now)) {
+  const p = figures.find((x) => x.id === id);
   if (!p) return [];
   // its own tokens and sessions; with one agent followed, those are all there are
   const mine = (activity.ready && activity.providers && activity.providers[id]) || ((data.agents || []).length > 1 ? {} : activity);
@@ -1159,8 +1161,8 @@ function usagePlate(now, id) {
 
 // What the ring round the lamp's lights shows, in a line, since nothing on it
 // says so: "The ring on the lamp shows Claude's week, 71% used."
-function dialSaid(now) {
-  const r = tightestNow(now);
+function dialSaid(now, figures) {
+  const r = tightestNow(now, limitsNow(now, figures));
   return r ? `The ring on the lamp shows ${r.agent}\u2019s ${limitSpoken(r)}, ${r.percent}% used.` : '';
 }
 
@@ -1168,7 +1170,7 @@ function dialSaid(now) {
 // lamp is what the pointer is on; then the turns finished, how long they took,
 // how often the user was waited for; the week; and where the week's tokens
 // went.
-function todayPlate(now) {
+function todayPlate(now, figures) {
   const work = activity.work || { today: {}, week: {} };
   const rowsOf = (d, tokens) => {
     const list = [
@@ -1188,7 +1190,7 @@ function todayPlate(now) {
   // (a session in the user's own folder is called Home, and so is what was done there)
   const projects = ((activity.ready && activity.projects) || []).map((p) => ({ name: tildePath(p.cwd) === '~' ? 'Home' : p.name, tokens: p.tokens }));
   const sum = (list) => list.reduce((n, x) => n + x.tokens, 0);
-  const dial = dialSaid(now);
+  const dial = dialSaid(now, figures);
   return [
     part(head('Today', '', 'strong'), dial && el('div', 'note', dial), table('figures', rowsOf(work.today || {}, activity.ready && activity.today ? activity.today.tokens : null))),
     part(head('Last 7 days'), table('figures', rowsOf(work.week || {}, week ? week.tokens : null))),
@@ -1199,7 +1201,8 @@ function todayPlate(now) {
 }
 
 // Draws the plate and puts it in its place, and tells main where that is.
-function renderPlate(now) {
+// (`figures`: the usage as usageNow has it, when render has worked it out.)
+function renderPlate(now, figures) {
   const s = shown && shown.id ? data.sessions.find((x) => x.id === shown.id) : null;
   // (a session that has gone, or an agent whose figures have, has nothing to show)
   if (!shown || (shown.id && !(s && rows.has(s.id))) || (shown.usage && !provs.has(shown.usage))) {
@@ -1208,7 +1211,7 @@ function renderPlate(now) {
     reportLive();
     return;
   }
-  const parts = (s ? sessionPlate(s, now) : shown.usage ? usagePlate(now, shown.usage) : todayPlate(now)).filter(Boolean);
+  const parts = (s ? sessionPlate(s, now) : shown.usage ? usagePlate(now, shown.usage, figures) : todayPlate(now, figures)).filter(Boolean);
   // What is scrolled is the plate's one column, and that is kept: what is on
   // it is changed where it stands (remake). So one being read keeps its place,
   // and the scrollbar it is being dragged by, while a wait on it counts its
@@ -1747,8 +1750,9 @@ function render() {
   // the limit the dial shows; and the one at red, if any is, which is said in
   // words at rest, and is not a time for the lamp to be faint
   const figures = usageNow(now);
-  const lim = tightestNow(now);
-  const red = reddestNow(now);
+  const limits = limitsNow(now, figures);
+  const lim = tightestNow(now, limits);
+  const red = reddestNow(now, limits);
   setClass(
     root,
     classes(
@@ -1785,7 +1789,7 @@ function render() {
   setText(listNone, listHint());
 
   // The panel is kept current while it is shut, so it opens already right.
-  const lost = renderUsage(now);
+  const lost = renderUsage(now, figures);
   renderList(now);
   // An agent's figures have gone, and the keyboard was on them: from now it
   // is on what is next to where they were, as it is when a session goes. That
@@ -1798,7 +1802,7 @@ function render() {
   }
   // something may have moved under a pointer that has not
   if (pointer) pointAt(pointer.x, pointer.y);
-  if (shown) renderPlate(now);
+  if (shown) renderPlate(now, figures);
   renderLights();
   renderDial(lim, figures.length > 0);
   breatheTogether();
