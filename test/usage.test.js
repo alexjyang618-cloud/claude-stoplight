@@ -259,7 +259,7 @@ test('a refusal is waited out: ten minutes, doubling, an hour at most, and never
   assert.equal(usage.onFailure(usage.createState(), T0, {}), usage.NETWORK_RETRY_MS);
 });
 
-test('a new sign-in is tried at once, whatever was owed on the old one', () => {
+test('a sign-in that was refused is tried again at once when it is another', () => {
   const s = usage.createState();
   usage.decide(s, { now: T0, reason: 'startup', token: 'old', expired: false });
   usage.onAttempt(s, T0);
@@ -267,6 +267,40 @@ test('a new sign-in is tried at once, whatever was owed on the old one', () => {
   assert.equal(usage.decide(s, { now: T0 + 6 * MIN, reason: 'hover', token: 'old', expired: false }).fetch, false);
   assert.equal(usage.decide(s, { now: T0 + 6 * MIN, reason: 'hover', token: 'new', expired: false }).fetch, true);
   assert.equal(s.fails, 0);
+});
+
+test('a renewed sign-in ends no wait but one for the sign-in itself', () => {
+  const HOUR = 60 * MIN;
+  const hover = (now, token) => ({ now, reason: 'hover', token, expired: false, active: true });
+  // told to wait twelve hours: Claude Code renews its token an hour later, and the wait stands
+  const s = usage.createState();
+  usage.decide(s, hover(T0, 'old'));
+  usage.onAttempt(s, T0);
+  usage.onFailure(s, T0, { status: 429, retryAfter: 12 * HOUR });
+  assert.deepEqual(usage.decide(s, hover(T0 + HOUR, 'new')), { fetch: false, why: 'backing off' });
+  assert.equal(s.retryAt, T0 + 12 * HOUR);
+  assert.equal(s.fails, 1);
+  assert.equal(usage.decide(s, hover(T0 + 12 * HOUR, 'new')).fetch, true);
+  // so does one of our own after a server's fault, and the spacing after a dropped connection
+  for (const failure of [{ status: 500 }, { status: 429 }, {}]) {
+    const t = usage.createState();
+    usage.decide(t, hover(T0, 'old'));
+    usage.onAttempt(t, T0);
+    const wait = usage.onFailure(t, T0, failure);
+    assert.equal(usage.decide(t, hover(T0 + wait - 1, 'new')).fetch, false);
+  }
+  // which of the two it was survives a restart
+  const through = (st, now) => usage.restore(JSON.parse(JSON.stringify(usage.serialize(st))), now);
+  const refused = usage.createState();
+  usage.decide(refused, hover(T0, 'old'));
+  usage.onAttempt(refused, T0);
+  usage.onFailure(refused, T0, { status: 403 });
+  assert.equal(usage.decide(through(refused, T0 + 6 * MIN), hover(T0 + 6 * MIN, 'new')).fetch, true);
+  assert.equal(usage.decide(through(s, T0 + 2 * HOUR), hover(T0 + 2 * HOUR, 'newer')).fetch, false);
+  // and an answer leaves nothing of a refusal behind
+  usage.onFailure(refused, T0 + 6 * MIN, { status: 401 });
+  usage.onSuccess(refused, T0 + 40 * MIN, []);
+  assert.equal(refused.refused, 0);
 });
 
 test('success clears the backoff and records the figures', () => {
@@ -300,10 +334,11 @@ test('the books survive a restart, and a restart is no way round a wait', () => 
   back.readings = {};
   back.lastOkAt = 0;
   assert.deepEqual(usage.decide(back, later), { fetch: false, why: 'backing off' });
-  // ...for the same sign-in after another restart too, but not for a new one
+  // ...after another restart too, and for a renewed sign-in as for the same
+  // one: "asked too often" is said of the account
   const again = usage.restore(JSON.parse(JSON.stringify(usage.serialize(back))), later.now);
   assert.equal(usage.decide(again, later).fetch, false);
-  assert.equal(usage.decide(again, Object.assign({}, later, { token: 'another' })).fetch, true);
+  assert.equal(usage.decide(again, Object.assign({}, later, { token: 'another' })).fetch, false);
   // the token itself is never written down
   assert.ok(!JSON.stringify(usage.serialize(again)).includes('another'));
   // nonsense on disk is ignored, and a wait is never longer than one we could set
