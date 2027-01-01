@@ -143,6 +143,46 @@ test('Codex is asked when the figures are old and somebody is looking, and not t
   assert.equal(ask('timer', { now: NOW + 30 * MIN, active: false }).ask, false);
 });
 
+test('a further limit, which only Codex itself tells of, is asked after while the files keep the plan\'s own figures fresh', () => {
+  const spark = { limitId: 'spark', limitName: 'Spark', primary: { usedPercent: 31, windowDurationMins: 10080, resetsAt: secs(NOW + 50 * HOUR) }, secondary: null };
+  const working = (state, until) => {
+    // (a reply a minute, each writing the plan's own limit down in its file)
+    for (let at = NOW + MIN; at <= until; at += MIN) usage.apply(state, usage.fromLimits(fromFile(), at));
+  };
+  const ask = (state, reason, now, more) => usage.decide(state, Object.assign({ now, reason, signedIn: true, active: true }, more));
+  const state = usage.createState();
+  usage.onAttempt(state, NOW);
+  usage.onSuccess(state, NOW, usage.fromLimits(fromApp({ spark }), NOW));
+  working(state, NOW + 30 * MIN);
+  assert.equal(state.readings['spark:weekly'].asOf, NOW);
+  // somebody looks: Codex's own answer is old, and it is asked, at the pace it is asked anything
+  assert.equal(ask(state, 'hover', NOW + 4 * MIN).why, 'asked recently');
+  assert.equal(ask(state, 'hover', NOW + 5 * MIN).why, 'fresh enough');
+  assert.deepEqual(ask(state, 'hover', NOW + 6 * MIN), { ask: true, why: 'hover' });
+  // unprompted, as seldom as ever, and only with sessions running
+  assert.equal(ask(state, 'timer', NOW + 19 * MIN).why, 'fresh enough');
+  assert.equal(ask(state, 'timer', NOW + 21 * MIN).ask, true);
+  assert.equal(ask(state, 'timer', NOW + 21 * MIN, { active: false }).ask, false);
+  // a failure is waited out all the same
+  usage.onAttempt(state, NOW + 21 * MIN);
+  usage.onFailure(state, NOW + 21 * MIN);
+  assert.equal(ask(state, 'hover', NOW + 30 * MIN).why, 'backing off');
+  // its answer says the limit is no more: it goes, and the files are enough again
+  usage.onAttempt(state, NOW + 40 * MIN);
+  usage.onSuccess(state, NOW + 40 * MIN, usage.fromLimits(fromApp(), NOW + 40 * MIN));
+  assert.equal('spark:weekly' in state.readings, false);
+  working(state, NOW + 90 * MIN);
+  assert.equal(ask(state, 'hover', NOW + 90 * MIN).why, 'fresh enough');
+  assert.equal(ask(state, 'timer', NOW + 90 * MIN).why, 'fresh enough');
+  // with no further limit held, Codex is not asked while its files say enough
+  const plain = usage.createState();
+  usage.onAttempt(plain, NOW);
+  usage.onSuccess(plain, NOW, usage.fromLimits(fromApp(), NOW));
+  working(plain, NOW + 30 * MIN);
+  assert.equal(ask(plain, 'hover', NOW + 30 * MIN).why, 'fresh enough');
+  assert.equal(ask(plain, 'timer', NOW + 30 * MIN).why, 'fresh enough');
+});
+
 test('after a failure Codex is left alone, longer each time', () => {
   const state = usage.createState();
   assert.equal(usage.onFailure(state, NOW), 10 * MIN);
