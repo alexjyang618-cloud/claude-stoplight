@@ -2779,6 +2779,13 @@ function saveUsage() {
   usageSaveTimer = setTimeout(flushUsage, 500);
 }
 
+// For what a restart must not get round (that something has just been asked):
+// written before it is acted on, not a moment later.
+function saveUsageNow() {
+  saveUsage();
+  flushUsage();
+}
+
 function flushUsage() {
   if (!usageSaveTimer) return;
   clearTimeout(usageSaveTimer);
@@ -2853,6 +2860,7 @@ function refreshCodexUsage(reason) {
   const decision = codexUsageLib.decide(codexUsage, { now, reason: reason === 'stop' ? 'timer' : reason, signedIn: fs.existsSync(CODEX_AUTH), active });
   if (!decision.ask) return;
   codexUsageLib.onAttempt(codexUsage, now);
+  saveUsageNow();
   // Codex as it is on PATH; failing that, the one a session is open in
   let found = codexApp.find(process.env, process.platform);
   if (!found) {
@@ -2986,7 +2994,7 @@ function renewSignIn(reason) {
   }
   renewing = true;
   usageLib.onRenewStart(usageState, started);
-  saveUsage();
+  saveUsageNow();
   renewal.run(found, { cwd: RENEW_DIR, env: process.env }).then((how) => {
     renewing = false;
     const now = Date.now();
@@ -3037,6 +3045,7 @@ function refreshClaudeUsage(reason) {
   if (!decision.fetch) return;
   usageBusy = true;
   usageLib.onAttempt(usageState, now);
+  saveUsageNow();
   const failed = (what, failure) => {
     const wait = usageLib.onFailure(usageState, Date.now(), failure);
     livenessLog(`usage: ${what}; next try in ${Math.round(wait / 60000)} min`);

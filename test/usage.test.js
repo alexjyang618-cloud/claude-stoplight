@@ -173,8 +173,8 @@ test('it is asked at most once in five minutes, however often the tray is opened
   const ctx = (now, reason) => ({ now, reason, token: 't', expired: false, active: true });
   assert.equal(usage.decide(s, ctx(T0, 'hover')).fetch, true);
   usage.onAttempt(s, T0);
-  usage.onFailure(s, T0, {}); // a dropped connection: free to try again in two minutes...
-  assert.equal(usage.decide(s, ctx(T0 + 3 * MIN, 'hover')).fetch, false); // ...but not within five
+  usage.onFailure(s, T0, {}); // a dropped connection: no wait beyond the spacing
+  assert.equal(usage.decide(s, ctx(T0 + 3 * MIN, 'hover')).fetch, false);
   assert.equal(usage.decide(s, ctx(T0 + 3 * MIN, 'stop')).fetch, false);
   assert.equal(usage.decide(s, ctx(T0 + 3 * MIN, 'timer')).fetch, false);
   assert.equal(usage.decide(s, ctx(T0 + 5 * MIN + 1, 'hover')).fetch, true);
@@ -240,7 +240,7 @@ test('Retry-After: seconds or a date, capped', () => {
   assert.equal(usage.retryAfterMs('0', T0), 0);
   assert.equal(usage.retryAfterMs(null, T0), 0);
   assert.equal(usage.retryAfterMs(new Date(T0 + 90 * 1000).toUTCString(), T0), 90000);
-  assert.equal(usage.retryAfterMs('999999', T0), 2 * 60 * MIN);
+  assert.equal(usage.retryAfterMs('999999', T0), 24 * 60 * MIN);
   assert.equal(usage.retryAfterMs('soon', T0), 0);
 });
 
@@ -265,7 +265,7 @@ test('the books survive a restart, and a restart is no way round a wait', () => 
   // nonsense on disk is ignored, and a wait is never longer than one we could set
   assert.deepEqual(usage.restore('nope', T0).readings, {});
   assert.deepEqual(usage.restore({ readings: { session: { percent: 'x', asOf: T0 } } }, T0).readings, {});
-  assert.equal(usage.restore({ retryAt: T0 + 99 * 60 * MIN }, T0).retryAt, T0 + 2 * 60 * MIN);
+  assert.equal(usage.restore({ retryAt: T0 + 99 * 60 * MIN }, T0).retryAt, T0 + 24 * 60 * MIN);
   // figures from before any window they could describe are not restored
   assert.deepEqual(usage.restore({ readings: { session: { percent: 5, asOf: T0 - usage.KEEP_MS - MIN } } }, T0).readings, {});
 });
@@ -450,11 +450,50 @@ test('times from a clock that has since been put back hold nothing up', () => {
   assert.equal(s.lastAttemptAt, 0);
   assert.equal(s.lastOkAt, 0);
   assert.equal(s.readings.session.asOf, T0);
-  assert.ok(s.retryAt <= T0 + 2 * 60 * MIN);
+  assert.ok(s.retryAt <= T0 + 24 * 60 * MIN);
   assert.ok(s.renewAt <= T0 + 6 * 60 * MIN);
   // a wait that long is still a wait; with it over, the request goes out
   s.retryAt = 0;
   assert.equal(usage.decide(s, { now: T0, reason: 'hover', token: 'tok', expired: false, active: true }).fetch, true);
   // nothing to do when the clock is as it was
   assert.equal(usage.settleClock(fresh(T0), T0 + MIN), false);
+});
+
+test('a restart is no way round the five minutes between two requests', () => {
+  const through = (s, now) => usage.restore(JSON.parse(JSON.stringify(usage.serialize(s))), now);
+  const startup = (now) => ({ now, reason: 'startup', token: 't', expired: false });
+  // after a dropped connection, with no figures to show for it
+  const failed = usage.createState();
+  usage.onAttempt(failed, T0);
+  usage.onFailure(failed, T0, {});
+  assert.equal(usage.decide(through(failed, T0 + 3 * MIN), startup(T0 + 3 * MIN)).fetch, false);
+  assert.equal(usage.decide(through(failed, T0 + 5 * MIN), startup(T0 + 5 * MIN)).fetch, true);
+  // with a request that was still out when the widget quit
+  const out = usage.createState();
+  usage.onAttempt(out, T0);
+  assert.deepEqual(usage.decide(through(out, T0 + MIN), startup(T0 + MIN)), { fetch: false, why: 'asked recently' });
+  // nor is an expired sign-in renewed for it inside those five minutes
+  assert.equal(usage.decide(through(out, T0 + MIN), Object.assign(startup(T0 + MIN), { expired: true })).renew, undefined);
+  // a clock put back between the two runs does not lose the attempt: it counts
+  // as just made, which holds things up five minutes and no longer
+  const back = through(out, T0 - 30 * MIN);
+  assert.equal(back.lastAttemptAt, T0 - 30 * MIN);
+  assert.equal(usage.decide(back, startup(T0 - 30 * MIN)).fetch, false);
+  assert.equal(usage.decide(back, startup(T0 - 25 * MIN)).fetch, true);
+});
+
+test('a dropped connection costs only the usual spacing', () => {
+  assert.equal(usage.onFailure(usage.createState(), T0, {}), usage.MIN_SPACING_MS);
+});
+
+test('a longer wait the service asks for is kept to, up to a day, and through a restart', () => {
+  const DAY = 24 * 60 * MIN;
+  assert.equal(usage.retryAfterMs(String(5 * 60 * 60), T0), 5 * 60 * MIN);
+  assert.equal(usage.retryAfterMs('999999', T0), DAY);
+  const s = usage.createState();
+  usage.onFailure(s, T0, { status: 429, retryAfter: usage.retryAfterMs(String(5 * 60 * 60), T0) });
+  const back = usage.restore(JSON.parse(JSON.stringify(usage.serialize(s))), T0 + MIN);
+  assert.equal(back.retryAt, T0 + 5 * 60 * MIN);
+  assert.equal(usage.settleClock(back, T0 + 2 * MIN), false);
+  assert.equal(usage.restore({ retryAt: T0 + 99 * DAY }, T0).retryAt, T0 + DAY);
 });
