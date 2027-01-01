@@ -280,6 +280,43 @@ test('when the service cannot be asked, a session last seen at work is no longer
   assert.deepEqual(h.told.at(-1), { ids: ['a:idle'], news: false });
 });
 
+test('when every request fails, a session last seen at work is no longer said to be, and in the end is not shown', async (t) => {
+  const h = harness();
+  t.after(() => h.watch.stop());
+  h.answer.body = { data: [{ id: 'a' }] };
+  await h.watch.start();
+  h.answer = { throws: Object.assign(new Error('fetch failed'), { cause: { code: 'ENOTFOUND' } }) };
+  // (each look comes when the wait is over, so each one asks, and fails)
+  for (let i = 0; i < 4; i++) {
+    h.t = Math.max(h.watch.state().retryAt, h.t + 3 * MIN);
+    await h.watch.look('timer');
+  }
+  assert.equal(h.calls.length, 5);
+  assert.ok(h.t - START < cloud.STALE_MS);
+  assert.deepEqual(h.told.at(-1), { ids: ['a:working'], news: false });
+  h.t = START + cloud.STALE_MS + MIN;
+  await h.watch.look('timer');
+  assert.equal(h.calls.length, 6);
+  assert.deepEqual(h.told.at(-1), { ids: ['a:idle'], news: false });
+  h.t = START + cloud.KEEP_MS + MIN;
+  await h.watch.look('timer');
+  assert.equal(h.calls.length, 7);
+  assert.deepEqual(h.told.at(-1), { ids: [], news: false });
+});
+
+test('a request that could not be put on record leaves the rows to grow old all the same', async (t) => {
+  let writes = true;
+  const h = harness({ save: () => writes });
+  t.after(() => h.watch.stop());
+  h.answer.body = { data: [{ id: 'a' }] };
+  await h.watch.start();
+  writes = false;
+  h.t = START + cloud.STALE_MS + MIN;
+  await h.watch.look('timer');
+  assert.equal(h.calls.length, 1);
+  assert.deepEqual(h.told.at(-1), { ids: ['a:idle'], news: false });
+});
+
 test('stopped, it asks nothing more; and what is saved is what it starts from', async (t) => {
   const h = harness();
   h.answer.body = { data: [{ id: 'a', state: 'waiting' }] };
