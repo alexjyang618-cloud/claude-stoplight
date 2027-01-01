@@ -3633,13 +3633,13 @@ function tryWrapper() {
     let done = false;
     let timer = null;
     let child = null;
-    const finish = (ok, why) => {
+    const finish = (ok, why, after) => {
       if (done) return;
       done = true;
       clearTimeout(timer);
       wrapperTrials.delete(nonce);
       livenessLog(ok ? 'status line: the wrapper works' : `status line: the wrapper was not used (${why})`);
-      resolve(ok);
+      resolve(after ? after.then(() => ok) : ok);
     };
     wrapperTrials.set(nonce, () => {
       heard = true;
@@ -3654,12 +3654,9 @@ function tryWrapper() {
       finish(false, err.message);
       return;
     }
-    timer = setTimeout(() => {
-      try {
-        child.kill();
-      } catch {}
-      finish(false, 'it did not finish in 20 s');
-    }, 20000);
+    // (the user's own command is what hangs, two processes further down, and
+    // ending the wrapper alone would leave it there: lib/renew.js)
+    timer = setTimeout(() => finish(false, 'it did not finish in 20 s', renewal.endTree(child)), 20000);
     child.stdout.on('data', (chunk) => {
       printed += chunk.length;
     });
