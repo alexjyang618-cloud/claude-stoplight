@@ -388,6 +388,27 @@ test('what each session has used, a reply counted once', async (t) => {
   assert.equal(activity.sessionTotals(state, []).size, 0);
 });
 
+// books of these replies whose lists count how often they are gone through
+function watched(files) {
+  const state = activity.createState();
+  let walks = 0;
+  for (const [file, rec] of Object.entries(files)) {
+    const { entries, ...rest } = rec;
+    state.files[file] = Object.defineProperty(rest, 'entries', { enumerable: true, get: () => (walks++, entries) });
+  }
+  return { state, walks: () => walks };
+}
+
+test('with no session to be told of, no reply is gone through', async (t) => {
+  const root = scratch(t);
+  put(root, 'p/a.jsonl', [reply('1', HOUR, [1, 0, 0, 0])]);
+  const books = watched((await read(root)).files);
+  assert.equal(activity.sessionTotals(books.state, []).size, 0);
+  assert.equal(books.walks(), 0);
+  assert.equal(activity.sessionTotals(books.state, ['sess-a']).size, 1);
+  assert.ok(books.walks() > 0);
+});
+
 test('saved books of the new shape are taken back, and malformed ones are not', async (t) => {
   const root = scratch(t);
   const file = put(root, 'p/a.jsonl', [by('1', 'claude-opus-5-6', 5, { extra: { cwd: 'C:\\dev\\alpha' } })]);

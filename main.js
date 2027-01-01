@@ -500,12 +500,14 @@ const branchOf = gitLib.watcher({
 // The tokens each has used, from the activity books: looked up again when the
 // books have been read, a session has come or gone, or a while has passed.
 const TOTALS_AGE_MS = 20 * 1000;
-let sessionTotals = null; // { at, count, map }
+let sessionTotals = null; // { at, ids, map }
 
 function totalsNow() {
   const now = Date.now();
-  if (!sessionTotals || sessionTotals.count !== sessions.size || Math.abs(now - sessionTotals.at) > TOTALS_AGE_MS) {
-    sessionTotals = { at: now, count: sessions.size, map: activityLib.sessionTotals(activityState, sessions.keys()) };
+  // (by who is there and not how many: one may have taken another's place)
+  const ids = [...sessions.keys()].join();
+  if (!sessionTotals || sessionTotals.ids !== ids || Math.abs(now - sessionTotals.at) > TOTALS_AGE_MS) {
+    sessionTotals = { at: now, ids, map: activityLib.sessionTotals(activityState, sessions.keys()) };
   }
   return sessionTotals.map;
 }
