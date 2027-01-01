@@ -134,6 +134,18 @@ test('a subagent met mid-way (the widget has just started) is taken in', () => {
   assert.deepEqual([p.lamp(), p.view().stopped, p.view().agents.length], ['working', true, 1]);
 });
 
+test('the end of a subagent\'s call, heard after its session has closed, does not bring the session back', () => {
+  for (const event of ['PostToolUse', 'PostToolUseFailure']) {
+    const p = play();
+    assert.equal(p.at(0, event, agent('a1', bash('npm test'))), null);
+    assert.equal(p.s, null);
+    // in a session that is there, it still tells of a subagent not met before
+    p.at(1, 'UserPromptSubmit');
+    p.at(2, event, agent('a1', bash('npm test')));
+    assert.deepEqual(p.view().agents.map((a) => a.id), ['a1']);
+  }
+});
+
 test('a launch and its subagent are matched whichever is heard first', () => {
   const p = play();
   p.at(0, 'UserPromptSubmit');
@@ -290,6 +302,29 @@ test('another call of the same tool is not the answer', () => {
   assert.equal(p.lamp(), 'working');
 });
 
+test('two files of the same name in different folders are told apart, however each is written', () => {
+  const edit = (file_path) => ({ tool_name: 'Edit', tool_input: { file_path, old_string: 'a', new_string: 'b' } });
+  const p = play();
+  p.at(0, 'UserPromptSubmit');
+  p.s = asked(p.s, 1, edit('C:\\dev\\app\\src\\index.js'), 'q1');
+  p.s = asked(p.s, 1.1, edit('C:\\dev\\app\\test\\index.js'), 'q2');
+  S.answered(p.s, 'q1', T0 + 5 * SEC);
+  assert.equal(p.at(6, 'PostToolUse', edit('C:\\dev\\app\\src\\index.js')), null); // the one allowed has run
+  assert.deepEqual([p.lamp(), S.openAsks(p.s)], ['permission', ['q2']]);
+  // the same file by a longer path, with the other slashes, in another case
+  p.at(9, 'PostToolUse', edit('c:/Dev/app/test/index.js'));
+  assert.deepEqual([p.lamp(), S.openAsks(p.s)], ['working', []]);
+  for (const [before, after] of [['test/index.js', 'C:\\dev\\app\\test\\index.js'], ['.\\index.js', '/home/me/app/index.js'], ['C:\\dev\\app\\index.js', 'app/index.js']]) {
+    p.s = asked(p.s, 20, edit(before), 'q3');
+    p.at(21, 'PostToolUse', edit(after));
+    assert.deepEqual([before, S.openAsks(p.s)], [before, []]);
+  }
+  // (a name that only ends the same is another file)
+  p.s = asked(p.s, 30, edit('index.js'), 'q4');
+  assert.equal(p.at(31, 'PostToolUse', edit('C:\\dev\\app\\my-index.js')), null);
+  assert.deepEqual(S.openAsks(p.s), ['q4']);
+});
+
 test('two long commands that begin alike are still told apart', () => {
   const p = play();
   const start = `cd /c/dev && ${'x'.repeat(300)}`;
@@ -375,11 +410,25 @@ test('a request that can be answered here carries which it is and all of what it
   const e = S.view('x', asked(null, 0, edit, 'q3'), 'x').wait;
   assert.equal(e.subject, 'main.js (+1 \u22122)');
   assert.equal(e.full, 'C:\\dev\\main.js\n\n\u2212 a\n\u2212 b\n+ c');
-  const big = { tool_name: 'Write', tool_input: { file_path: 'a.txt', content: 'line\n'.repeat(3000) } };
+  // one of a few hundred lines is still all there
+  const big = { tool_name: 'Write', tool_input: { file_path: 'a.txt', content: 'line\n'.repeat(2000) } };
   const b = S.view('x', asked(null, 0, big, 'q4'), 'x').wait;
-  assert.deepEqual([b.subject, b.more, b.full.length], ['a.txt (+3000)', false, 4001]);
+  assert.deepEqual([b.subject, b.more, b.ask, b.full.length], ['a.txt (+2000)', false, 'q4', 'a.txt\n\n'.length + 2000 * '+ line\n'.length - 1]);
   // and a server's tool is everything it was given
   assert.equal(S.view('x', asked(null, 0, { tool_name: 'mcp__github__merge', tool_input: { pr: 7 } }, 'q5'), 'x').wait.full, '{\n  "pr": 7\n}');
+});
+
+test('a request that is not all there to be read is not one to answer from here', () => {
+  const edit = (content) => ({ tool_name: 'Write', tool_input: { file_path: 'a.txt', content }, permission_suggestions: [SUGGESTED] });
+  const patch = (command) => ({ tool_name: 'Edit', tool_subject: 'a.txt', tool_input: { command } }); // (Codex's)
+  for (const payload of [edit(`${'line\n'.repeat(4000)}and the last`), patch('+ line\n'.repeat(4000)), bash('y'.repeat(5000)), { tool_name: 'Write' }]) {
+    const s = asked(null, 0, payload, 'q1');
+    const w = S.view('x', s, 'x').wait;
+    // it says so, and the hook it came by has nothing to wait for
+    assert.deepEqual([w.more, w.ask, w.always, S.openAsks(s), s.state], [true, null, null, [], 'permission']);
+  }
+  // an edit may be longer than a command, whoever's it is
+  assert.equal(S.view('x', asked(null, 0, patch('+ line\n'.repeat(2000)), 'q1'), 'x').wait.more, false);
 });
 
 test('nothing that could matter is left out of a request without saying so', () => {
@@ -401,7 +450,7 @@ test('nothing that could matter is left out of a request without saying so', () 
   assert.equal(full('MultiEdit', { file_path: 'a.js', edits: [{ old_string: 'x', new_string: 'y' }, { old_string: 'p', new_string: 'q', replace_all: true }] }).text, 'a.js\nreplace_all: true\n\n\u2212 x\n\u2212 p\n+ y\n+ q');
   // one too big to be taken in whole comes with no input at all
   const w = S.view('x', asked(null, 0, { tool_name: 'Write' }, 'q1'), 'x').wait;
-  assert.deepEqual([w.ask, w.full, w.more], ['q1', null, true]);
+  assert.deepEqual([w.ask, w.full, w.more], [null, null, true]);
 });
 
 test('answered, the session goes back to work; answered again, nothing happens', () => {
@@ -500,9 +549,11 @@ test('while a conversation is being compacted it says so, and nothing else chang
   p.at(70, 'PreCompact');
   S.correct(p.s, { main: 'ready', since: T0 + 71 * SEC }, T0 + 71 * SEC); // Esc
   assert.equal(p.view().compacting, false);
-  // by hand between two turns, it stays ready
-  p.at(80, 'PreCompact', { trigger: 'manual' });
-  assert.deepEqual([p.view().compacting, p.lamp()], [true, 'ready']);
+  // by hand between two turns, it stays ready, and what is counted is the compacting
+  p.at(3 * 3600, 'PreCompact', { trigger: 'manual' });
+  assert.deepEqual([p.view().compacting, p.lamp(), p.view().since, p.view().compactingSince], [true, 'ready', T0 + 71 * SEC, T0 + 3 * 3600 * SEC]);
+  p.at(3 * 3600 + 20, 'PostCompact', { trigger: 'manual' });
+  assert.deepEqual([p.view().compacting, p.view().since, p.view().compactingSince], [false, T0 + 71 * SEC, null]);
 });
 
 test('what was last asked, and what came of it, are kept until the next prompt', () => {
@@ -541,6 +592,53 @@ test('when the tool call it is on began', () => {
     p.at(22, event, payload);
     assert.deepEqual([event, p.view().tool, p.view().toolSince], [event, null, null]);
   }
+});
+
+test('the call it is on is there in full beside its line, and nowhere on disk', () => {
+  const p = play();
+  const long = `echo one\n${'x'.repeat(600)} the end`;
+  p.at(0, 'UserPromptSubmit');
+  p.at(1, 'PreToolUse', bash(long));
+  assert.deepEqual([p.view().subject.length, p.view().full], [200, long]);
+  assert.ok(!JSON.stringify(S.serialize(p.s)).includes('echo one'));
+  p.at(2, 'PreToolUse', { tool_name: 'Read', tool_input: { file_path: 'C:\\dev\\api-server\\main.js' } });
+  assert.deepEqual([p.view().subject, p.view().full], ['main.js', 'C:\\dev\\api-server\\main.js']);
+  // there is an end to it, and it says when it has been reached
+  p.at(3, 'PreToolUse', bash('y'.repeat(9000)));
+  assert.deepEqual([p.view().full.length, p.view().full.endsWith('y\u2026')], [4000, true]);
+  p.at(4, 'PreToolUse', { tool_name: 'Odd' });
+  assert.equal(p.view().full, null);
+});
+
+test('a call that has ended is no longer timed, and its line stands until the next', () => {
+  for (const event of ['PostToolUse', 'PostToolUseFailure', 'PermissionDenied']) {
+    const p = play();
+    p.at(0, 'UserPromptSubmit');
+    p.at(1, 'PreToolUse', bash('npm test'));
+    // another that was made alongside has ended: this one goes on
+    p.at(5, event, bash('npm run lint'));
+    p.at(5, event, { tool_name: 'Read' });
+    assert.deepEqual([event, p.view().toolSince, p.view().full], [event, T0 + SEC, 'npm test']);
+    p.at(60, event, bash('npm test'));
+    assert.deepEqual([event, p.view().toolSince, p.view().full, p.view().tool, p.view().subject], [event, null, null, 'Bash', 'npm test']);
+    p.at(70, 'PreToolUse', bash('npm test'));
+    assert.equal(p.view().toolSince, T0 + 70 * SEC);
+    // one that does not say which it was is taken for the one of its tool
+    p.at(80, event, { tool_name: 'Bash' });
+    assert.equal(p.view().toolSince, null);
+    // a subagent's is its own
+    p.at(90, 'PreToolUse', bash('npm test'));
+    p.at(90, 'PreToolUse', agent('a1', bash('npm test')));
+    p.at(95, event, agent('a1', bash('npm test')));
+    assert.deepEqual([p.view().toolSince, p.view().agents[0].toolSince, p.view().agents[0].subject], [T0 + 90 * SEC, null, 'npm test']);
+  }
+  // asked about first, and run while another is asked about: it is over all the same
+  const p = play();
+  p.at(0, 'UserPromptSubmit');
+  p.s = asked(p.s, 1, bash('npm publish'), 'q1');
+  p.at(4, 'PreToolUse', bash('npm test'));
+  p.at(9, 'PostToolUse', bash('npm test'));
+  assert.deepEqual([p.lamp(), p.view().toolSince], ['permission', null]);
 });
 
 test("the permission mode is the main conversation's, as last heard", () => {
@@ -612,18 +710,60 @@ test('a session comes back from disk without what it was running', () => {
   assert.ok(!JSON.stringify(saved).includes('secret'));
   const back = S.restore(saved, T0 + MIN);
   assert.deepEqual([back.state, back.main, back.wait.kind, back.since, back.cwd], ['permission', 'working', 'permission', T0 + SEC, 'C:\\dev\\api-server']);
-  // stopped with subagents out: working until they are heard from, or not
-  p.at(5, 'PostToolUse', { tool_name: 'Bash' });
-  p.at(6, 'SubagentStart', agent('a1'));
-  p.at(7, 'Stop', running('a1'));
-  const again = S.restore(JSON.parse(JSON.stringify(S.serialize(p.s))), T0 + MIN);
-  assert.equal(again.state, 'working');
-  S.onTime(again, S.nextTime(again), false);
-  assert.equal(again.state, 'ready');
+
   // a file from before the two were kept apart
   const old = S.restore({ state: 'working', since: T0, lastEvent: T0, waitKind: null }, T0 + SEC);
   assert.deepEqual([old.state, old.main, old.wakeBy], ['working', 'working', null]);
   assert.equal(S.restore({ nonsense: 1 }, T0), null);
+});
+
+test('a subagent in the background is still at work after a restart, however quiet, and by no more than it takes to know it', () => {
+  const p = play();
+  p.at(0, 'UserPromptSubmit', { prompt: 'go' });
+  p.at(1, 'SubagentStart', agent('a1'));
+  p.at(2, 'Stop', running('a1'));
+  p.at(60, 'PreToolUse', agent('a1', bash('sleep 300 && echo secret')));
+  const saved = JSON.parse(JSON.stringify(S.serialize(p.s)));
+  assert.deepEqual(saved.agents, [{ id: 'a1', type: 'Explore', since: T0 + SEC, heard: T0 + MIN }]); // not its task, nor its command
+  const again = () => S.restore(JSON.parse(JSON.stringify(saved)), T0 + 2 * MIN);
+  const back = again();
+  assert.deepEqual([back.state, S.nextTime(back), S.view('x', back, 'x').agents.map((a) => [a.id, a.type, a.since])], ['working', null, [['a1', 'Explore', T0 + SEC]]]);
+  // its command takes five minutes, and nobody hears a thing
+  assert.equal(S.onTime(back, T0 + 6 * MIN, false), null);
+  // it ends as any does
+  p.s = back;
+  p.at(400, 'SubagentStop', agent('a1'));
+  assert.equal(S.nextTime(p.s), T0 + 400 * SEC + S.WAKE_MS);
+  // and if it never says so, it is dropped as any is, and its turn is not said to have taken that long
+  const quiet = again();
+  assert.ok(S.onTime(quiet, T0 + MIN + S.AGENT_QUIET_MS, false));
+  assert.deepEqual([quiet.state, quiet.turnMs, Boolean(quiet.unreadAt)], ['ready', null, true]);
+  // (heard to have ended, it is)
+  p.s = again();
+  p.at(300, 'Stop', running());
+  assert.equal(p.view().turnMs, 300 * SEC);
+  // one that had been quiet for that long already is not taken back: the
+  // session works until it is heard from, or is woken, or not
+  const late = S.restore(saved, T0 + MIN + S.AGENT_QUIET_MS);
+  assert.deepEqual([late.state, late.agents.size], ['working', 0]);
+  S.onTime(late, S.nextTime(late), false);
+  assert.equal(late.state, 'ready');
+});
+
+test('only subagents that outlive a turn are kept, and only those that make sense are brought back', () => {
+  const p = play();
+  p.at(0, 'UserPromptSubmit');
+  p.at(1, 'SubagentStart', agent('fore'));
+  assert.deepEqual(S.serialize(p.s).agents, []); // the turn itself is what is at work
+  p.at(2, 'Stop', running('back'));
+  const saved = S.serialize(p.s);
+  // (a Codex session's are found again by their own files)
+  assert.deepEqual([saved.agents.map((a) => a.id), S.serialize(Object.assign({}, p.s, { provider: 'codex' })).agents], [['back'], []]);
+  const odd = [null, 7, { id: '' }, { id: 'x', heard: 'now' }, { id: 'y', heard: T0 + 9 * MIN }, { id: 'z', heard: T0 }];
+  const back = S.restore(Object.assign({}, saved, { agents: odd }), T0 + MIN);
+  assert.deepEqual([...back.agents.values()].map((a) => [a.id, a.type, a.since, a.heard]), [['y', 'agent', T0 + MIN, T0 + MIN], ['z', 'agent', T0, T0]]);
+  // a file from before they were kept has none
+  assert.deepEqual([S.restore(Object.assign({}, saved, { agents: undefined }), T0 + MIN).wakeBy, S.restore(Object.assign({}, saved, { agents: 'x' }), T0 + MIN).agents.size], [T0 + MIN + S.WAKE_MS, 0]);
 });
 
 // ------------------------------------------------- allowed from now on

@@ -172,7 +172,9 @@ function words(s) {
 function stateSaid(s, now) {
   const ms = Math.max(0, now - s.since);
   if (s.wait || s.state === 'permission') return `Needs you ${fmtClock(ms)}`;
-  if (s.state === 'working' || s.compacting) return `Working ${fmtClock(ms)}`;
+  if (s.state === 'working') return `Working ${fmtClock(ms)}`;
+  // (asked for between two turns, it is counted by itself: the session has been ready for longer)
+  if (s.compacting) return `Working ${fmtClock(Math.max(0, now - s.compactingSince))}`;
   const word = s.failure ? 'Stopped' : s.unread ? 'Finished' : 'Ready';
   if (ms < MIN) return `${word} just now`;
   return word === 'Ready' ? `Ready ${fmtDur(ms)}` : `${word} ${fmtDur(ms)} ago`;
@@ -968,9 +970,9 @@ function sessionPlate(s, now) {
   if (!s.wait && s.said && s.state === 'ready' && !s.failure) list.push(part(head(`${agentName(s.provider)} said`, s.turnMs >= MIN ? `after ${fmtDur(s.turnMs)}` : ''), el('div', 'full', s.said)));
   // Why it stopped, as a sentence. (That it did, and when, is at the top.)
   if (!s.wait && s.failure) list.push(part(el('div', 'full', `${upper(String(s.failure))}${/[.!?]$/.test(s.failure) ? '' : '.'}`)));
-  // the call it is on, in full, and how long that has taken
-  if (!s.wait && s.state === 'working' && !s.compacting && s.tool && !(s.stopped && s.agents.length)) {
-    list.push(part(head('Running now', s.toolSince ? fmtDur(now - s.toolSince) : ''), el('div', 'full long', unbroken(call(s.tool, s.subject)))));
+  // the call it is on, in full, and how long that has taken (one that has ended is not running)
+  if (!s.wait && s.state === 'working' && !s.compacting && s.tool && s.toolSince && !(s.stopped && s.agents.length)) {
+    list.push(part(head('Running now', fmtDur(now - s.toolSince)), el('div', 'whole', unbroken(call(s.tool, s.full || s.subject)))));
   }
   if (s.agents.length) {
     const most = 5;

@@ -228,6 +228,49 @@ test('a dialog that opens after the last hook event turns the session red', () =
   assert.equal(registry.dialog(t, record({ status: 'busy', statusAt: T0 + MIN })), null);
 });
 
+test('a prompt put away with Esc as soon as it came is over too, once the status has stood', () => {
+  const s = blocked(T0);
+  const idle = record({ status: 'idle', statusAt: T0 + 300 });
+  assert.equal(registry.dialog(s, idle, T0 + 700), null); // it may yet be written again
+  const now = T0 + 300 + registry.IDLE_STANDS_MS + 1;
+  sessions.correct(s, registry.dialog(s, idle, now), now);
+  assert.deepEqual([...state(s), s.turnStart, s.unreadAt], ['ready', T0 + 300, null, null]);
+  // an idle from before the prompt is only a status not yet rewritten, and a busy one is no cancelling
+  assert.equal(registry.dialog(blocked(T0), record({ status: 'idle', statusAt: T0 - 300 }), T0 + MIN), null);
+  assert.equal(registry.dialog(blocked(T0), record({ status: 'busy', statusAt: T0 + 300 }), T0 + MIN), null);
+  // a subagent in the background asks while the conversation is idle: that it is idle is no answer
+  const b = heard('ready', T0 - SEC);
+  b.agents.set('a1', { id: 'a1', type: 'Explore', since: T0, heard: T0, background: true, wait: { kind: 'permission', tool: 'Bash', subject: 'x', since: T0 }, later: [] });
+  sessions.settle(b, T0);
+  assert.equal(registry.dialog(b, idle, T0 + MIN), null);
+});
+
+test('a status ends only the waits that began before it was written', () => {
+  const ask = (s, at, ask, extra) => sessions.onEvent(s, 'PermissionRequest', Object.assign({ session_id: 'x', tool_name: 'Bash', tool_input: { command: ask } }, extra), at, ask).session;
+  const agent = { agent_id: 'a1', agent_type: 'Explore' };
+  // a question is answered at 3.9 s, a subagent asks at 4 s, and the list is read after that
+  const s = blocked(T0);
+  ask(s, T0 + 4 * SEC, 'q2', agent);
+  const busy = record({ status: 'busy', statusAt: T0 + 3900 });
+  sessions.correct(s, registry.dialog(s, busy), T0 + 4200);
+  assert.deepEqual([...state(s), sessions.openAsks(s)], ['permission', T0 + 4 * SEC, ['q2']]);
+  assert.equal(registry.dialog(s, busy), null); // and it has nothing more to say
+  // the same for one of the session's own, asked for behind the one that was up
+  const own = ask(heard('working', T0 - MIN), T0, 'q1');
+  ask(own, T0 + 4 * SEC, 'q2');
+  sessions.correct(own, registry.dialog(own, busy), T0 + 4200);
+  assert.deepEqual([...state(own), sessions.openAsks(own)], ['permission', T0 + 4 * SEC, ['q2']]);
+  // one asked for since an idle was written says that the turn is not over,
+  // for the session and for a subagent it waits for
+  const idle = record({ status: 'idle', statusAt: T0 + 3900 });
+  for (const extra of [{}, agent]) {
+    const t = ask(heard('working', T0 - MIN), T0, 'q1');
+    ask(t, T0 + 4 * SEC, 'q2', extra);
+    sessions.correct(t, registry.dialog(t, idle), T0 + 4200);
+    assert.deepEqual([...state(t), t.main, sessions.openAsks(t)], ['permission', T0 + 4 * SEC, 'working', ['q2']]);
+  }
+});
+
 test('a newer status that is not a wait means the dialog was answered, whoever asked', () => {
   // still up; a status from the instant the wait began is not its answer
   assert.equal(registry.dialog(blocked(T0), waitingFor('permission prompt', T0 + 10 * SEC)), null);
@@ -242,7 +285,7 @@ test('a newer status that is not a wait means the dialog was answered, whoever a
   assert.deepEqual([...state(no), no.unreadAt], ['ready', T0 + 20 * SEC, null]);
   // a subagent's prompt is answered the same way
   const s = heard('ready', T0 - MIN);
-  s.agents.set('a1', { id: 'a1', type: 'Explore', since: T0, heard: T0, wait: { kind: 'permission', tool: 'Bash', subject: 'x', since: T0 } });
+  s.agents.set('a1', { id: 'a1', type: 'Explore', since: T0, heard: T0, wait: { kind: 'permission', tool: 'Bash', subject: 'x', since: T0 }, later: [] });
   sessions.settle(s, T0);
   assert.equal(s.state, 'permission');
   sessions.correct(s, registry.dialog(s, record({ status: 'busy', statusAt: T0 + 2 * SEC })), T0 + 2 * SEC);
