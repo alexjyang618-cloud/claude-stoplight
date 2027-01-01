@@ -262,6 +262,28 @@ function setClass(e, cls) {
 
 const classes = (...list) => list.filter(Boolean).join(' ');
 
+// Makes what is in `old` the same as `fresh`, nodes made anew to be in it, by
+// changing only what differs: a word, an attribute, a node that is no longer of
+// the same kind. What has not changed stays the node it was, and so does what
+// holds it: a plate that is being scrolled is never taken out of the page, its
+// scrollbar with it, for a figure on it that has changed.
+function remake(old, fresh) {
+  const was = [...old.childNodes];
+  fresh.forEach((node, i) => {
+    const at = was[i];
+    if (!at) old.append(node);
+    else if (at.isEqualNode(node)) return; // (as most of a plate is, from one second to the next)
+    else if (at.nodeName !== node.nodeName) at.replaceWith(node);
+    else if (at.nodeType !== Node.ELEMENT_NODE) at.data = node.data;
+    else {
+      for (const { name } of [...at.attributes]) if (!node.hasAttribute(name)) at.removeAttribute(name);
+      for (const { name, value } of node.attributes) setAttr(at, name, value);
+      remake(at, [...node.childNodes]);
+    }
+  });
+  for (const left of was.slice(fresh.length)) left.remove();
+}
+
 // What is measured in the page's own type (how wide a name is) is measured
 // again once the type has come: this counts up then.
 let typeSet = 0;
@@ -1168,8 +1190,6 @@ function todayPlate(now) {
   ];
 }
 
-let plateKey = '';
-
 // Draws the plate and puts it in its place, and tells main where that is.
 function renderPlate(now) {
   const s = shown && shown.id ? data.sessions.find((x) => x.id === shown.id) : null;
@@ -1177,23 +1197,20 @@ function renderPlate(now) {
   if (!shown || (shown.id && !(s && rows.has(s.id))) || (shown.usage && !provs.has(shown.usage))) {
     if (!shown || !gone.has(shown.id)) shown = null;
     plate.hidden = true;
-    plateKey = '';
     reportLive();
     return;
   }
   const parts = (s ? sessionPlate(s, now) : shown.usage ? usagePlate(now, shown.usage) : todayPlate(now)).filter(Boolean);
-  const key = parts.map((p) => p.outerHTML).join('');
-  if (key !== plateKey) {
-    // (one being read keeps its place when only a figure in it has changed)
-    const was = plate.firstElementChild ? plate.firstElementChild.scrollTop : 0;
-    const section = el('section');
-    section.append(...parts);
-    plateKey = key;
-    plate.replaceChildren(section);
-    plate.hidden = false;
-    section.scrollTop = was;
-  }
+  // What is scrolled is the plate's one column, and that is kept: what is on
+  // it is changed where it stands (remake). So one being read keeps its place,
+  // and the scrollbar it is being dragged by, while a wait on it counts its
+  // seconds.
+  const section = plate.firstElementChild || plate.appendChild(el('section'));
+  const back = plate.hidden;
+  remake(section, parts);
   plate.hidden = !parts.length;
+  // (one that comes back begins at its beginning)
+  if (back) section.scrollTop = 0;
   if (parts.length) placePlate();
   reportLive();
 }
