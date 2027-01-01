@@ -383,6 +383,7 @@ function forget(id) {
   codexRestored.delete(id);
   codexHistory.delete(id);
   codexWaits.delete(id);
+  codexLeft.delete(id);
 }
 
 // A session is over, whether it was on the widget or hidden from it: noted, to
@@ -859,6 +860,11 @@ const hereCodex = (s) => s.provider === 'codex' && !s.cloud;
 // sessions first met in what was read as history: what ended then is not news
 const codexHistory = new Set();
 const codexRestored = new Map(); // session id -> { unreadAt, lastEvent } as it was remembered, while its history is read
+// session id -> when it was last heard from before any of its history was read
+// (0 for one first met there), and whether a subagent's history is news, by
+// its follower: see codexTook
+const codexLeft = new Map();
+const codexTells = new WeakMap();
 // thread id -> what was kept of a request for permission it had up when the
 // widget was last shut (lib/codex-sessions.js: waitKept), until it is found
 let codexWaits = new Map();
@@ -974,7 +980,20 @@ function codexTook(t, out, rec, { replay }) {
     const known = sessions.get(id) || removed.get(id);
     if (known) codexRestored.set(id, { unreadAt: known.unreadAt, lastEvent: known.lastEvent });
   }
-  for (const [event, payload] of out.events || []) {
+  // A subagent's history, read over, is news only while it is still at work,
+  // or where its end is the first that is heard of its session's turn being
+  // over (lib/codex-sessions.js: agentTells). That is told by when the session
+  // was last heard from before any history of its was read, and is decided
+  // once for all of a thread's history.
+  const had = sessions.get(id) || removed.get(id) || null;
+  const last = had ? had.lastEvent : 0;
+  if (replay && (!had || !codexLeft.has(id))) codexLeft.set(id, last);
+  if (replay && !own && !codexTells.has(t.f)) {
+    const above = codexWatch.thread(id);
+    codexTells.set(t.f, codexLib.agentTells(t.f, above && above.f, { left: codexLeft.get(id), lastEvent: last }));
+  }
+  const events = replay && !own && !codexTells.get(t.f) ? [] : out.events || [];
+  for (const [event, payload] of events) {
     // its subagents that are still at work when its turn ends, as Claude Code
     // lists them, with the commands it left running
     if (event === 'Stop' && own) {
@@ -990,6 +1009,8 @@ function codexTook(t, out, rec, { replay }) {
   const s = sessions.get(id) || removed.get(id);
   if (!s) return;
   if (!own) {
+    // (what a subagent did before it was followed is not when its session was last heard from)
+    if (replay && s.lastEvent < last) s.lastEvent = last;
     // what a subagent was told to do is its task
     const a = out.asked ? s.agents.get(t.thread) : null;
     if (a && !a.what) {

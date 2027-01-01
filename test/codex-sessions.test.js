@@ -664,3 +664,40 @@ test('a command allowed before the first look at the programs is still one that 
   assert.equal(codex.runsSince(late, [7, 12, 15], T + 9700, RUNNING), false);
   assert.equal(codex.runsSince(late, [7, 12, 15], T + 11200, RUNNING), true);
 });
+
+test("a subagent whose work was over before its thread was found says nothing that is news", () => {
+  const sub = { id: 'thread-9', session: 'thread-1', source: 'subagent', sub: { parent: 'thread-1', kind: 'spawn', role: 'explorer', name: 'Ada' } };
+  const history = (...recs) => {
+    const f = codex.follower('thread-9');
+    const events = [meta(sub), ...recs].flatMap((rec) => (codex.take(f, rec) || {}).events || []);
+    return { f, events };
+  };
+  // The session's own history: a turn that ended five minutes in, and was looked at.
+  const parent = player();
+  for (const rec of [meta(), start(T), end(T + 300 * SEC)]) parent.take(rec);
+  parent.s.unreadAt = null;
+  const known = { left: T + 300 * SEC, lastEvent: T + 300 * SEC };
+  // Its subagent began and ended within that turn. Taken as news, that would
+  // put the session back to work, and then mark its old result as new.
+  const child = history(start(T + 200 * SEC, 's1'), end(T + 210 * SEC, { turn: 's1' }));
+  assert.equal(codex.agentTells(child.f, parent.f, known), false);
+  const replayed = sessions.restore(JSON.parse(JSON.stringify(sessions.serialize(parent.s))), T + 400 * SEC);
+  for (const [name, payload] of child.events) sessions.onEvent(replayed, name, payload, T + 210 * SEC);
+  sessions.onTime(replayed, T + 400 * SEC, null);
+  assert.equal(Boolean(replayed.unreadAt), true);
+
+  // one still at work is the session's subagent, as ever
+  assert.equal(codex.agentTells(history(start(T + 200 * SEC, 's1')).f, parent.f, known), true);
+  // One that ended after all that was known of the session, whose own turn
+  // was over by then: that turn, which waited for it, ended while nobody was looking.
+  const late = history(start(T + 200 * SEC, 's1'), end(T + 500 * SEC, { turn: 's1' }));
+  assert.equal(codex.agentTells(late.f, parent.f, known), true);
+  // unless the widget knew of it (it was followed to its end, and its thread is only found again),
+  assert.equal(codex.agentTells(late.f, parent.f, { left: T + 300 * SEC, lastEvent: T + 500 * SEC }), false);
+  // or the session was first met in its history, where nothing is news,
+  assert.equal(codex.agentTells(late.f, parent.f, { left: 0, lastEvent: T + 300 * SEC }), false);
+  // or has a turn of its own running now, or is not followed itself
+  parent.take(start(T + 600 * SEC, 't2'));
+  assert.equal(codex.agentTells(late.f, parent.f, known), false);
+  assert.equal(codex.agentTells(late.f, null, known), false);
+});
