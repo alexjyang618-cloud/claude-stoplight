@@ -513,6 +513,36 @@ test("a Codex subagent's replies belong to the session that started it, and to i
   assert.deepEqual(sum(await readCodex(dir, state)).projects, [{ name: 'Unknown', cwd: '', tokens: 5, sessions: 1 }]);
 });
 
+test("a subagent's rollout that names only its parent belongs to the session at the top, and to its folder", async (t) => {
+  const dir = scratch(t);
+  // (as an older Codex wrote them: no session is named, in the first line or by the counts)
+  const launched = (id, parent) => meta(id, { session_id: undefined, cwd: 'C:\\dev\\elsewhere', source: { subagent: { thread_spawn: { parent_thread_id: parent } } } });
+  put(dir, rollout('th-a'), [meta('th-a', { session_id: undefined }), counted([10, 0, 0, 0], 10)]);
+  put(dir, rollout('th-b'), [launched('th-b', 'th-a'), counted([5, 0, 0, 0], 5)]);
+  put(dir, rollout('th-c'), [launched('th-c', 'th-b'), counted([2, 0, 0, 0], 2)]); // one that a subagent launched
+  const state = await readCodex(dir);
+  assert.deepEqual(sum(state).windows.map((w) => [w.tokens, w.sessions]), [[17, 1], [17, 1], [17, 1]]);
+  assert.deepEqual(sum(state).projects, [{ name: 'alpha', cwd: 'C:\\dev\\alpha', tokens: 17, sessions: 1 }]);
+  assert.deepEqual([...activity.sessionTotals(state, ['th-a', 'th-b', 'th-c'])], [['th-a', { tokens: 17, replies: 3, firstAt: NOW - HOUR }]]);
+  // and after a restart
+  const saved = JSON.stringify(activity.serialize(state));
+  assert.deepEqual(activity.restore(JSON.parse(saved), NOW).files, state.files);
+
+  // books kept before the parent was: those it is missing from are read again, and only those
+  const old = JSON.parse(saved);
+  for (const r of Object.values(old.files)) delete r.parent;
+  const back = activity.restore(old, NOW);
+  assert.deepEqual(Object.values(back.files).map((r) => r.thread), ['th-a']);
+  await readCodex(dir, back);
+  assert.deepEqual(sum(back), sum(state));
+
+  // two that name each other, which Codex never writes, hold nothing up
+  const loop = scratch(t);
+  put(loop, rollout('th-x'), [launched('th-x', 'th-y'), counted([1, 0, 0, 0], 1)]);
+  put(loop, rollout('th-y'), [launched('th-y', 'th-x'), counted([3, 0, 0, 0], 3)]);
+  assert.equal(windows(await readCodex(loop))['24h'].tokens, 4);
+});
+
 test('a response with a usage record is not also counted from the running count', async (t) => {
   const dir = scratch(t);
   const file = put(dir, rollout('th-a'), [
