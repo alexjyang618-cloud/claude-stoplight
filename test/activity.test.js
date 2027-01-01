@@ -669,3 +669,22 @@ test('a reply dated later than now is counted only once that time has come', asy
   // it stays on the books, for when the clock has got there
   assert.equal(activity.summary(state, NOW + 2 * DAY, { dayStart: utcDay }).today.tokens, 1000);
 });
+
+test('a transcript rewritten to a greater length is read again from its start', async (t) => {
+  const root = scratch(t);
+  const file = put(root, 'p/a.jsonl', [reply('1', HOUR, [20, 0, 0, 0]), reply('2', HOUR, [20, 0, 0, 0])]);
+  const state = await read(root);
+  assert.equal(windows(state)['24h'].tokens, 40);
+  // restored to another history: longer, and nothing of the first left in it
+  put(root, 'p/a.jsonl', [reply('3', HOUR, [500, 0, 0, 0]), reply('4', HOUR, [600, 0, 0, 0]), prompt('and on')], { mtime: NOW + MIN });
+  assert.ok(fs.statSync(file).size > state.files[file].offset);
+  await read(root, state);
+  assert.equal(windows(state)['24h'].tokens, 1100);
+  // what is known of it is kept between runs, and one only added to is still only read on
+  const back = activity.restore(JSON.parse(JSON.stringify(activity.serialize(state))), NOW);
+  const more = `${reply('5', HOUR, [5, 0, 0, 0])}\n`;
+  fs.appendFileSync(file, more);
+  const r = await activity.refresh(back, { root, now: NOW });
+  assert.equal(r.read, Buffer.byteLength(more));
+  assert.equal(windows(back)['24h'].tokens, 1105);
+});
