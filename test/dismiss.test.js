@@ -82,3 +82,17 @@ test('a session that has sat unused long enough is put away; one with something 
   assert.deepEqual(dismiss.idle(all, undefined, now), []);
   assert.deepEqual(dismiss.idle(new Map(), 4, now), []);
 });
+
+test('nothing is put away before what it is doing has been looked at', () => {
+  const HOUR = 60 * 60 * 1000;
+  const now = Date.UTC(2026, 11, 30, 12, 0, 0);
+  // as they were left when the widget was shut, three hours ago
+  const s = (provider) => ({ provider, state: 'ready', since: now - 3 * HOUR, lastEvent: now - 3 * HOUR, unreadAt: null, bg: null, registryOnly: false });
+  const all = new Map([
+    ['a', s('claude')],
+    ['b', s('codex')],
+  ]);
+  assert.deepEqual(dismiss.idle(all, 1, now, {}), []);
+  assert.deepEqual(dismiss.idle(all, 1, now, { claude: true }), ['a']);
+  assert.deepEqual(dismiss.idle(all, 1, now, { codex: true }), ['b']);
+});

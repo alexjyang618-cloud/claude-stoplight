@@ -223,6 +223,9 @@ const badPids = new Map();
 let dismissed = new Map();
 // session_id -> the session as it was when it was, for taking that back
 const removed = new Map();
+// whose sessions have been looked at since the widget started: Claude Code's
+// in its list of processes, Codex's at its locks and files (lib/dismiss.js: idle)
+const looked = { claude: false, codex: false };
 
 // ---------------------------------------------------------------- config/state
 
@@ -566,7 +569,7 @@ function pruneSessions() {
 // Never one with something still to show: a result not looked at, commands in
 // the background.
 function putAwayIdle() {
-  const idle = dismissLib.idle(sessions, config.idleHours, Date.now());
+  const idle = dismissLib.idle(sessions, config.idleHours, Date.now(), looked);
   if (idle.length) removeSessions(idle);
 }
 
@@ -985,6 +988,11 @@ function reconcileCodex() {
     if (s.provider !== 'codex' || codexWatch.thread(id) || Math.abs(now - s.lastEvent) < CODEX_GRACE_MS) continue;
     dropCodex(id, 'no thread of it is open');
   }
+  // (every thread that is open has had its file read by now)
+  if (!looked.codex) {
+    looked.codex = true;
+    putAwayIdle();
+  }
 }
 
 let codexStarted = false;
@@ -1009,6 +1017,7 @@ function followCodex() {
   }
   codexWatch.stop();
   codexWatch.clear();
+  looked.codex = false;
   for (const [id, s] of [...sessions]) if (s.provider === 'codex') sessions.delete(id);
   persistSessions();
   pushState();
@@ -1641,12 +1650,14 @@ function reconcileSessions() {
   // file changes again, so come back for it instead of leaving it to the timer.
   clearTimeout(settleTimer);
   if (holdFor) settleTimer = setTimeout(syncSessions, holdFor);
+  const first = !looked.claude;
+  looked.claude = true;
   if (changed) {
     persistSessions();
     pushState();
-    // (one found that has been idle too long already is not left up for a minute)
-    putAwayIdle();
   }
+  // (one found that has been idle too long already is not left up for a minute)
+  if (changed || first) putAwayIdle();
 }
 
 // Sync soon after the registry folder changes (a session starts, ends, or
