@@ -57,8 +57,9 @@ test('nothing is run for an id or a folder that cannot be trusted, or with no Wi
   assert.deepEqual(terminal.launches(ID, CWD, { SystemRoot: 'Windows' }), []);
 });
 
-// a stand-in for child_process.spawn: `works` says which programs start
-function fake(works) {
+// a stand-in for child_process.spawn: `works` says which programs start and end
+// well. `ends` gives others their exit code, or null for one that goes on.
+function fake(works, ends = {}) {
   const calls = [];
   const spawn = (file, args, options) => {
     calls.push({ file, args, options });
@@ -66,7 +67,15 @@ function fake(works) {
     child.unref = () => {
       child.unreffed = true;
     };
-    setImmediate(() => child.emit(works.includes(file) ? 'spawn' : 'error', new Error('ENOENT')));
+    setImmediate(() => {
+      if (!works.includes(file) && !(file in ends)) {
+        child.emit('error', new Error('ENOENT'));
+        return;
+      }
+      child.emit('spawn');
+      const code = file in ends ? ends[file] : 0;
+      if (code !== null) setImmediate(() => child.emit('exit', code));
+    });
     return child;
   };
   return { spawn, calls };
@@ -92,4 +101,18 @@ test('without Windows Terminal a plain console is opened; with neither, nothing'
   };
   assert.equal(await terminal.open(ID, CWD, throws, ENV), null);
   assert.equal(await terminal.open('bad id', CWD, plain.spawn, ENV), null);
+});
+
+test('one that starts and at once gives up is not believed: the plain console is tried', async () => {
+  const gaveUp = fake([CMD], { [WT]: 1 });
+  assert.equal(await terminal.open(ID, CWD, gaveUp.spawn, ENV), 'cmd.exe');
+  assert.deepEqual(gaveUp.calls.map((c) => c.file), [WT, CMD]);
+  // and with the console failing as well, nothing was opened
+  assert.equal(await terminal.open(ID, CWD, fake([], { [WT]: 1, [CMD]: 1 }).spawn, ENV), null);
+});
+
+test('one that is still running after a moment is the terminal itself', async () => {
+  const stays = fake([CMD], { [WT]: null });
+  assert.equal(await terminal.open(ID, CWD, stays.spawn, ENV, 'claude', 20), 'wt.exe');
+  assert.equal(stays.calls.length, 1);
 });
