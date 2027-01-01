@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { readJson, writeJson, bringOver, backup, changeJson } = require('../lib/files');
+const { readJson, writeJson, writeChanged, bringOver, backup, changeJson } = require('../lib/files');
 
 const scratch = () => fs.mkdtempSync(path.join(os.tmpdir(), 'telltale-files-'));
 
@@ -46,6 +46,27 @@ test('what cannot be read is null: missing, damaged; a byte-order mark is not da
   assert.equal(readJson(path.join(dir, 'bad.json')), null);
   fs.writeFileSync(path.join(dir, 'bom.json'), '\uFEFF{"a":1}');
   assert.deepEqual(readJson(path.join(dir, 'bom.json')), { a: 1 });
+});
+
+test('a script that already says what it should is not written again, and one that does not is replaced whole', () => {
+  const dir = scratch();
+  const file = path.join(dir, 'deep', 'line.ps1');
+  const first = Buffer.from('\uFEFFone\r\n');
+  assert.equal(writeChanged(file, first), true);
+  assert.ok(fs.readFileSync(file).equals(first));
+  // whoever is running it has the file open: what is not written is not disturbed
+  const fd = fs.openSync(file, 'r');
+  const was = fs.fstatSync(fd).ino;
+  assert.equal(held(Infinity, () => assert.equal(writeChanged(file, first), false)), 0);
+  assert.equal(writeChanged(file, '\uFEFFone\r\n'), false);
+  assert.equal(fs.statSync(file).ino, was);
+  fs.closeSync(fd);
+  assert.equal(writeChanged(file, 'two\n'), true);
+  assert.equal(fs.readFileSync(file, 'utf8'), 'two\n');
+  // one that cannot be replaced is left as it was, and the caller is told
+  held(Infinity, () => assert.throws(() => writeChanged(file, 'three\n'), { code: 'EPERM' }));
+  assert.equal(fs.readFileSync(file, 'utf8'), 'two\n');
+  assert.deepEqual(fs.readdirSync(path.dirname(file)), ['line.ps1']);
 });
 
 // fs.renameSync standing in for a file another program is holding

@@ -7,7 +7,7 @@ const path = require('path');
 const os = require('os');
 const G = require('./renderer/geometry.js'); // the opened widget's shape, shared with the page
 const Pace = require('./renderer/pace.js'); // what a limit is called, and which one the lamp's ring may be set to
-const { readJson, writeFile, writeJson, changeJson, bringOver } = require('./lib/files');
+const { readJson, writeFile, writeChanged, writeJson, changeJson, bringOver } = require('./lib/files');
 const { takeOver } = require('./lib/listen');
 const sessionLib = require('./lib/sessions');
 const registry = require('./lib/registry');
@@ -2163,12 +2163,7 @@ function codexHookComplete() {
 // whether the script is there as it should be.
 function writeCodexScript() {
   try {
-    const text = hooksLib.codexScript(config.port);
-    let had = null;
-    try {
-      had = fs.readFileSync(CODEX_SCRIPT, 'utf8');
-    } catch {}
-    if (had !== text) writeFile(CODEX_SCRIPT, text);
+    writeChanged(CODEX_SCRIPT, hooksLib.codexScript(config.port));
     return true;
   } catch (err) {
     livenessLog(`codex: the hook's script could not be written (${err && err.message})`);
@@ -3564,10 +3559,11 @@ function wrapperGone(entry) {
   return Boolean(script) && !fs.existsSync(script);
 }
 
+// (Claude Code may be running them as they are written, after any reply: each is
+// there whole, before and after, and one that is right already is left alone)
 function writeWrapperFiles(original) {
-  fs.mkdirSync(DATA_DIR, { recursive: true });
   for (const file of statusline.wrapperFiles(original, config.port)) {
-    fs.writeFileSync(path.join(DATA_DIR, file.name), statusline.encode(file));
+    writeChanged(path.join(DATA_DIR, file.name), statusline.encode(file));
   }
   // the shell it found last time may not be the one it runs under now
   try {
