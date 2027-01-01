@@ -606,10 +606,10 @@ function canAsk(payload) {
 }
 
 // Keep a hook's request open until there is an answer to give it. `codex`: the
-// thread it is of, when it is Codex's: { t, hwnd }.
+// thread it is of, when it is Codex's: { t, hwnd, until }.
 function holdAsk(res, payload, codex = null) {
   const ask = `q${(askCount += 1)}`;
-  const timer = setTimeout(() => letGo(ask), codex ? CODEX_HOLD_MS : payload.agent_id ? ASK_HOLD_AGENT_MS : ASK_HOLD_MS);
+  const timer = setTimeout(() => letGo(ask), codex ? Math.max(0, codex.until - Date.now()) : payload.agent_id ? ASK_HOLD_AGENT_MS : ASK_HOLD_MS);
   asks.set(ask, { res, timer, codex });
   res.on('close', () => {
     if (!asks.has(ask)) return;
@@ -841,7 +841,7 @@ function codexTook(t, out, rec, { replay }) {
   const now = Date.now();
   const at = Math.min(rec.at || now, now);
   if (out.limits) takeCodexLimits(out.limits, at);
-  const id = codexLib.sessionOf(t.f);
+  const id = t.session;
   const own = codexLib.isSession(t.f);
   // (one remembered from before the widget was last shut: what its own history
   // says over again is not news of it. codexFound puts it back.)
@@ -850,9 +850,11 @@ function codexTook(t, out, rec, { replay }) {
     if (known) codexRestored.set(id, { unreadAt: known.unreadAt, lastEvent: known.lastEvent });
   }
   for (const [event, payload] of out.events || []) {
-    // its subagents that are still at work when its turn ends, as Claude Code lists them
+    // its subagents that are still at work when its turn ends, as Claude Code
+    // lists them, with the commands it left running
     if (event === 'Stop' && own) {
-      payload.background_tasks = codexWatch.agents(id).map((a) => ({ id: a.thread, type: 'subagent', status: 'running', agent_type: (a.f.meta.sub && (a.f.meta.sub.role || a.f.meta.sub.name)) || 'agent' }));
+      const agents = codexWatch.agents(id).map((a) => ({ id: a.thread, type: 'subagent', status: 'running', agent_type: (a.f.meta.sub && (a.f.meta.sub.role || a.f.meta.sub.name)) || 'agent' }));
+      payload.background_tasks = [...agents, ...(payload.background_tasks || [])];
     }
     applyCodex(id, event, payload, at, null, replay);
     if (event === 'Stop' && own && !replay) {
@@ -870,6 +872,12 @@ function codexTook(t, out, rec, { replay }) {
       codexChanged();
     }
     return;
+  }
+  // one it had left running has ended (Claude Code says so only with its next turn)
+  if (out.background && s.bg) {
+    s.bg = out.background.length ? out.background.slice(0, 20) : null;
+    if (!s.bg) s.bgSince = null;
+    codexChanged();
   }
   if (out.asked) Object.assign(s, { asked: out.asked, used: true });
   // (the model may have been named before the session was here to be told)
@@ -906,7 +914,7 @@ function codexFound(t) {
 // Its lock has been let go of: the session is over, or (a subagent) its work is.
 function codexGone(t) {
   if (codexLib.isAgent(t.f)) {
-    if (t.f.turn) applyCodex(codexLib.sessionOf(t.f), 'SubagentStop', { agent_id: t.thread, agent_type: 'agent' }, Date.now(), null, false);
+    if (t.f.turn) applyCodex(t.session, 'SubagentStop', { agent_id: t.thread, agent_type: 'agent' }, Date.now(), null, false);
     return;
   }
   dropCodex(t.thread, 'its lock was let go of');
@@ -1041,33 +1049,38 @@ function followCodex() {
 // the panel: the user is being asked (not a reviewer of Codex's own, and not a
 // script), answering from the panel is wanted, and they are not at the
 // session's window, where the prompt would otherwise be waiting for them.
+//
+// Its user is shown nothing anywhere until then, so the time it may be held
+// runs from when it came, the reading of its file included; that file alone is
+// read; and a request that is known not to be for the panel waits for no
+// reading at all.
 async function codexHook(event, payload, res) {
+  const came = Date.now();
   const nothing = () => {
     if (res.writableEnded) return;
     res.statusCode = 204;
     res.end();
   };
+  const late = setTimeout(nothing, CODEX_HOLD_MS);
   try {
     const id = payload && typeof payload.session_id === 'string' ? payload.session_id.toLowerCase() : null;
     if (event !== 'PermissionRequest' || !id || !agentOn('codex')) return nothing();
     noteCodexHeard();
     const thread = typeof payload.agent_id === 'string' && payload.agent_id ? payload.agent_id.toLowerCase() : id;
     if (thread === id) codexWatch.know(id, payload.transcript_path);
-    let t = codexWatch.thread(thread);
-    if (!t) {
-      codexWatch.expect(thread);
-      await codexWatch.sync();
-    }
+    const known = codexWatch.thread(thread);
+    if (!config.answer || (known && !codexOffer(known, payload))) nothing();
     // the call it is about is the last thing in the file: read up to it
-    await codexWatch.poll();
-    t = codexWatch.thread(thread);
+    const t = await codexWatch.find(thread);
     if (!t) {
       livenessLog(`codex: a request from ${thread.slice(0, 8)}, which is not being followed`);
       return nothing();
     }
-    const got = codexLib.asked(t.f, payload);
-    if (got.skip) return nothing();
-    const session = codexLib.sessionOf(t.f);
+    // (a subagent's is shown with its session, which may not have been come to yet)
+    if (!codexWatch.thread(t.session)) await codexWatch.find(t.session);
+    const got = codexLib.asked(t.f, payload, came);
+    if (got.skip || got.over) return nothing();
+    const session = t.session;
     const now = Date.now();
     if (got.review) {
       // Codex's own reviewer answers most of these in seconds
@@ -1083,9 +1096,8 @@ async function codexHook(event, payload, res) {
       watchCodexWaits();
       return;
     }
-    const s = sessions.get(session);
-    const hwnd = config.answer && !res.writableEnded && !res.destroyed ? codexWindowAway(s) : 0;
-    const ask = hwnd ? holdAsk(res, payload, { t, hwnd }) : null;
+    const hwnd = res.writableEnded || res.destroyed ? 0 : codexOffer(t, payload);
+    const ask = hwnd ? holdAsk(res, payload, { t, hwnd, until: came + CODEX_HOLD_MS }) : null;
     livenessLog(`codex: ${session.slice(0, 8)} asks leave for ${got.event[1].tool_name}${ask ? `, held for the panel as ${ask}` : ', answered in its own window'}`);
     applyCodex(session, got.event[0], got.event[1], now, ask, false);
     // (let go of at once if nothing came of it, or it is too long to be read on the panel)
@@ -1095,7 +1107,15 @@ async function codexHook(event, payload, res) {
   } catch (err) {
     livenessLog(`codex: the hook's request could not be taken (${err && err.message})`);
     nothing();
+  } finally {
+    clearTimeout(late);
   }
+}
+
+// The window to hold a request of this thread's for the panel against, or 0
+// when it is not to be held, as far as is known now.
+function codexOffer(t, payload) {
+  return config.answer && codexLib.canOffer(t.f, payload) ? codexWindowAway(sessions.get(t.session)) : 0;
 }
 
 // The window a session is in, when there is one and the user is not at it; 0
@@ -1162,11 +1182,11 @@ function watchCodexWaits() {
     }
     let procs = null;
     for (const t of waiting) {
-      const id = codexLib.sessionOf(t.f);
+      const id = t.session;
       const s = sessions.get(id);
       const w = t.f.awaited;
       if (!s || !s.pid) continue;
-      const others = codexWatch.threads().some((o) => o !== t && o.f.turn && codexLib.sessionOf(o.f) !== id && (sessions.get(codexLib.sessionOf(o.f)) || {}).pid === s.pid);
+      const others = codexWatch.threads().some((o) => o !== t && o.f.turn && o.session !== id && (sessions.get(o.session) || {}).pid === s.pid);
       if (others) continue;
       try {
         procs = procs || desk.processes();

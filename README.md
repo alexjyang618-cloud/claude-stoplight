@@ -63,7 +63,7 @@ When an agent asks for permission, its row has **Allow** and **Deny** under the 
 - Questions and plans are answered in the session's own window, where there is room to.
 - A run in a script is never held up for an answer.
 
-**Codex's prompt is held only briefly.** Codex waits for its hook before it shows its own prompt, so while the panel has the request, Codex's window does not. Telltale therefore holds one for at most 20 seconds, and only when you are not at that session's window: if you are, or the moment you come to it, Codex asks you there as it always did. After the 20 seconds the row still says what is being asked, without the buttons, and a click takes you to the window to answer. A request that Codex's own reviewer is deciding is not shown unless it is still undecided after half a minute.
+**Codex's prompt is held only briefly.** Codex waits for its hook before it shows its own prompt, so while the panel has the request, Codex's window does not. Telltale therefore holds one for at most 20 seconds from when Codex asks, and only when you are not at that session's window: if you are, or the moment you come to it, Codex asks you there as it always did. One too long to show is not held at all. After the 20 seconds the row still says what is being asked, without the buttons, and a click takes you to the window to answer. A request that Codex's own reviewer is deciding is not shown unless it is still undecided after half a minute.
 
 It is on by default. **Settings → Sessions → Allow and deny from the panel** turns it off for both.
 
@@ -164,7 +164,7 @@ It also reads Claude Code's own list of running processes (`%USERPROFILE%\.claud
 Codex writes each session down as it goes, in `%USERPROFILE%\.codex\sessions\`, and holds a lock on a small file for as long as the session is open. Telltale reads those, and nothing else is asked of Codex for it:
 
 - **A session is there** while its lock is held, and gone within about 20 s of the lock being let go of. The program holding the lock is the one whose window a click goes to.
-- **What it is doing** is read from the end of its file as it grows: the prompt, each call and its result, the tokens, the end of the turn or what stopped it. Only what the panel shows is kept, and only in memory.
+- **What it is doing** is read from the end of its file as it grows: the prompt, each call and its result, the tokens, the commands it leaves running and their end, the end of the turn or what stopped it. Only what the panel shows is kept, and only in memory.
 - **Subagent threads** belong to the session that started them. Threads Codex opens for itself (to review a request, to compact a conversation) are not sessions.
 - **A session that was not touched for six hours** when the widget starts is left alone until it is used.
 
