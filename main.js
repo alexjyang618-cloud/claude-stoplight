@@ -2691,6 +2691,8 @@ function openSettings() {
   settingsWin.setSkipTaskbar(true);
   neverZoomed(settingsWin);
   settingsWin.loadFile(path.join(__dirname, 'renderer', 'settings.html'));
+  // (gone to sign in to Codex and come back, its user looks here at once)
+  settingsWin.on('focus', offerAgents);
   settingsWin.on('closed', () => {
     settingsWin = null;
     setShortcut(); // in case it was closed while choosing one
@@ -2831,13 +2833,22 @@ function switchAgent(agent) {
 const dialChoices = (usage) => Pace.choices({ agents: agentsOn().map((id) => ({ id, name: AGENT_NAMES[id] })), providers: usage.providers, chosen: config.dial });
 let dialChoicesGiven = '';
 
+// Which agents are on this computer and whether Codex is signed in, by which
+// the page says what can be turned on; and how that stood when it was last told.
+// (Codex keeps its sign-in in a file only when it is signed in with ChatGPT in
+// the usual way. It is only looked for here, and not read.)
+const agentsHere = () => ({ claude: agentPresent('claude'), codex: agentPresent('codex'), signedIn: agentPresent('codex') && fs.existsSync(CODEX_AUTH) });
+let agentsHereGiven = '';
+
 // What the settings page shows.
 function settingsForPage() {
   const offered = dialChoices(usageNow());
   dialChoicesGiven = JSON.stringify(offered);
+  const here = agentsHere();
+  agentsHereGiven = JSON.stringify(here);
   return {
     // each agent: whether it is on this computer, and whether it is followed
-    agents: AGENTS.map((agent) => ({ id: agent, name: PROGRAM_NAMES[agent], present: agentPresent(agent), on: config[agent] !== false })),
+    agents: AGENTS.map((agent) => ({ id: agent, name: PROGRAM_NAMES[agent], present: here[agent], on: config[agent] !== false })),
     claude: config.claude !== false,
     codex: config.codex !== false,
     // Codex's hook: there or not, and whether its user has agreed to it
@@ -2847,8 +2858,7 @@ function settingsForPage() {
     // the sessions that run in the cloud: shown or not
     claudeCloud: config.claudeCloud !== false,
     codexCloud: config.codexCloud === true,
-    // (Codex keeps its sign-in in a file only when it is signed in with ChatGPT in the usual way)
-    codexSignedIn: agentPresent('codex') && fs.existsSync(CODEX_AUTH),
+    codexSignedIn: here.signedIn,
     name: NAME,
     port: config.port,
     portNote,
@@ -2895,6 +2905,12 @@ function refreshSettingsPage() {
 // away). Only then is it told: figures arrive often.
 function offerNewLimits(usage) {
   if (settingsWin && !settingsWin.isDestroyed() && JSON.stringify(dialChoices(usage)) !== dialChoicesGiven) refreshSettingsPage();
+}
+
+// The same for an agent put on this computer or taken off it while the page is
+// open, and for Codex signed in or out: nothing tells the widget of either.
+function offerAgents() {
+  if (settingsWin && !settingsWin.isDestroyed() && JSON.stringify(agentsHere()) !== agentsHereGiven) refreshSettingsPage();
 }
 
 // The buttons on the settings page. Each resolves to { note }: a sentence for
@@ -4415,6 +4431,7 @@ function setUpAgents() {
   // or taken off it, while the widget runs)
   followCodex();
   followCloud();
+  offerAgents();
 }
 
 // Codex will not run the hook until its user has agreed to it, and nothing on
