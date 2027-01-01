@@ -7,10 +7,6 @@ const URGENT_MS = 5 * 60 * 1000; // red this long, the housing turns red too
 // A background command says nothing until it ends. One that has been running
 // this long (a dev server) is no longer worth a word on its session's row.
 const BG_STALE_MS = 60 * 60 * 1000;
-// A usage figure this old is drawn dim, and its agent's heading says how old
-// it is. While an agent is replying the figures arrive with every reply, so
-// only one that could not be refreshed gets this far.
-const USAGE_STALE_MS = 15 * 60 * 1000;
 // The panel opens once the pointer has rested on the lamp this long, so it
 // stays shut when the pointer merely crosses it, and shuts a moment after the
 // pointer leaves, so a grazing exit doesn't flicker.
@@ -343,8 +339,10 @@ function readings(bars, now) {
       resetsAt: rolled ? null : b.resetsAt,
       asOf: b.asOf || 0,
       // (an agent at its limit stops replying, and its figures stop coming:
-      // one that is full stays as it is, undimmed, until its window resets)
-      stale: !rolled && percent < 100 && now - (b.asOf || 0) >= USAGE_STALE_MS,
+      // one that is full stays as it is, undimmed, until its window resets.
+      // One that is full with no reset to wait for grows old like any other:
+      // pace.js, stale)
+      stale: Pace.stale(b, now),
       // its reset has passed since it was read, and nothing newer has come
       rolled,
       // (a spend limit says what has been spent, and of how much)

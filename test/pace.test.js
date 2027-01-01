@@ -361,3 +361,29 @@ test('a window is as long as its figure says, or as long as its kind is; and the
   assert.equal(Pace.span({ key: 'spend' }), 0);
   assert.equal(Pace.span(null), 0);
 });
+
+test('a figure is too old to go by a quarter of an hour after it was read, unless it is full and waiting for its reset', () => {
+  const MIN = 60 * 1000;
+  const read = (percent, ago, resetsIn) => ({ key: 'weekly', percent, asOf: NOW - ago, resetsAt: resetsIn === null ? null : NOW + resetsIn });
+  assert.equal(Pace.STALE_MS, 15 * MIN);
+  assert.equal(Pace.stale(read(40, 14 * MIN, DAY), NOW), false);
+  assert.equal(Pace.stale(read(40, 15 * MIN, DAY), NOW), true);
+  assert.equal(Pace.stale(read(99, 3 * HOUR, DAY), NOW), true);
+  // an agent at its limit stops replying: one that is full is as it was read until its window resets
+  assert.equal(Pace.stale(read(100, 3 * DAY, DAY), NOW), false);
+  // One that is full and has no reset to wait for is not kept so: a spending
+  // cap may have none, and would go on reading as reached, at red, for as long
+  // as it was kept, whatever had been done about it since.
+  assert.equal(Pace.stale({ key: 'spend', percent: 100, asOf: NOW - 14 * MIN, resetsAt: null }, NOW), false);
+  assert.equal(Pace.stale({ key: 'spend', percent: 100, asOf: NOW - 15 * MIN, resetsAt: null }, NOW), true);
+  assert.equal(Pace.stale({ key: 'spend', percent: 100, asOf: NOW - 3 * DAY }, NOW), true);
+  // one whose window has reset since is shown as nothing used, which is not an old figure
+  assert.equal(Pace.stale(read(100, 3 * HOUR, -MIN), NOW), false);
+  assert.equal(Pace.stale(read(40, 3 * HOUR, -MIN), NOW), false);
+  assert.equal(Pace.stale(read(40, 3 * HOUR, 0), NOW), false);
+  // one that does not say when it was read was read who knows when
+  assert.equal(Pace.stale({ key: 'weekly', percent: 40, resetsAt: NOW + DAY }, NOW), true);
+  assert.equal(Pace.stale(null, NOW), false);
+  // and how old is too old can be said
+  assert.equal(Pace.stale(read(40, 5 * MIN, DAY), NOW, 5 * MIN), true);
+});

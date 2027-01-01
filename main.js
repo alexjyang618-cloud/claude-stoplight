@@ -583,7 +583,7 @@ function pushState() {
 // What the icon by the clock says under the pointer: the state, and each
 // agent's usage (lib/tip.js).
 let tipShown = '';
-let tipTimer = null; // for the reset that will change it with nothing else happening
+let tipTimer = null; // for the reset, or the figure growing old, that will change it with nothing else happening
 
 function showTip(lamp, usage = usageNow()) {
   if (!tray) return;
@@ -1494,7 +1494,9 @@ const CLOUDS = {
       if (SMOKE) return smokeCloud.answers.claude ? { token: 'scripted', expired: false } : null;
       const json = readJson(CLAUDE_CREDENTIALS);
       const c = usageLib.credentials(json, Date.now());
-      return c.token ? Object.assign(c, { org: cloudClaude.orgOf(json) }) : null;
+      const org = cloudClaude.orgOf(json);
+      // (the organisation is whose the list is: signed in to another, it is another list)
+      return c.token ? Object.assign(c, { org, who: org }) : null;
     },
     request: (c) => cloudClaude.request({ token: c.token, org: c.org, version: app.getVersion() }),
     read: cloudClaude.rows,
@@ -1510,7 +1512,9 @@ const CLOUDS = {
   codex: () => ({
     credentials() {
       if (SMOKE) return smokeCloud.answers.codex ? { token: 'scripted', account: 'scripted', expired: false } : null;
-      return cloudCodex.credentials(readJson(CODEX_AUTH), Date.now());
+      const c = cloudCodex.credentials(readJson(CODEX_AUTH), Date.now());
+      // (the account the request is made for is whose the list is)
+      return c && Object.assign(c, { who: c.account });
     },
     request: (c) => cloudCodex.request({ token: c.token, account: c.account, version: app.getVersion() }),
     read: cloudCodex.rows,
@@ -1586,29 +1590,39 @@ function cloudRows(agent, rows, { news }) {
   for (const r of rows) {
     const id = cloudLib.idOf(agent, r.id);
     listed.add(id);
-    if (dismissed.has(id) && cloudLib.wakes(r, removed.get(id))) {
+    // (one that is hidden: lib/cloud.js says what its row comes to)
+    const what = dismissed.has(id) ? cloudLib.hidden(r, removed.get(id)) : null;
+    if (what === 'wake') {
       sessions.set(id, removed.get(id));
       removed.delete(id);
       dismissed.delete(id);
       changed = true;
     }
     const hidden = dismissed.has(id);
-    // (what the service could not be asked about for an hour is not how a
-    // hidden one stands: it would be back for "beginning" what it never left off)
-    if (hidden && r.stale && removed.has(id)) continue;
+    // (not how it stands: no copy is brought to it, and none is made of it)
+    if (what === 'pass') continue;
     const map = hidden ? removed : sessions;
     const known = map.get(id) || null;
     const before = hidden ? null : statsLib.mark(known);
     const out = cloudLib.take(known, r, { provider: agent, now, news: news && !hidden, modelName: contextLib.modelName });
     map.set(id, out.session);
     if (hidden || !out.changed) continue;
-    noteStats(before, out.session, now);
+    // (What an answer that is not news says of a session not met before is
+    // how it stood: a turn it shows as ended, ended before, and may have been
+    // counted before a restart. The rows shown at a start are such an answer.)
+    if (known || news) noteStats(before, out.session, now);
     if (out.react) react(out.react);
     changed = true;
   }
   for (const map of [sessions, removed]) {
     for (const [id, s] of [...map]) {
       if (!s.cloud || s.provider !== agent || listed.has(id)) continue;
+      // The copy of one still held off the widget is kept for as long as it
+      // is held off: it is what the session's next row is compared with, and
+      // without it work begun in a session that had gone quiet for a day
+      // would be taken for how it stands, and run unseen. (It goes when the
+      // removal is forgotten: pruneSessions.)
+      if (map === removed && dismissed.has(id)) continue;
       forget(id);
       changed = true;
     }
@@ -3305,8 +3319,11 @@ function checkLimits() {
   clearTimeout(limitsTimer);
   limitsTimer = null;
   const now = Date.now();
-  const { list, next, changed } = limitsLib.check(limitReadings(), limitsMemory, now, agentsOn());
-  if (changed) saveUsage();
+  const readings = limitReadings();
+  // (a limit there is no figure of any more has no reset to be told of)
+  const retired = limitsLib.retire(limitsMemory, readings.map((r) => r.id || r.key), agentsOn());
+  const { list, next, changed } = limitsLib.check(readings, limitsMemory, now, agentsOn());
+  if (changed || retired) saveUsage();
   // (what comes up while notifications are held off, or turned off, is not
   // saved up for later: by then it is old news)
   if (config.notifyUsage && !snoozed() && Notification.isSupported()) {
@@ -3553,8 +3570,17 @@ function refreshCodexUsage(reason) {
     saveUsage();
     return;
   }
+  // (the folder Codex is run in. Where it cannot be made Codex is not run, which
+  // is a failure like another: waited out, and no reason never to ask again)
+  try {
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+  } catch (err) {
+    const wait = codexUsageLib.onFailure(codexUsage, now);
+    livenessLog(`codex usage: the folder to run Codex in could not be made (${(err && err.code) || err}); next try in ${Math.round(wait / 60000)} min`);
+    saveUsage();
+    return;
+  }
   codexAsking = true;
-  fs.mkdirSync(DATA_DIR, { recursive: true });
   codexApp.ask(found, { spawn, env: process.env, cwd: DATA_DIR, version: app.getVersion() }).then((r) => {
     codexAsking = false;
     const at = Date.now();

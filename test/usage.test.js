@@ -87,6 +87,18 @@ test('a figure that is missing is no figure, not an empty gauge', () => {
   assert.equal(usage.fromStatusLine({ rate_limits: { five_hour: { used_percentage: '12.4' } } }, T0)[0].percent, 12);
 });
 
+test('a limit is full only when the service says all of it is used', () => {
+  const said = (v) => usage.fromStatusLine({ rate_limits: { seven_day: { used_percentage: v } } }, T0)[0].percent;
+  // (99.6% of a week still has some of it left: rounded to 100 it would read
+  // as used up, and hold the five hours back on the panel)
+  assert.deepEqual([99.4, 99.5, 99.6, 99.99, '99.7'].map(said), [99, 99, 99, 99, 99]);
+  assert.deepEqual([100, 100.0, 104, '100'].map(said), [100, 100, 100, 100]);
+  // everything else is rounded as it was
+  assert.deepEqual([0, 0.4, 0.5, 41.2, 98.5].map(said), [0, 0, 1, 41, 99]);
+  const [api] = usage.fromApi({ limits: [{ kind: 'weekly_all', percent: 99.6 }] }, T0);
+  assert.equal(api.percent, 99);
+});
+
 test('an idle session\'s status line does not pass old figures off as new', () => {
   const HOUR = 60 * MIN;
   const window1 = (T0 + 2 * HOUR) / 1000; // reset times, in the seconds Claude Code sends
@@ -128,6 +140,56 @@ test('an idle session\'s status line does not pass old figures off as new', () =
   assert.equal(usage.applyStatusLine(s, say(1, undefined), { now: later, fresh: true, activeAt: later }), true);
   assert.deepEqual([bar(later).percent, bar(later).asOf], [1, later]);
   assert.equal(usage.applyStatusLine(s, [], { now: later, fresh: true, activeAt: later }), false);
+});
+
+test('a session just heard from does not put back the window before the one that is held', () => {
+  const HOUR = 60 * MIN;
+  const ended = T0 - 30 * MIN;
+  const open = T0 + 4.5 * HOUR;
+  const say = (percent, resets) => usage.fromStatusLine({ rate_limits: { five_hour: { used_percentage: percent, resets_at: resets / 1000 } } }, 0);
+  const s = usage.createState();
+  const bar = (now) => usage.snapshot(s, now).bars[0];
+  // the endpoint has said how the new window stands
+  usage.onSuccess(s, T0, [{ key: 'session', label: '5h', percent: 23, resetsAt: open, asOf: T0, source: 'api' }]);
+  // An older session starts a turn, and its status line runs again before it
+  // has a reply: it says what it was last told, of the window that has ended.
+  // That window is over, whoever says so and for however long.
+  for (const now of [T0 + MIN, T0 + 30 * MIN]) {
+    assert.equal(usage.applyStatusLine(s, say(88, ended), { now, fresh: true, activeAt: now }), false);
+    assert.deepEqual([bar(now).percent, bar(now).resetsAt, bar(now).asOf], [23, open, T0]);
+  }
+  // nor is it taken from a session that has sat idle
+  assert.equal(usage.applyStatusLine(s, say(88, ended), { now: T0 + 31 * MIN, fresh: false, activeAt: T0 - HOUR }), false);
+  // One that ends sooner and is still open is another matter: it may be the
+  // same window with its end brought forward, and a session just heard from
+  // is believed about it at once, as it always was.
+  const sooner = open - HOUR;
+  const now = T0 + 40 * MIN;
+  assert.equal(usage.applyStatusLine(s, say(30, sooner), { now, fresh: true, activeAt: now }), true);
+  assert.deepEqual([bar(now).percent, bar(now).resetsAt], [30, sooner]);
+  // (with the window held over as well, a session just heard from is believed as before)
+  const late = sooner + MIN;
+  assert.equal(usage.applyStatusLine(s, say(5, sooner - 5 * HOUR), { now: late, fresh: true, activeAt: late }), true);
+});
+
+test('reset times five minutes apart are one window, and a millisecond more are two', () => {
+  const HOUR = 60 * MIN;
+  const ends = T0 + 2 * HOUR;
+  const idle = { now: T0 + 10 * MIN, fresh: false, activeAt: T0 + 5 * MIN };
+  const held = () => {
+    const s = usage.createState();
+    usage.applyStatusLine(s, [{ key: 'session', label: '5h', percent: 40, resetsAt: ends, asOf: T0, source: 'statusline' }], { now: T0, fresh: true, activeAt: T0 });
+    return s;
+  };
+  const said = (percent, apart) => usage.applyStatusLine(held(), [{ key: 'session', label: '5h', percent, resetsAt: ends + apart, asOf: 0, source: 'statusline' }], idle);
+  assert.equal(usage.SAME_WINDOW_MS, 5 * MIN);
+  // the same window: an idle session is believed where it says more, and not where it says less
+  assert.equal(said(55, usage.SAME_WINDOW_MS), true);
+  assert.equal(said(30, usage.SAME_WINDOW_MS), false);
+  assert.equal(said(30, -usage.SAME_WINDOW_MS), false);
+  // another window: the later one is taken though it says less, and the earlier never
+  assert.equal(said(30, usage.SAME_WINDOW_MS + 1), true);
+  assert.equal(said(55, -usage.SAME_WINDOW_MS - 1), false);
 });
 
 test('the snapshot lists the figures outer gauge first and drops ancient ones', () => {
@@ -215,7 +277,7 @@ test('a refusal is waited out: ten minutes, doubling, an hour at most, and never
   assert.equal(usage.onFailure(usage.createState(), T0, {}), usage.NETWORK_RETRY_MS);
 });
 
-test('a new sign-in is tried at once, whatever was owed on the old one', () => {
+test('a sign-in that was refused is tried again at once when it is another', () => {
   const s = usage.createState();
   usage.decide(s, { now: T0, reason: 'startup', token: 'old', expired: false });
   usage.onAttempt(s, T0);
@@ -223,6 +285,40 @@ test('a new sign-in is tried at once, whatever was owed on the old one', () => {
   assert.equal(usage.decide(s, { now: T0 + 6 * MIN, reason: 'hover', token: 'old', expired: false }).fetch, false);
   assert.equal(usage.decide(s, { now: T0 + 6 * MIN, reason: 'hover', token: 'new', expired: false }).fetch, true);
   assert.equal(s.fails, 0);
+});
+
+test('a renewed sign-in ends no wait but one for the sign-in itself', () => {
+  const HOUR = 60 * MIN;
+  const hover = (now, token) => ({ now, reason: 'hover', token, expired: false, active: true });
+  // told to wait twelve hours: Claude Code renews its token an hour later, and the wait stands
+  const s = usage.createState();
+  usage.decide(s, hover(T0, 'old'));
+  usage.onAttempt(s, T0);
+  usage.onFailure(s, T0, { status: 429, retryAfter: 12 * HOUR });
+  assert.deepEqual(usage.decide(s, hover(T0 + HOUR, 'new')), { fetch: false, why: 'backing off' });
+  assert.equal(s.retryAt, T0 + 12 * HOUR);
+  assert.equal(s.fails, 1);
+  assert.equal(usage.decide(s, hover(T0 + 12 * HOUR, 'new')).fetch, true);
+  // so does one of our own after a server's fault, and the spacing after a dropped connection
+  for (const failure of [{ status: 500 }, { status: 429 }, {}]) {
+    const t = usage.createState();
+    usage.decide(t, hover(T0, 'old'));
+    usage.onAttempt(t, T0);
+    const wait = usage.onFailure(t, T0, failure);
+    assert.equal(usage.decide(t, hover(T0 + wait - 1, 'new')).fetch, false);
+  }
+  // which of the two it was survives a restart
+  const through = (st, now) => usage.restore(JSON.parse(JSON.stringify(usage.serialize(st))), now);
+  const refused = usage.createState();
+  usage.decide(refused, hover(T0, 'old'));
+  usage.onAttempt(refused, T0);
+  usage.onFailure(refused, T0, { status: 403 });
+  assert.equal(usage.decide(through(refused, T0 + 6 * MIN), hover(T0 + 6 * MIN, 'new')).fetch, true);
+  assert.equal(usage.decide(through(s, T0 + 2 * HOUR), hover(T0 + 2 * HOUR, 'newer')).fetch, false);
+  // and an answer leaves nothing of a refusal behind
+  usage.onFailure(refused, T0 + 6 * MIN, { status: 401 });
+  usage.onSuccess(refused, T0 + 40 * MIN, []);
+  assert.equal(refused.refused, 0);
 });
 
 test('success clears the backoff and records the figures', () => {
@@ -256,10 +352,11 @@ test('the books survive a restart, and a restart is no way round a wait', () => 
   back.readings = {};
   back.lastOkAt = 0;
   assert.deepEqual(usage.decide(back, later), { fetch: false, why: 'backing off' });
-  // ...for the same sign-in after another restart too, but not for a new one
+  // ...after another restart too, and for a renewed sign-in as for the same
+  // one: "asked too often" is said of the account
   const again = usage.restore(JSON.parse(JSON.stringify(usage.serialize(back))), later.now);
   assert.equal(usage.decide(again, later).fetch, false);
-  assert.equal(usage.decide(again, Object.assign({}, later, { token: 'another' })).fetch, true);
+  assert.equal(usage.decide(again, Object.assign({}, later, { token: 'another' })).fetch, false);
   // the token itself is never written down
   assert.ok(!JSON.stringify(usage.serialize(again)).includes('another'));
   // nonsense on disk is ignored, and a wait is never longer than one we could set
