@@ -34,6 +34,13 @@ test('Claude Code is looked for where its installer puts it, then along PATH', (
   assert.deepEqual(renew.candidates({}, 'win32'), []);
 });
 
+test('the folders on PATH are those that say where they are, out of their quotes', () => {
+  assert.deepEqual(renew.pathDirs({ Path: ' C:\\a ;"C:\\b c";;.;rel\\bin;C:\\a' }, 'win32'), ['C:\\a', 'C:\\b c', 'C:\\a']);
+  assert.deepEqual(renew.pathDirs({ PATH: '/usr/bin::bin:/opt/x' }, 'linux'), ['/usr/bin', '/opt/x']);
+  // (only Windows reads the name of a variable in any case)
+  assert.deepEqual(renew.pathDirs({ Path: '/usr/bin' }, 'linux'), []);
+});
+
 test('the first one that exists is the one that is run', () => {
   const env = { USERPROFILE: 'C:\\Users\\Al', PATH: 'C:\\Users\\Al\\AppData\\Roaming\\npm', ComSpec: 'C:\\Windows\\System32\\cmd.exe' };
   const exe = renew.find(env, 'win32', (f) => f.endsWith('.local\\bin\\claude.exe') || f.endsWith('npm\\claude.cmd'));

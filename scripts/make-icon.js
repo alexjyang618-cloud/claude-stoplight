@@ -140,6 +140,4 @@ function main() {
   }
 }
 
-if (require.main === module) main();
-
-module.exports = { svgFor, traySvg, TRAY, render, SIZES };
+main();

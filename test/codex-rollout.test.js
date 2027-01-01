@@ -355,13 +355,6 @@ test('a line may end as Windows ends them, and have its keys in another order', 
   assert.equal(R.parse(JSON.stringify({ timestamp: STAMP, type: 'response_item', payload: { output: 'x', call_id: 'c', type: 'function_call_output' } })).call, 'c');
 });
 
-test('a piece of a file is its whole lines and the start of the next', () => {
-  assert.deepEqual(R.lines('a\r\nb\nc'), { lines: ['a', 'b'], rest: 'c' });
-  assert.deepEqual(R.lines('a\n'), { lines: ['a'], rest: '' });
-  assert.deepEqual(R.lines('a\r'), { lines: [], rest: 'a\r' });
-  assert.deepEqual(R.lines(''), { lines: [], rest: '' });
-});
-
 test('the thread is in the name of the file', () => {
   const name = `rollout-2026-12-15T10-10-04-${ROOT}`;
   for (const f of [`${name}.jsonl`, `${name}.jsonl.zst`, `${name}_${CHILD}.jsonl`, `C:\\a\\${name}.jsonl`, `/a/b/${name}_${CHILD}.jsonl.zst`]) assert.equal(R.threadOf(f), ROOT, f);

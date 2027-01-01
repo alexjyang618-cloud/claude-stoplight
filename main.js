@@ -13,7 +13,6 @@ const sessionLib = require('./lib/sessions');
 const registry = require('./lib/registry');
 const contextLib = require('./lib/context');
 const alertsLib = require('./lib/alerts');
-const { shortcutOf } = require('./lib/shortcut');
 const windowsLib = require('./lib/windows');
 const desk = windowsLib.open(); // the desktop's windows and processes
 const usageLib = require('./lib/usage');
@@ -22,6 +21,8 @@ const activityLib = require('./lib/activity');
 const dismissLib = require('./lib/dismiss');
 const endedLib = require('./lib/ended');
 const savedLib = require('./lib/saved');
+const settingsLib = require('./lib/settings');
+const placeLib = require('./lib/place');
 const statusline = require('./lib/statusline');
 const renewal = require('./lib/renew');
 const hooksLib = require('./lib/hooks');
@@ -104,44 +105,9 @@ if ((SMOKE || process.env.TELLTALE_DATA_DIR) && !app.commandLine.hasSwitch('user
   app.setPath('userData', profile);
 }
 
-// The window has room for the opened panel and the plate beside it, and never
-// resizes: resizes can't animate smoothly on Windows. At rest all of it but the
-// lamp is fully transparent, and it lets the mouse through wherever the widget
-// is not (letClicksPass), so it obstructs nothing.
-const SIZE_MIN = 70; // widget scale, % (below this the panel's text is too small to read)
-const SIZE_MAX = 150;
-
-const DEFAULTS = {
-  port: 47615,
-  sizePct: 100, // widget scale, SIZE_MIN–SIZE_MAX (%)
-  pruneHours: 6, // drop sessions silent this long (terminal killed without SessionEnd)
-  dimIdle: false, // fade the widget when green / no sessions
-  dial: Pace.AUTO, // which limit the lamp's ring shows: the one that binds first, or one by name ("claude:weekly")
-  clickThroughIdle: false, // let clicks pass through the widget when green / no sessions
-  notify: true, // a Windows notification when a session has waited on the user notifyAfterSec
-  notifyAfterSec: 30,
-  notifyDone: true, // one when a long turn finishes, or any turn ends in an error
-  notifySound: false, // play the Windows notification sound with them
-  snoozeUntil: 0, // no notifications before this
-  answer: true, // let a permission prompt be allowed or denied from the panel
-  shortcut: 'Control+Alt+J', // takes the user to the session that needs them; '' for none
-  statusLine: true, // read plan usage from Claude Code's status line (see lib/statusline.js)
-  statusLineShow: false, // and print the figures there, when the user has no status line of their own
-  usageRenew: true, // have Claude Code renew its sign-in when it has lapsed (see lib/renew.js)
-  notifyUsage: true, // a notification when a limit is nearly used up, and when one that was has reset
-  pushUrl: '', // an ntfy address the notifications are posted to as well; '' for none (lib/push.js)
-  theme: 'system', // light or dark with Windows, or one of them always
-  hideFullscreen: false, // keep out of the way of a full-screen app, unless Claude needs the user
-  idleHours: 0, // put a session away once it has sat unused this long; 0 for never
-  claude: true, // follow Claude Code, where it is installed
-  codex: true, // and Codex
-  claudeCloud: true, // and the sessions of Claude Code's that run in the cloud (lib/cloud.js)
-  codexCloud: false, // and Codex's: only at its user's word, since it takes Codex's sign-in (lib/cloud-codex.js)
-};
 const AGENTS = ['claude', 'codex'];
 const AGENT_NAMES = { claude: 'Claude', codex: 'Codex' };
 const PROGRAM_NAMES = { claude: 'Claude Code', codex: 'Codex' };
-const THEMES = ['system', 'light', 'dark'];
 
 // Session discovery and liveness. Hook payloads carry no process id, but
 // Claude Code keeps a registry of its running processes in
@@ -191,7 +157,6 @@ const CODEX_REVIEW_MS = 30 * 1000;
 // widget cannot see. A command that has been running under it this long since
 // is taken for the answer (see watchCodexWaits).
 const CODEX_RUNNING_MS = 1500;
-const SNOOZE_MAX_MS = 24 * 60 * 60 * 1000; // the longest notifications are held off for
 const MORNING_HOUR = 8; // "until tomorrow" ends then
 // Sessions that have ended are kept for a while, to be taken up again from the
 // tray menu.
@@ -225,6 +190,7 @@ const STATUS_FRESH_MS = 2 * 60 * 1000;
 // Look for a new version when the widget starts, and then this often: it
 // starts with Windows and may go on running for weeks.
 const UPDATE_EVERY_MS = 24 * 60 * 60 * 1000;
+const UPDATE_START_MS = 10 * 1000; // the first, once the widget is up
 
 let win = null;
 let quitting = false; // the app is on its way out: until then the widget's window stays
@@ -232,7 +198,7 @@ let ownerWin = null; // invisible owner window, see createWindow
 let tray = null;
 let server = null;
 let settingsWin = null;
-let config = Object.assign({}, DEFAULTS);
+let config = settingsLib.clean({});
 // session_id -> what it is doing and which process it is (lib/sessions.js: blank)
 const sessions = new Map();
 // session_id -> { at, pid, closed }: when it went, and which process it had:
@@ -262,7 +228,8 @@ let configUnread = false;
 
 function loadConfig() {
   const { there, value: saved } = readKept(CONFIG_PATH);
-  config = Object.assign({}, DEFAULTS, SMOKE && !saved ? { port: SMOKE_PORT } : null, saved || {});
+  // (what may be in the file, and what is made of it: lib/settings.js)
+  config = settingsLib.clean(saved || (SMOKE ? { port: SMOKE_PORT } : {}));
   if (there && !saved) {
     // The usual ones are used instead, but this is no first start: what one
     // does once (the hooks, "Start with Windows") the user may have undone.
@@ -275,25 +242,6 @@ function loadConfig() {
       livenessLog(`nor could they be copied (${err.message}): nothing is saved until they can be`);
     }
   }
-  config.port = savedLib.number(config.port, 1024, 65535, DEFAULTS.port);
-  config.sizePct = savedLib.number(config.sizePct, SIZE_MIN, SIZE_MAX, DEFAULTS.sizePct);
-  config.pruneHours = savedLib.number(config.pruneHours, 1, 168, DEFAULTS.pruneHours);
-  config.notifyAfterSec = savedLib.number(config.notifyAfterSec, 0, 3600, DEFAULTS.notifyAfterSec);
-  config.statusLine = config.statusLine !== false;
-  config.usageRenew = config.usageRenew !== false;
-  config.answer = config.answer !== false;
-  config.snoozeUntil = Number.isFinite(config.snoozeUntil) ? Math.min(config.snoozeUntil, Date.now() + SNOOZE_MAX_MS) : 0;
-  config.notifyUsage = config.notifyUsage !== false;
-  config.statusLineShow = config.statusLineShow === true;
-  config.hideFullscreen = config.hideFullscreen === true;
-  config.idleHours = savedLib.number(config.idleHours, 0, 168, DEFAULTS.idleHours);
-  config.pushUrl = pushLib.addressOf(config.pushUrl) ? String(config.pushUrl).trim() : '';
-  config.theme = THEMES.includes(config.theme) ? config.theme : DEFAULTS.theme;
-  config.shortcut = shortcutOf(config.shortcut, DEFAULTS.shortcut);
-  for (const agent of AGENTS) config[agent] = config[agent] !== false;
-  config.claudeCloud = config.claudeCloud !== false;
-  config.codexCloud = config.codexCloud === true;
-  config.codexStale = Array.isArray(config.codexStale) ? config.codexStale.filter((h) => typeof h === 'string').slice(-20) : [];
 }
 
 // The widget's own files from when it was Clawd, in the folder it had then.
@@ -351,7 +299,12 @@ function scale() {
   return config.sizePct / 100;
 }
 
-// the window, in screen px
+// The window, in screen px.
+//
+// It has room for the opened panel and the plate beside it, and never
+// resizes: resizes can't animate smoothly on Windows. At rest all of it but the
+// lamp is fully transparent, and it lets the mouse through wherever the widget
+// is not (letClicksPass), so it obstructs nothing.
 function winSize() {
   return { width: Math.round(G.WINDOW_W * scale()), height: Math.round(G.WINDOW_H * scale()) };
 }
@@ -413,7 +366,7 @@ function forget(id) {
 // has nothing left to be held off. Returns whether there was one.
 function endSession(id, note = true) {
   const s = sessions.get(id) || removed.get(id);
-  if (s && note) noteEnded(id, s, sessions.has(id) ? sessionLabels().get(id) : ownLabel(id, s).label);
+  if (s && note) noteEnded(id, s, sessions.has(id) ? sessionLabels().get(id) : sessionLib.ownLabel(id, s, os.homedir()).label);
   forget(id);
   dismissed.delete(id);
   return Boolean(s);
@@ -441,21 +394,58 @@ function keepHidden(id, event, payload, at, ask) {
   persistSessions();
 }
 
+// What changes is written down within PERSIST_MS: a session begun, ended or
+// taken off, a request, a turn that ended, a result looked at. Should the
+// widget die before then it is lost. When each session was last heard from is
+// another matter: that moves with every tool call, a write (which the main
+// process stands still for) would come of each, and what goes by it goes by
+// minutes. With nothing else changed it is written at most this often.
+const PERSIST_MS = 400;
+const PERSIST_TIMES_MS = 10 * 1000;
 let persistTimer = null;
+let persistTimesTimer = null;
+let persisted = ''; // how things stood when they were last written (lib/sessions.js: standing)
+
 function persistSessions() {
   if (persistTimer) return;
-  persistTimer = setTimeout(flushSessions, 400);
+  persistTimer = setTimeout(() => {
+    persistTimer = null;
+    const state = stateNow();
+    if (sessionLib.standing(state) !== persisted) writeState(state);
+    else if (!persistTimesTimer) persistTimesTimer = setTimeout(flushSessions, PERSIST_TIMES_MS);
+  }, PERSIST_MS);
 }
 
 function flushSessions() {
-  if (!persistTimer) return;
-  clearTimeout(persistTimer);
-  persistTimer = null;
+  if (persistTimer || persistTimesTimer) writeState(stateNow());
+}
+
+function stateNow() {
   // (a cloud session is not kept here: what was last known of it is in the books of its service)
   const rows = (map) => [...map].filter(([, s]) => !s.cloud).map(([id, s]) => [id, sessionLib.serialize(s)]);
+  return { sessions: rows(sessions), hidden: rows(removed), dismissed: [...dismissed], ended, codexWaits: codexWaitsNow() };
+}
+
+function writeState(state) {
+  clearTimeout(persistTimer);
+  clearTimeout(persistTimesTimer);
+  persistTimer = null;
+  persistTimesTimer = null;
   try {
-    writeJson(STATE_PATH, { sessions: rows(sessions), hidden: rows(removed), dismissed: [...dismissed], ended, codexWaits: codexWaitsNow() });
-  } catch {}
+    writeJson(STATE_PATH, state);
+    persisted = sessionLib.standing(state);
+  } catch {
+    persisted = '';
+  }
+}
+
+// What was waiting a moment to be written is written now: the widget is being
+// shut, or Windows is.
+function flushAll() {
+  flushSessions();
+  flushUsage();
+  flushStats();
+  flushCloud();
 }
 
 // ---------------------------------------------------------------- aggregation
@@ -472,44 +462,9 @@ function folderName(cwd) {
   return (cwd && path.basename(cwd)) || null;
 }
 
-// What a session is called taken by itself: the name given with /rename if
-// there is one, else the project folder.
-function ownLabel(id, s) {
-  const chosen = Boolean(s.name && s.nameSource && s.nameSource !== 'derived');
-  return { chosen, label: chosen ? s.name : sessionLib.folderLabel(s.cwd, os.homedir()) || s.name || `session ${id.slice(0, 8)}` };
-}
-
-// What each session is called in the widget and in notifications: the name
-// given with /rename if there is one, else the project folder ("Home" for the
-// user's own folder: lib/sessions.js, folderLabel). Two sessions in
-// the same folder would read alike, so those show the registry's own names
-// instead (e.g. alex-obsidian-e7 and alex-obsidian-ec). One of Claude's and one
-// of Codex's in the same folder are told apart by whose they are. On the panel
-// each has its mark, which says so (`marked`: the names as they are shown
-// there); anywhere else, in a notification or a menu, the name says it.
-function sessionLabels(marked = false) {
-  const base = new Map();
-  for (const [id, s] of sessions) base.set(id, ownLabel(id, s));
-  const count = new Map();
-  const whose = new Map(); // label -> agent -> how many
-  for (const [id, b] of base) {
-    const agent = sessions.get(id).provider;
-    count.set(b.label, (count.get(b.label) || 0) + 1);
-    if (!whose.has(b.label)) whose.set(b.label, new Map());
-    whose.get(b.label).set(agent, (whose.get(b.label).get(agent) || 0) + 1);
-  }
-  const labels = new Map();
-  for (const [id, b] of base) {
-    const s = sessions.get(id);
-    let label = b.label;
-    if (count.get(label) > 1 && !b.chosen) {
-      if (whose.get(label).get(s.provider) === 1) label = marked ? label : `${label} · ${AGENT_NAMES[s.provider] || AGENT_NAMES.claude}`;
-      else label = s.name && s.name !== label ? s.name : `${label} · ${id.slice(0, 4)}`;
-    }
-    labels.set(id, label);
-  }
-  return labels;
-}
+// What each session is called in the widget (`marked`) and in notifications
+// (lib/sessions.js: labels).
+const sessionLabels = (marked = false) => sessionLib.labels(sessions, { home: os.homedir(), names: AGENT_NAMES, marked });
 
 // What is known of a session beyond what its hooks say: what its status line
 // gave as its cost and the lines it has changed (a terminal session's only).
@@ -546,7 +501,6 @@ function sessionList() {
       return Object.assign(sessionLib.view(id, s, labels.get(id)), extras.get(id), {
         branch: branchOf(s.cwd),
         tokens: total ? total.tokens : null,
-        replies: total ? total.replies : null,
       });
     })
     .sort((a, b) => a.rank - b.rank || a.since - b.since);
@@ -1042,7 +996,7 @@ function codexTook(t, out, rec, { replay }) {
     // what a subagent was told to do is its task
     const a = out.asked ? s.agents.get(t.thread) : null;
     if (a && !a.what) {
-      a.what = out.asked.length > 200 ? `${out.asked.slice(0, 199)}\u2026` : out.asked;
+      a.what = sessionLib.clip(out.asked);
       codexChanged();
     }
     return;
@@ -1392,40 +1346,51 @@ function codexWaiting() {
   return codexWatch.threads().filter((t) => t.f.awaited && ![...asks.values()].some((a) => a.codex && a.codex.t === t));
 }
 
+let codexWaitDue = 0; // when the next look is
 function watchCodexWaits() {
-  if (codexWaitTimer || !desk.available || !codexWaiting().length) return;
-  codexWaitTimer = setInterval(() => {
-    const waiting = codexWaiting();
-    if (!waiting.length) {
-      clearInterval(codexWaitTimer);
-      codexWaitTimer = null;
+  const waiting = desk.available ? codexWaiting() : [];
+  if (!waiting.length) return;
+  // (one that has just been asked about does not wait for a look put off for the others)
+  const now = Date.now();
+  const due = now + codexLib.lookAgainIn(waiting.map((t) => t.f.awaited), now);
+  if (codexWaitTimer && codexWaitDue <= due) return;
+  clearTimeout(codexWaitTimer);
+  codexWaitDue = due;
+  codexWaitTimer = setTimeout(() => {
+    codexWaitTimer = null;
+    try {
+      lookAtCodexWaits();
+    } finally {
+      watchCodexWaits();
+    }
+  }, due - now);
+}
+
+function lookAtCodexWaits() {
+  let procs = null;
+  for (const t of codexWaiting()) {
+    const id = t.session;
+    const s = sessions.get(id);
+    const w = t.f.awaited;
+    if (!s || !s.pid) continue;
+    if (!codexLib.worksAlone(t, codexWatch.threads(), (session) => (sessions.get(session) || {}).pid)) {
+      // (what was seen of its programs is let go of: one another thread
+      // started meanwhile would pass for its own once that thread is done)
+      w.before = null;
+      w.since = null;
+      continue;
+    }
+    try {
+      procs = procs || desk.processes();
+    } catch {
       return;
     }
-    let procs = null;
-    for (const t of waiting) {
-      const id = t.session;
-      const s = sessions.get(id);
-      const w = t.f.awaited;
-      if (!s || !s.pid) continue;
-      if (!codexLib.worksAlone(t, codexWatch.threads(), (session) => (sessions.get(session) || {}).pid)) {
-        // (what was seen of its programs is let go of: one another thread
-        // started meanwhile would pass for its own once that thread is done)
-        w.before = null;
-        w.since = null;
-        continue;
-      }
-      try {
-        procs = procs || desk.processes();
-      } catch {
-        return;
-      }
-      const now = Date.now();
-      if (!codexLib.runsSince(w, windowsLib.childrenOf(procs, s.pid), now, CODEX_RUNNING_MS)) continue;
-      const over = codexLib.answered(t.f);
-      livenessLog(`codex: ${id.slice(0, 8)} is running what it asked about`);
-      if (over) applyCodex(id, over[0], over[1], now, null, false);
-    }
-  }, 700);
+    const now = Date.now();
+    if (!codexLib.runsSince(w, windowsLib.childrenOf(procs, s.pid), now, CODEX_RUNNING_MS)) continue;
+    const over = codexLib.answered(t.f);
+    livenessLog(`codex: ${id.slice(0, 8)} is running what it asked about`);
+    if (over) applyCodex(id, over[0], over[1], now, null, false);
+  }
 }
 
 // ------------------------------------------------------------ cloud sessions
@@ -1979,7 +1944,7 @@ function registryNow() {
 
 // May this record's process be taken for the session's own?
 function attachable(id, s, rec) {
-  return Boolean(rec) && !s.pid && !s.noPid && badPids.get(id) !== rec.pid;
+  return Boolean(rec) && !s.pid && badPids.get(id) !== rec.pid;
 }
 
 function identifySession(id) {
@@ -2263,7 +2228,6 @@ function installHooks(interactive, quiet) {
       return false;
     }
   }
-  const existed = fs.existsSync(CLAUDE_SETTINGS);
   // (only what is ours is replaced: lib/hooks.js)
   hooksLib.install(settings, claudeKit());
   try {
@@ -2387,7 +2351,6 @@ function installCodexHook(interactive, quiet) {
       outdated = codexTrust.hashes({ text: readText(CODEX_CONFIG), file: CODEX_HOOKS, places: hooksLib.places(settings) });
     }
   }
-  const existed = fs.existsSync(CODEX_HOOKS);
   // no hook is put in that has nothing to run
   if (!writeCodexScript()) {
     say(`${CODEX_SCRIPT} could not be written, so the hook was not installed.`);
@@ -2483,100 +2446,22 @@ function showOnTray(lamp) {
 // set to auto-hide, resized, moved...).
 let corner = 'br';
 
-// the lamp's centre, from the window's top-left
-function lampOffset(c) {
-  const { width, height } = winSize();
-  const inset = Math.round(G.LAMP_INSET * scale());
-  return { x: c[1] === 'l' ? inset : width - inset, y: c[0] === 't' ? inset : height - inset };
-}
-
-function windowAt(lamp, c) {
-  const o = lampOffset(c);
-  return { x: Math.round(lamp.x - o.x), y: Math.round(lamp.y - o.y) };
-}
-
-function lampAt(pos, c) {
-  const o = lampOffset(c);
-  return { x: pos.x + o.x, y: pos.y + o.y };
-}
+// The window as it is at the size set, for lib/place.js, which works out where
+// it goes.
+const frame = () => Object.assign(winSize(), { inset: Math.round(G.LAMP_INSET * scale()) });
 
 function workAreaAt(point) {
   return screen.getDisplayNearestPoint({ x: Math.round(point.x), y: Math.round(point.y) }).workArea;
 }
 
-// Which quarter of its display the lamp is in. A docked edge decides its own
-// axis, so a window against the right edge always opens to the left.
-function cornerFor(lamp, dock) {
-  const a = workAreaAt(lamp);
-  const d = dock || {};
-  const v = Boolean(d.top) !== Boolean(d.bottom) ? (d.top ? 't' : 'b') : lamp.y < a.y + a.height / 2 ? 't' : 'b';
-  const h = Boolean(d.left) !== Boolean(d.right) ? (d.left ? 'l' : 'r') : lamp.x < a.x + a.width / 2 ? 'l' : 'r';
-  return v + h;
-}
-
-// keep the whole window inside a work area
-function clampTo(a, p, c) {
-  const { width, height } = winSize();
-  // (on a display smaller than the window, the lamp's corner is the one kept)
-  const fit = (v, from, room, size, far) => (size > room ? (far ? from + room - size : from) : Math.min(Math.max(v, from), from + room - size));
-  return {
-    x: Math.round(fit(p.x, a.x, a.width, width, c[1] === 'r')),
-    y: Math.round(fit(p.y, a.y, a.height, height, c[0] === 'b')),
-  };
-}
-
-// Which work-area edges a rectangle touches.
-function dockOf(a, r, tol) {
-  return {
-    left: Math.abs(r.x - a.x) <= tol,
-    right: Math.abs(r.x + r.width - (a.x + a.width)) <= tol,
-    top: Math.abs(r.y - a.y) <= tol,
-    bottom: Math.abs(r.y + r.height - (a.y + a.height)) <= tol,
-  };
-}
-
-// Which edges the window is docked to. Only the two beside the lamp count:
-// on a small display the window's far edge can reach the opposite side of
-// the work area, and a dock recorded there would carry the lamp across the
-// screen the next time the window is placed.
-function dockFor(a, p, tol, c) {
-  return lampSide(dockOf(a, Object.assign({ x: p.x, y: p.y }, winSize()), tol), c);
-}
-
-function lampSide(dock, c) {
-  return {
-    left: Boolean(dock.left) && c[1] === 'l',
-    right: Boolean(dock.right) && c[1] === 'r',
-    top: Boolean(dock.top) && c[0] === 't',
-    bottom: Boolean(dock.bottom) && c[0] === 'b',
-  };
-}
-
-// Snap the docked edges to the work area, then clamp.
-function applyDock(a, p, dock, c) {
-  const { width, height } = winSize();
-  let { x, y } = p;
-  if (dock) {
-    if (dock.left) x = a.x;
-    if (dock.right) x = a.x + a.width - width;
-    if (dock.top) y = a.y;
-    if (dock.bottom) y = a.y + a.height - height;
-  }
-  return clampTo(a, { x, y }, c);
-}
-
 // Where the window goes for a lamp at this point.
-function place(lamp, dock) {
-  const a = workAreaAt(lamp);
-  const c = cornerFor(lamp, dock);
-  return { pos: applyDock(a, windowAt(lamp, c), dock, c), corner: c };
-}
+const place = (lamp, dock) => placeLib.place(frame(), workAreaAt(lamp), lamp, dock);
 
 function defaultLamp() {
   const a = screen.getPrimaryDisplay().workArea;
   const { width, height } = winSize();
   config.dock = { left: false, right: true, top: false, bottom: true };
-  return lampAt({ x: a.x + a.width - width, y: a.y + a.height - height }, 'br');
+  return placeLib.lampAt(frame(), { x: a.x + a.width - width, y: a.y + a.height - height }, 'br');
 }
 
 // Versions up to 1.3 stored config.x/y: the top-left of a 264 x 124 widget
@@ -2590,14 +2475,14 @@ function migrateLamp() {
   const centre = { x: old.x + old.width / 2, y: old.y + old.height / 2 };
   // a position saved before docking existed: a widget left near an edge was
   // meant to sit on it (typically on top of a taskbar that has since been hidden)
-  if (!config.dock) config.dock = dockOf(workAreaAt(centre), old, DOCK_MIGRATE_TOL);
-  const c = cornerFor(centre, config.dock);
-  config.dock = lampSide(config.dock, c);
+  if (!config.dock) config.dock = placeLib.dockOf(workAreaAt(centre), old, DOCK_MIGRATE_TOL);
+  const c = placeLib.cornerFor(workAreaAt(centre), centre, config.dock);
+  config.dock = placeLib.lampSide(config.dock, c);
   const { width, height } = winSize();
   const pos = { x: c[1] === 'l' ? old.x : old.x + old.width - width, y: c[0] === 't' ? old.y : old.y + old.height - height };
   delete config.x;
   delete config.y;
-  return lampAt(pos, c);
+  return placeLib.lampAt(frame(), pos, c);
 }
 
 // The window's position from config; sets `corner` to match.
@@ -2648,16 +2533,13 @@ function replaceWindow() {
 let dragged = null;
 function settleWindow() {
   if (!win || win.isDestroyed()) return;
-  const lamp = lampAt(dragged || win.getBounds(), corner);
+  const lamp = placeLib.lampAt(frame(), dragged || win.getBounds(), corner);
   dragged = null;
-  const a = workAreaAt(lamp);
-  corner = cornerFor(lamp, null);
-  const pos = clampTo(a, windowAt(lamp, corner), corner);
-  config.lamp = lampAt(pos, corner);
-  config.corner = corner;
-  config.dock = dockFor(a, pos, DOCK_TOL, corner);
+  const to = placeLib.settle(frame(), workAreaAt(lamp), lamp, DOCK_TOL);
+  corner = to.corner;
+  Object.assign(config, { lamp: to.lamp, corner, dock: to.dock });
   saveConfig();
-  moveWindow(pos);
+  moveWindow(to.pos);
   sendConfigToWidget();
 }
 
@@ -2666,7 +2548,6 @@ function sendConfigToWidget() {
     win.webContents.send('config', {
       scale: scale(),
       dimIdle: !!config.dimIdle,
-      clickThroughIdle: !!config.clickThroughIdle,
       corner,
       dial: Pace.isChoice(config.dial) ? config.dial : Pace.AUTO,
       // (a path in it is written ~ on the page)
@@ -2684,7 +2565,7 @@ function applyWidgetSize() {
   const p = place(config.lamp, config.dock);
   corner = p.corner;
   if (savedLib.onDisplay(config.lamp, screen.getAllDisplays().map((d) => d.bounds))) {
-    config.lamp = lampAt(p.pos, corner);
+    config.lamp = placeLib.lampAt(frame(), p.pos, corner);
     config.corner = corner;
     saveConfig();
   }
@@ -2777,6 +2658,9 @@ function createWindow() {
     event.preventDefault();
     win.webContents.send('shut');
   });
+  // (Windows is shutting down, or its user is signing out. The app is not told
+  // of it in any other way: it does not quit, it is ended.)
+  win.on('session-end', flushAll);
   win.on('closed', () => {
     win = null;
   });
@@ -2884,7 +2768,7 @@ let saveNote = ''; // and that the last change could not be saved
 
 function saveSettings(next) {
   const turn = settingsTurn.then(async () => {
-    const port = savedLib.number(next.port, 1024, 65535, config.port);
+    const port = settingsLib.within('port', next.port, config.port);
     let was = null; // the settings before the change, once it is kept
     let asked = next;
     const keep = () => Boolean((was = keepSettings(asked)));
@@ -2910,23 +2794,7 @@ function saveSettings(next) {
 // then they are still as they were.
 function keepSettings(next) {
   const was = Object.assign({}, config);
-  const flag = (key, dflt) => (typeof next[key] === 'boolean' ? next[key] : dflt);
-  config.port = savedLib.number(next.port, 1024, 65535, was.port);
-  config.sizePct = savedLib.number(next.sizePct, SIZE_MIN, SIZE_MAX, was.sizePct);
-  config.pruneHours = savedLib.number(next.pruneHours, 1, 168, was.pruneHours);
-  config.idleHours = savedLib.number(next.idleHours, 0, 168, was.idleHours);
-  config.notifyAfterSec = savedLib.number(next.notifyAfterSec, 0, 3600, was.notifyAfterSec);
-  for (const key of ['statusLine', 'statusLineShow', 'usageRenew', 'dimIdle', 'clickThroughIdle', 'hideFullscreen', 'notify', 'notifySound', 'notifyDone', 'notifyUsage', 'answer', 'claudeCloud', 'codexCloud']) {
-    config[key] = flag(key, Boolean(was[key]));
-  }
-  if (THEMES.includes(next.theme)) config.theme = next.theme;
-  if (Pace.isChoice(next.dial)) config.dial = next.dial;
-  if (typeof next.pushUrl === 'string') {
-    const url = next.pushUrl.trim();
-    if (!url || pushLib.addressOf(url)) config.pushUrl = url;
-  }
-  config.shortcut = shortcutOf(next.shortcut, was.shortcut);
-  for (const agent of AGENTS) if (typeof next[agent] === 'boolean') config[agent] = next[agent];
+  Object.assign(config, settingsLib.changed(was, next));
   if (saveConfig()) return was;
   Object.assign(config, was);
   return null;
@@ -3061,8 +2929,8 @@ function settingsForPage() {
     autostart: autostartEnabled(),
     hooksInstalled: agentPresent('claude') && hooksInstalled(),
     updateReady,
-    sizeMin: SIZE_MIN,
-    sizeMax: SIZE_MAX,
+    sizeMin: settingsLib.RANGES.sizePct[0],
+    sizeMax: settingsLib.RANGES.sizePct[1],
     version: app.getVersion(),
   };
 }
@@ -3282,9 +3150,9 @@ function snooze(how) {
     // (before the morning hour, "tomorrow morning" is this coming one)
     if (d.getHours() >= MORNING_HOUR) d.setDate(d.getDate() + 1);
     d.setHours(MORNING_HOUR, 0, 0, 0);
-    config.snoozeUntil = Math.min(d.getTime(), now + SNOOZE_MAX_MS);
+    config.snoozeUntil = Math.min(d.getTime(), now + settingsLib.SNOOZE_MAX_MS);
   } else {
-    config.snoozeUntil = how > 0 ? now + Math.min(how * 60 * 1000, SNOOZE_MAX_MS) : 0;
+    config.snoozeUntil = how > 0 ? now + Math.min(how * 60 * 1000, settingsLib.SNOOZE_MAX_MS) : 0;
   }
   saveConfig();
   pushState();
@@ -4051,6 +3919,7 @@ let hoverPaused = false; // a scripted run moves the pointer itself
 let pointerAt = '';
 const HOVER_IDLE_MS = 120; // watching for the cursor to arrive
 const HOVER_LIVE_MS = 40; // following it over the panel, or on its way to an open one
+const HOVER_LOCKED_MS = 2000; // with the screen locked, where nobody can point at it
 
 function pollHover() {
   if (!win || win.isDestroyed() || hoverPaused) return;
@@ -4072,6 +3941,7 @@ function pointer(x, y) {
   const inside = G.hit(live.rects, x, y, live.open ? G.MARGIN * scale() : 3) || Boolean(live.open && live.bridge && G.inTriangle(live.bridge, x, y));
   if (inside !== hovered) {
     hovered = inside;
+    if (inside) screenLocked = false; // (somebody is there, whatever was last said of the lock)
     letClicksPass();
     win.webContents.send('hover', hovered);
     // the panel is about to show the usage figures: worth a look at their age
@@ -4084,12 +3954,23 @@ function pointer(x, y) {
 }
 
 // the cursor is looked for at a walk, and followed closely once it is here
+let hoverTimer = null;
+let screenLocked = false;
 function watchHover() {
+  clearTimeout(hoverTimer);
   try {
     pollHover();
   } finally {
-    setTimeout(watchHover, hovered || live.open ? HOVER_LIVE_MS : HOVER_IDLE_MS);
+    hoverTimer = setTimeout(watchHover, screenLocked ? HOVER_LOCKED_MS : hovered || live.open ? HOVER_LIVE_MS : HOVER_IDLE_MS);
   }
+}
+
+// (looked for still, if seldom: should the word that it is unlocked again not
+// come, the lamp is slow to answer once and not dead: see pointer.)
+function lockScreen(locked) {
+  if (locked === screenLocked) return;
+  screenLocked = locked;
+  if (!locked) watchHover();
 }
 
 // ------------------------------------------------------------ full-screen apps
@@ -4138,12 +4019,16 @@ function sayUpdate(options) {
   dialog.showMessageBox(Object.assign({ type: 'info', title: NAME }, options));
 }
 
-function initAutoUpdate() {
-  if (!app.isPackaged) return;
+// The updater, or null where there is none: updates are for the installed app.
+// It is loaded when it is first wanted. Loading it holds everything else up for
+// a good part of a second, which at the start would be time the lamp is not
+// there yet.
+function theUpdater() {
+  if (updater || !app.isPackaged || SMOKE) return updater;
   try {
     updater = require('electron-updater').autoUpdater;
   } catch {
-    return;
+    return null;
   }
   updater.autoDownload = true;
   updater.autoInstallOnAppQuit = true;
@@ -4169,24 +4054,27 @@ function initAutoUpdate() {
       silent: true,
     }).show();
   });
-  const check = () => updater.checkForUpdates().catch(() => {});
-  check();
-  setInterval(check, UPDATE_EVERY_MS);
+  return updater;
+}
+
+function lookForUpdates() {
+  const u = theUpdater();
+  if (u) u.checkForUpdates().catch(() => {});
 }
 
 function checkForUpdatesManually() {
   manualCheck = true;
-  if (!updater) {
+  if (!theUpdater()) {
     sayUpdate({ message: 'Updates are only available in the installed app.' });
     return;
   }
-  updater.checkForUpdates().catch(() => {});
+  lookForUpdates();
 }
 
 // The same, asked from the settings page: the answer is a sentence for it to
 // show, with no dialog.
 async function checkForUpdatesQuietly() {
-  if (!updater) return 'Updates are only looked for in the installed app.';
+  if (!theUpdater()) return 'Updates are only looked for in the installed app.';
   if (updateReady) return `Version ${updateReady} is ready to install.`;
   try {
     const r = await updater.checkForUpdates();
@@ -4796,7 +4684,6 @@ function runSmoke() {
         smokeCloud.skew += ms;
       },
       look: (reason) => Promise.all([...cloudWatches.values()].filter((watch) => watch.running()).map((watch) => watch.look(reason))),
-      follow: followCloud,
       opened: () => smokeCloud.opened.slice(),
       books: (agent) => (cloudWatches.has(agent) ? cloudLib.serialize(cloudWatches.get(agent).state()) : null),
       set(agent, on) {
@@ -4830,11 +4717,6 @@ function runSmoke() {
     showUsage: (on) => {
       config.statusLineShow = on;
     },
-    hideFullscreen: (on) => {
-      config.hideFullscreen = on;
-      watchFullscreen();
-    },
-    visible: () => win.isVisible(),
     // what the menus would offer
     menuLabels: (id) => (id ? buildSessionMenu(id) : buildMenu()).items.map((item) => item.label),
     openMenu: (id) => popUp(buildSessionMenu(id)),
@@ -4920,7 +4802,10 @@ if (!app.requestSingleInstanceLock()) {
     screen.on('display-metrics-changed', replaceWindow);
     screen.on('display-added', replaceWindow);
     screen.on('display-removed', replaceWindow);
-    if (!SMOKE) initAutoUpdate();
+    setTimeout(lookForUpdates, UPDATE_START_MS);
+    setInterval(lookForUpdates, UPDATE_EVERY_MS);
+    powerMonitor.on('lock-screen', () => lockScreen(true));
+    powerMonitor.on('unlock-screen', () => lockScreen(false));
     // (asleep, its timers stand still: look again on waking)
     powerMonitor.on('resume', () => {
       syncSessions();
@@ -4974,11 +4859,7 @@ if (!app.requestSingleInstanceLock()) {
   });
   app.on('will-quit', () => {
     globalShortcut.unregisterAll();
-    // what was waiting a moment to be written is written now
-    flushSessions();
-    flushUsage();
-    flushStats();
-    flushCloud();
+    flushAll();
   });
   app.on('window-all-closed', () => app.quit());
 }
