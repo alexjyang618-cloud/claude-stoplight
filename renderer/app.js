@@ -28,7 +28,6 @@ const NOTE_MS = 4000;
 const ARM_MS = 600;
 const SETTLE_MS = 450;
 const FULL_PERCENT = 80; // a context this full is said on the session's row
-const SEEN_MS = 800; // a finished turn in view this long has been seen
 const TOGGLE_GUARD_MS = 400; // see onToggle
 const BLINK_MS = 700;
 
@@ -613,7 +612,7 @@ function nameWidth(name, heavy) {
 }
 
 function renderList(now) {
-  const byId = new Map(data.sessions.map((s) => [s.id, s]));
+  const byId = new Map(Page.rowOrder(data.sessions, seenHere).map((s) => [s.id, s]));
   for (const [id, label] of gone) {
     if (byId.has(id)) gone.delete(id); // put to use again
     else byId.set(id, { id, label, gone: true });
@@ -771,22 +770,30 @@ function drawThumb() {
   thumbEl.style.height = `${(part / all) * (part - 4)}px`;
 }
 
-// Finished turns are marked until they have been in view for a moment. One
-// scrolled out of sight has not been seen, however long the panel was open.
-const inView = new Map(); // session id -> since when
+// Finished turns are marked until they have been in view for a moment, which is
+// said as soon as it is so (renderer/page.js: look). One scrolled out of sight
+// before then has not been seen, however long the panel was open.
+const inView = new Map(); // session id -> since when, and whether it has been said
+const seenHere = new Map(); // said since the panel opened: id -> how it stood (page.js: rowOrder)
 
 function watchSeen(now) {
   const box = listEl.getBoundingClientRect();
   // (one that has left the list, hidden say, is not in view: should it come
   // back, it is seen from then, and not from before it went)
   for (const id of inView.keys()) if (!data.sessions.some((s) => s.id === id)) inView.delete(id);
+  const shown = new Set();
   for (const s of data.sessions) {
     const r = rows.get(s.id);
     const at = expanded && s.unread && r ? r.row.getBoundingClientRect() : null;
-    const shown = at && at.height > 0 && at.top >= box.top - 2 && at.bottom <= box.bottom + 2;
-    if (!shown) inView.delete(s.id);
-    else if (!inView.has(s.id)) inView.set(s.id, now);
+    if (at && at.height > 0 && at.top >= box.top - 2 && at.bottom <= box.bottom + 2) shown.add(s.id);
   }
+  sayseen(Page.look(inView, shown, now));
+}
+
+function sayseen(ids) {
+  if (!ids.length) return;
+  for (const s of data.sessions) if (ids.includes(s.id)) seenHere.set(s.id, { rank: s.rank, since: s.since });
+  window.telltale.seen(ids);
 }
 listEl.addEventListener('scroll', () => {
   const now = Date.now();
@@ -798,11 +805,11 @@ listEl.addEventListener('scroll', () => {
   if (shown) renderPlate(now);
 });
 
+// The panel is shutting: nothing is in view any more, and what had been long
+// enough is said.
 function reportSeen() {
-  const now = Date.now();
-  const ids = [...inView].filter(([, since]) => now - since >= SEEN_MS).map(([id]) => id);
-  inView.clear();
-  if (ids.length) window.telltale.seen(ids);
+  sayseen(Page.look(inView, new Set(), Date.now()));
+  seenHere.clear();
 }
 
 // ----------------------------------------------------------------- the plate

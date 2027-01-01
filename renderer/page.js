@@ -29,5 +29,39 @@
     return written(path.slice(0, own.length)) === written(own) && /^($|[\\/])/.test(rest) ? `~${rest}` : path;
   }
 
-  return { lightOf, lampNames, tildePath };
+  // A finished turn is seen once its row has been in view for this long.
+  const SEEN_MS = 800;
+
+  // Looks again at which unread rows are in view: `shown`, a Set of ids.
+  // `inView` (a Map, kept between looks) says since when each has been. Returns
+  // the ids that are to be said to have been seen, each of them once: those
+  // that have now been in view long enough, among them one that has just left
+  // it. One that left sooner counts from the beginning should it come back.
+  function look(inView, shown, now) {
+    const seen = [];
+    for (const [id, row] of inView) {
+      if (!row.told && now - row.since >= SEEN_MS) {
+        row.told = true;
+        seen.push(id);
+      }
+      if (!shown.has(id)) inView.delete(id);
+    }
+    for (const id of shown) if (!inView.has(id)) inView.set(id, { since: now, told: false });
+    return seen;
+  }
+
+  // The order the rows stand in: main's (the most urgent first, by rank and
+  // then by how long), except that a finished turn seen while the panel is open
+  // stays where it was till the panel shuts: a row must not move off because it
+  // was looked at. `seen`: id -> { rank, since }, as the session was then.
+  function rowOrder(sessions, seen) {
+    const rank = (s) => {
+      const was = seen.get(s.id);
+      // (4 is a ready session with nothing new to see: lib/sessions.js)
+      return was && was.since === s.since && s.rank === 4 ? was.rank : s.rank;
+    };
+    return [...sessions].sort((a, b) => rank(a) - rank(b) || a.since - b.since);
+  }
+
+  return { SEEN_MS, lightOf, lampNames, tildePath, look, rowOrder };
 });
