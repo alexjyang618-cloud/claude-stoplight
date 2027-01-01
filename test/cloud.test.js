@@ -251,6 +251,15 @@ test('one seen to start waiting is the user\'s to answer, and they are told', ()
   assert.equal(s.wait, null);
 });
 
+test('one that waits for leave to do something needs permission, and says so', () => {
+  const { session: s } = took(null, {}, { now: NOW - 5 * MIN });
+  took(s, { state: 'waiting', at: NOW - MIN, since: NOW - MIN, wants: 'permission' });
+  assert.equal(sessionLib.view('x', s, 'x').wait.kind, 'permission');
+  const [toast] = alerts.wanted([['c', s]], { names: new Map([['c', 'Tidy the build']]), config: { notify: true, notifyAfterSec: 30, notifyDone: true }, up: new Map(), now: NOW }).list;
+  assert.equal(toast.title, 'Tidy the build needs you');
+  assert.equal(toast.body, 'Claude is waiting for your permission.');
+});
+
 test('a turn that began and ended between two looks is new, with no length claimed for it', () => {
   const { session: s } = took(null, { state: 'finished', at: NOW - HOUR }, { news: false });
   const r = took(s, { state: 'finished', at: NOW - MIN, said: 'Done again.' });
@@ -353,6 +362,7 @@ test('a finished cloud session is read with where it worked and what it said', (
     subject: null,
     said: 'The test passes now.',
     failure: null,
+    wants: null,
     // (the page goes by the same letters under another prefix)
     url: 'https://claude.ai/code/session_0123456789abcdefghijklmn',
     model: 'claude-opus-5-6',

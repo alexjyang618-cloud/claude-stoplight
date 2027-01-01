@@ -70,6 +70,7 @@ test('a thread with nothing running is idle, and its turn is over', () => {
     subject: null,
     said: null,
     failure: null,
+    wants: null,
     url: `https://chatgpt.com/codex/open-app?codex_thread_id=${ID}&hostId=durable`,
     repo: null,
     branch: null,
@@ -92,6 +93,11 @@ test('how a thread stands is its status, and a flag says it waits on its user', 
   assert.deepEqual(state({ type: 'active', activeFlags: ['somethingNew', 'waitingOnUserInput'] }), ['waiting', false]);
   assert.deepEqual(state({ type: 'systemError' }), ['failed', false]);
   assert.deepEqual(state({ type: 'notLoaded' }), ['idle', true]);
+  // what it waits for: leave to do something, or an answer
+  const wants = (activeFlags) => X.rows({ data: [thread({ status: { type: 'active', activeFlags } })] })[0].wants;
+  assert.equal(wants(['waitingOnApproval']), 'permission');
+  assert.equal(wants(['waitingOnUserInput']), null);
+  assert.equal(wants([]), null);
   // a word not known says nothing, and ends nothing
   assert.deepEqual(state({ type: 'somethingNew' }), ['idle', false]);
   assert.deepEqual(state(null), ['idle', false]);

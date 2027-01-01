@@ -7,6 +7,7 @@
 **Cloud sessions**
 
 - **Each is a row like any other**: its title, what it is doing or asking where the service says, and whether it is working, waiting on you or finished. Its plate has the repository and branch. A click opens its page in the browser, which is where it is answered.
+- **Its mark is hollow**, on its row and among the lamp's lights: round for Claude's and square for Codex's as ever, in its state's colour, but not filled, since the session is not here.
 - **The lamp and the notifications take it as any session.** What was already so when Telltale started is shown as it stands, and is not announced as news.
 - **It is listed while it works, and for twelve hours after anything last happened in it.** Hide takes it off sooner.
 - **The services are asked seldom**, since neither says how often it may be: one request for the whole list, every 3 minutes while a cloud session works, every 10 while one waits or has just finished, every 30 when there is none; when the panel is opened and the list is 2 minutes old; never twice within a minute, and a restart is no way round that. A refusal is waited out for as long as the service says, and for a day after it the widget asks half as often.
@@ -24,12 +25,14 @@
 - **The result of another call made alongside cleared a Codex request nobody had answered.**
 - **A finished edit to one file cleared the request for another file of the same name.**
 - **A status Claude Code wrote before a request came could clear that request.**
-- **A prompt put away with Esc as soon as it came up could leave the lamp red.**
+- **A prompt put away with Esc as soon as it came up could leave the lamp red.** A status from before an answer given on the panel could turn it red again for a moment.
+- **A request that could not be answered from the panel had only its first line on the plate.** Every request has all of it there, wherever it is to be answered.
 
 **Fixed: sessions**
 
 - **A prompt that was waiting when the widget started could be put away unseen**, when idle sessions are set to put themselves away.
-- **A subagent's last result, heard after its session had closed, brought the session back**, working, for up to six hours.
+- **A tool call's last event, heard after its session had closed, brought the session back**, working, for up to six hours.
+- **A session that had ended could drop out of Resume a session**, when the widget looked at Claude Code's list before the process had left it. A plan waiting for review came back from a restart as a plain request for permission.
 - **A session resumed in a new process before the widget looked again lost its prompt and its buttons.**
 - **After a restart, a session whose subagent was quietly at work was called finished after eight seconds.**
 - **A session with a command left running could be put away as idle** after a restart, or when it was found already running. Codex's commands left running are now said to be, as Claude's are.
@@ -54,7 +57,7 @@
 - **A monthly spend figure was dropped after eight days.**
 - **A limit was said to have reset, and to be 95% used, in one breath**, when its reset time was revised by a minute. A reset was announced for an agent that had been turned off. A spend limit with no reset time got no warning at all.
 - **The tray icon went on saying *Week 96%* after the week had reset.**
-- **An open Settings window did not get a newly arrived limit to choose for the ring.**
+- **An open Settings window did not get a newly arrived limit to choose for the ring.** In a notification, a model's 5-hour limit and its week went by one name.
 - **Tokens were counted wrongly in four cases**: a reply dated in the future counted as today's; a transcript written anew at a greater length kept replies that were gone; a Codex file that changed how it records usage lost its earlier replies; archiving a Codex fork moved the original's tokens to the fork's project. *7 days* is the same seven days for tokens as for the day's work.
 - **A session's tokens and branch on its plate stayed as they were** after the books were read again. An agent turned off while the books were being read kept its tokens on the lamp's plate.
 
@@ -67,7 +70,8 @@
 - **Codex's hook was reported installed when its script could not be written**, and a first setup that failed was never tried again.
 - **Settings said Codex trusted the hook because a call was once heard**, after the hook had been moved or the trust withdrawn.
 - **A port change while the status line wrapper was being tried left it posting to the old port.**
-- **A renewal run that did not finish left Claude Code running** behind the shell that was ended.
+- **A renewal run that did not finish left Claude Code running** behind the shell that was ended, and so did a Codex that did not answer.
+- **Putting the hooks in or taking them out from the tray menu left an open Settings window saying the opposite.**
 
 **Fixed: the rest**
 
@@ -75,11 +79,12 @@
 - **Changing any setting undid *Start with Windows* as just set from the tray.** A number typed in Settings was lost when the window was closed before the field was left.
 - **Resume a session opened nothing when Windows Terminal started and at once gave up**; the plain console is tried.
 - **A panel left open by a resting pointer stayed over a full-screen app** with *Hide over full-screen apps* on.
-- **A failed *Restart to install* left the widget unable to keep its window.**
+- **A failed *Restart to install* left the widget unable to keep its window**, and said nothing. It says so now, and the update is installed at the next quit.
 - **With the clock put back, the tray icon and the rows stopped answering** until it caught up.
 - **The list of sessions did not scroll a whole row at a time**, and could show one session's buttons beside another's name.
 - **An agent installed just after a look took up to two minutes to be picked up.**
 - The lamp's spoken label named failures already looked at. `C:\Users\Public` was taken for your own folder.
+- The README said more than was so in a few places (how many limits, lights and subagents are shown, which notifications go to the phone, what is kept of a Codex session): it says what is so.
 
 **For those who build it**: a scripted run keeps to its own folder whatever it inherits from the environment, and a copy given its own data folder keeps its Electron profile there too, so two copies no longer share one lock. The checker no longer passes on a report an earlier run left behind.
 

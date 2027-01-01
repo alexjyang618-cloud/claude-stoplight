@@ -24,7 +24,7 @@ With several sessions running, the lamp shows the most urgent of them, whichever
 - **Sessions**, one to a row, the most urgent nearest the lamp. One that is waiting on you has under its row what it is asking and the buttons to answer it.
 - **The lamp**, at the end of the sessions.
 
-The opened lamp has a light for each session (up to 18, the most urgent first), in its colour: round for Claude's, square for Codex's, as on the rows. The ring is round them still.
+The opened lamp has a light for each session (up to 18, the most urgent first), in its colour: round for Claude's, square for Codex's, and hollow for one that runs in the cloud, as on the rows. The ring is round them still.
 
 The panel shuts when the pointer leaves. A click on the tray icon opens it too, and holds it open for the keyboard: Up and Down move through each agent's usage, the sessions and the lamp, in the order they lie on screen; Enter goes to a session, Delete hides it, PageUp and PageDown scroll a plate that is taller than it has room for, and Esc shuts the panel.
 
@@ -71,7 +71,7 @@ It is on by default. **Settings → Sessions → Allow and deny from the panel**
 ## The sessions
 
 - **Each is one row**: its mark, its name, what it is about, and at the end how it stands and since when (*Ready 4m*, *Working 40s*, *Needs you 1m*, *Finished 12m ago*, *Stopped 31m ago*). What it is about is the call it is on while it works (*Edit: main.js*, *Shell: npm test*, *2 subagents at work*, *Compacting the conversation*), and otherwise the start of what you last asked it, or a command left in the background (*Still running npm run dev*), or why it stopped. One that needs you says what for, with *Allow Bash?* on the row and the command or the question under it.
-- **Whose it is** is the shape of its mark: round for Claude's, square for Codex's. The plate says so in words.
+- **Whose it is** is the shape of its mark: round for Claude's, square for Codex's. A mark that is hollow is a session [in the cloud](#cloud-sessions). The plate says both in words.
 - **The most urgent is nearest the lamp.** The order holds still while the pointer is on the list, so a session never changes places as you go to click it. With more than fit, the list scrolls, a whole row at a time.
 - **A click** brings that session's window to the front. It is found from the session's own process: the terminal window its console is in, or else the program it runs under, such as an editor or a desktop app. It cannot pick a tab within a window, or a session within an app. Where its process leads to no window, one with the folder's name in its title is brought forward instead. That is a guess, so what the session had to show still counts as unread. If there is no window to be found, the row says so.
 - **Context**: from 80% full, the row says so where it has room, since an agent compacts a conversation as it runs out of it. The plate has the figure whenever it is known, or only the tokens where it is not known how many the model holds.
@@ -91,7 +91,7 @@ It is on by default. **Settings → Sessions → Allow and deny from the panel**
 
 A session that runs on its maker's servers tells this computer nothing: it runs none of your hooks and writes none of the files Telltale reads. That is Claude Code on the web (a session started at claude.ai/code, on your phone, in the Claude app's cloud, or sent there with `claude --cloud`) and a Codex Cloud thread. The only one who knows of such a session is the service, so the service is asked for the list of them, and each is a row on the panel like any other: working, waiting on you, finished.
 
-- **What a row has**: the session's title, and what it is doing or asking, where the service says. Its plate has the repository and the branch it works in.
+- **What a row has**: a hollow mark, in its state's colour, round or square as its agent's are: the session is not here. Then its title, and what it is doing or asking, where the service says. Its plate has the repository and the branch it works in.
 - **A click opens its page** in your browser, which is where it is read and answered. There is nothing to allow or deny from the panel.
 - **The lamp and the notifications** take it as any session: red while it waits on you, a notification once it has waited a while, another when a long turn finishes. What was already so when Telltale started, or after hours without an answer from the service, is shown as it stands and is not announced as news.
 - **How long it is listed**: for as long as it works, and otherwise for twelve hours after anything last happened in it (the services go on listing a session for weeks). **Hide** takes one off sooner, and it is back when it is at work again or asks you something.
@@ -112,7 +112,7 @@ That comes to about 20 requests an hour while a cloud session works and 2 an hou
 
 **Codex's are off until you turn them on**, because they cannot be had the way everything else of Codex's is. Codex on this computer has no way to list them (its `codex cloud` command went in 0.175, and its app-server knows only the threads that are here), so the list is asked of the service Codex's own cloud mode reads (`codex-cloud-backend.chatgpt.com/v1/threads`), and that wants Codex's sign-in. With the setting on, the access token is read from `%USERPROFILE%\.codex\auth.json` at the moment of each request, held for as long as the request takes, sent to that one host, and never written down or renewed: Codex renews it when it runs, and if it has not run for ten days or so the rows wait until it does. With the setting off, that file is never read. Three things are not as with Claude's:
 
-- The service says only whether a thread is at work, waiting on you, or neither. So a thread is called finished only when Telltale saw it working before, and a failed turn reads as a finished one.
+- The service says only whether a thread is at work, waiting on you (for your permission, or for an answer), or neither. So a thread is called finished only when Telltale saw it working before, a failed turn reads as a finished one, and what it is asking is on its page and not on the row.
 - A thread with no name goes by what it was first asked, or by its folder.
 - A click opens the page of ChatGPT's that hands the thread to the Codex app.
 
