@@ -96,3 +96,17 @@ test('nothing is put away before what it is doing has been looked at', () => {
   assert.deepEqual(dismiss.idle(all, 1, now, { claude: true }), ['a']);
   assert.deepEqual(dismiss.idle(all, 1, now, { codex: true }), ['b']);
 });
+
+test('an event of a hidden session ends it, brings it back, or is only taken into the copy kept of it', () => {
+  const at = (event, when) => dismiss.hidden(event, {}, BLOCKED, when);
+  assert.equal(at('SessionEnd'), 'end');
+  assert.equal(at('UserPromptSubmit'), 'wake');
+  assert.equal(at('Stop'), 'keep');
+  assert.equal(at('PostToolUse'), 'keep');
+  // read from a Codex file after the fact: put to use only if that was after it was hidden
+  assert.equal(at('UserPromptSubmit', { replay: true, at: NOW - 1, removedAt: NOW }), 'keep');
+  assert.equal(at('UserPromptSubmit', { replay: true, at: NOW + 1, removedAt: NOW }), 'wake');
+  assert.equal(at('Stop', { replay: true, at: NOW + 1, removedAt: NOW }), 'keep');
+  // one read as it is written is news, whatever the line says of when
+  assert.equal(at('PreToolUse', { replay: false, at: NOW - 1, removedAt: NOW }), 'wake');
+});

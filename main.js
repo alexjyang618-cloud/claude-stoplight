@@ -221,7 +221,9 @@ const reaped = new Map();
 const badPids = new Map();
 // session_id -> when the user took it off the widget (lib/dismiss.js)
 let dismissed = new Map();
-// session_id -> the session as it was when it was, for taking that back
+// session_id -> a session the user has hidden, while it is still open. It is
+// shown nowhere, but kept up to date: taking the hiding back shows it as it is
+// by then, and when it ends it is noted like any other.
 const removed = new Map();
 // whose sessions have been looked at since the widget started: Claude Code's
 // in its list of processes, Codex's at its locks and files (lib/dismiss.js: idle)
@@ -307,10 +309,9 @@ function loadSessions() {
   ended = restoreEnded(saved && saved.ended, Date.now());
   if (saved && Array.isArray(saved.sessions)) {
     const now = Date.now();
-    for (const [id, s] of sessionLib.restoreAll(saved.sessions, now)) {
-      if (dismissed.has(id) || (!s.pid && now - s.lastEvent > RESTORE_UNVERIFIED_MS)) continue;
-      sessions.set(id, s);
-    }
+    const back = (rows) => sessionLib.restoreAll(rows, now).filter(([, s]) => s.pid || now - s.lastEvent <= RESTORE_UNVERIFIED_MS);
+    for (const [id, s] of back(saved.hidden)) if (dismissed.has(id)) removed.set(id, s);
+    for (const [id, s] of back(saved.sessions)) if (!dismissed.has(id)) sessions.set(id, s);
     pruneSessions();
   }
 }
@@ -339,6 +340,49 @@ function noteEnded(id, s, label) {
   ended = ended.slice(0, ENDED_MAX);
 }
 
+// Nothing more is kept of a session: on the widget, or hidden from it.
+function forget(id) {
+  sessions.delete(id);
+  removed.delete(id);
+  contextReads.delete(id);
+  extras.delete(id);
+  codexRestored.delete(id);
+  codexHistory.delete(id);
+}
+
+// A session is over, whether it was on the widget or hidden from it: noted, to
+// be taken up again (unless `note` is false), and let go of. One that has ended
+// has nothing left to be held off. Returns whether there was one.
+function endSession(id, note = true) {
+  const s = sessions.get(id) || removed.get(id);
+  if (s && note) noteEnded(id, s, sessions.has(id) ? sessionLabels().get(id) : ownLabel(id, s).label);
+  forget(id);
+  dismissed.delete(id);
+  return Boolean(s);
+}
+
+// A hidden session goes back on the widget, as the copy kept of it has it now.
+function bringBack(id) {
+  const s = removed.get(id);
+  removed.delete(id);
+  dismissed.delete(id);
+  if (!s || sessions.has(id)) return;
+  // what it was asking was let go of when it was taken off (sweepAsks): it is
+  // still up in its own window, and can only be answered there now
+  for (const ask of sessionLib.openAsks(s)) if (!asks.has(ask)) sessionLib.unask(s, ask);
+  sessions.set(id, s);
+  if (s.provider === 'codex') aboutCodex(id, s);
+}
+
+// What a hidden session goes on to do, short of being put to use, is taken into
+// the copy kept of it. Nothing of it is shown or counted.
+function keepHidden(id, event, payload, at, ask) {
+  const s = removed.get(id);
+  if (!s || !sessionLib.onEvent(s, event, payload, at, ask)) return;
+  if (s.provider === 'codex' && event === 'UserPromptSubmit') s.used = true;
+  persistSessions();
+}
+
 let persistTimer = null;
 function persistSessions() {
   if (persistTimer) return;
@@ -349,9 +393,9 @@ function flushSessions() {
   if (!persistTimer) return;
   clearTimeout(persistTimer);
   persistTimer = null;
-  const kept = [...sessions].map(([id, s]) => [id, sessionLib.serialize(s)]);
+  const rows = (map) => [...map].map(([id, s]) => [id, sessionLib.serialize(s)]);
   try {
-    writeJson(STATE_PATH, { sessions: kept, dismissed: [...dismissed], ended });
+    writeJson(STATE_PATH, { sessions: rows(sessions), hidden: rows(removed), dismissed: [...dismissed], ended });
   } catch {}
 }
 
@@ -369,6 +413,13 @@ function folderName(cwd) {
   return (cwd && path.basename(cwd)) || null;
 }
 
+// What a session is called taken by itself: the name given with /rename if
+// there is one, else the project folder.
+function ownLabel(id, s) {
+  const chosen = Boolean(s.name && s.nameSource && s.nameSource !== 'derived');
+  return { chosen, label: chosen ? s.name : sessionLib.folderLabel(s.cwd, os.homedir()) || s.name || `session ${id.slice(0, 8)}` };
+}
+
 // What each session is called in the widget and in notifications: the name
 // given with /rename if there is one, else the project folder ("Home" for the
 // user's own folder: lib/sessions.js, folderLabel). Two sessions in
@@ -379,10 +430,7 @@ function folderName(cwd) {
 // there); anywhere else, in a notification or a menu, the name says it.
 function sessionLabels(marked = false) {
   const base = new Map();
-  for (const [id, s] of sessions) {
-    const chosen = Boolean(s.name && s.nameSource && s.nameSource !== 'derived');
-    base.set(id, { chosen, label: chosen ? s.name : sessionLib.folderLabel(s.cwd, os.homedir()) || s.name || `session ${id.slice(0, 8)}` });
-  }
+  for (const [id, s] of sessions) base.set(id, ownLabel(id, s));
   const count = new Map();
   const whose = new Map(); // label -> agent -> how many
   for (const [id, b] of base) {
@@ -547,13 +595,15 @@ function passTime(id, s, rec, now) {
 function pruneSessions() {
   const cutoff = Date.now() - config.pruneHours * 60 * 60 * 1000;
   let changed = dismissLib.prune(dismissed, Date.now());
-  for (const [id, s] of sessions) {
-    // (a Codex session is vouched for by its lock, for as long as that is held)
-    if (s.pid || (s.provider === 'codex' && codexWatch.thread(id))) continue;
-    if (!s.lastEvent || s.lastEvent < cutoff) {
-      sessions.delete(id);
-      changed = true;
+  for (const [id, s] of [...sessions, ...removed]) {
+    // (a copy is only of a session that is still held off)
+    if (!removed.has(id) || dismissed.has(id)) {
+      // (a Codex session is vouched for by its lock, for as long as that is held)
+      if (s.pid || (s.provider === 'codex' && codexWatch.thread(id))) continue;
+      if (s.lastEvent && s.lastEvent >= cutoff) continue;
     }
+    forget(id);
+    changed = true;
   }
   if (changed) {
     persistSessions();
@@ -682,28 +732,25 @@ function handleEvent(event, payload, ask) {
   if (!id || !agentOn('claude')) return;
   // our own run of Claude Code (it loads no hooks; a version that did would land here)
   if (renewal.isRunDir(payload.cwd, RENEW_DIR, process.platform)) return;
+  const now = Date.now();
   // a session the user took off the widget stays off until it is put to use
   if (dismissed.has(id)) {
-    if (!dismissLib.wakes(event, payload, sessionLib.BLOCKED)) {
-      if (event !== 'SessionEnd') return;
+    const what = dismissLib.hidden(event, payload, sessionLib.BLOCKED);
+    if (what === 'keep') {
+      keepHidden(id, event, payload, now, ask);
+      return;
     }
-    dismissed.delete(id);
+    if (what === 'wake') bringBack(id);
     persistSessions();
   }
   if (event === 'SessionEnd') {
-    const gone = sessions.get(id);
-    if (!gone) return;
     // (a conversation cleared or swapped for another is not one to go back to
     // by that name: /clear starts a new one, and a resumed one comes back)
-    if (payload.reason !== 'clear') noteEnded(id, gone, sessionLabels().get(id));
-    sessions.delete(id);
-    contextReads.delete(id);
-    extras.delete(id);
+    if (!endSession(id, payload.reason !== 'clear')) return;
     persistSessions();
     pushState();
     return;
   }
-  const now = Date.now();
   const known = sessions.get(id) || null;
   const before = statsLib.mark(known);
   const r = sessionLib.onEvent(known, event, payload, now, ask);
@@ -776,8 +823,11 @@ function codexChanged() {
 function applyCodex(id, event, payload, now, ask, replay) {
   if (dismissed.has(id)) {
     // one the user took off the widget stays off until it is put to use
-    if (replay || !dismissLib.wakes(event, payload, sessionLib.BLOCKED)) return null;
-    dismissed.delete(id);
+    if (dismissLib.hidden(event, payload, sessionLib.BLOCKED, { replay, at: now, removedAt: dismissed.get(id) }) !== 'wake') {
+      keepHidden(id, event, payload, now, ask);
+      return null;
+    }
+    bringBack(id);
   }
   const known = sessions.get(id) || null;
   const before = replay ? null : statsLib.mark(known);
@@ -830,7 +880,7 @@ function codexTook(t, out, rec, { replay }) {
   // (one remembered from before the widget was last shut: what its own history
   // says over again is not news of it. codexFound puts it back.)
   if (replay && own && (out.events || []).length && !codexHistory.has(id) && !codexRestored.has(id)) {
-    const known = sessions.get(id);
+    const known = sessions.get(id) || removed.get(id);
     if (known) codexRestored.set(id, { unreadAt: known.unreadAt, lastEvent: known.lastEvent });
   }
   for (const [event, payload] of out.events || []) {
@@ -844,7 +894,7 @@ function codexTook(t, out, rec, { replay }) {
       checkLimits();
     }
   }
-  const s = sessions.get(id);
+  const s = sessions.get(id) || removed.get(id);
   if (!s) return;
   if (!own) {
     // what a subagent was told to do is its task
@@ -871,7 +921,7 @@ function codexTook(t, out, rec, { replay }) {
 function codexFound(t) {
   livenessLog(`codex: following ${t.thread.slice(0, 8)}${codexLib.isAgent(t.f) ? ' (a subagent)' : ''}`);
   if (!codexLib.isSession(t.f)) return;
-  const s = sessions.get(t.thread);
+  const s = sessions.get(t.thread) || removed.get(t.thread);
   if (!s) return;
   // What it finished before anyone was following it is not marked as new. And
   // one that was remembered is as it was left, looked at or not: its history
@@ -897,14 +947,10 @@ function codexGone(t) {
 }
 
 function dropCodex(id, why) {
-  const gone = sessions.get(id);
+  const gone = sessions.get(id) || removed.get(id);
   if (!gone || gone.provider !== 'codex') return;
   livenessLog(`codex: drop ${id.slice(0, 8)} (${why})`);
-  noteEnded(id, gone, sessionLabels().get(id));
-  sessions.delete(id);
-  extras.delete(id);
-  codexRestored.delete(id);
-  codexHistory.delete(id);
+  endSession(id);
   persistSessions();
   pushState();
 }
@@ -939,7 +985,7 @@ function refreshCodexNames() {
   }
   codexNames = { stamp, map };
   let changed = false;
-  for (const [id, s] of sessions) if (s.provider === 'codex' && nameCodex(id, s)) changed = true;
+  for (const [id, s] of [...sessions, ...removed]) if (s.provider === 'codex' && nameCodex(id, s)) changed = true;
   if (changed) codexChanged();
 }
 
@@ -984,7 +1030,7 @@ const CODEX_GRACE_MS = 30 * 1000;
 
 function reconcileCodex() {
   const now = Date.now();
-  for (const [id, s] of [...sessions]) {
+  for (const [id, s] of [...sessions, ...removed]) {
     if (s.provider !== 'codex' || codexWatch.thread(id) || Math.abs(now - s.lastEvent) < CODEX_GRACE_MS) continue;
     dropCodex(id, 'no thread of it is open');
   }
@@ -1000,11 +1046,12 @@ let codexStarted = false;
 // Follow Codex, or stop following it, as it stands now.
 function followCodex() {
   const on = agentOn('codex');
+  const theirs = () => [...sessions, ...removed].filter(([, s]) => s.provider === 'codex').map(([id]) => id);
   if (on === codexStarted) {
     // (not followed, and not since the start: the sessions remembered from
     // before are nobody's to keep up to date, and are not shown)
-    if (!on && [...sessions.values()].some((s) => s.provider === 'codex')) {
-      for (const [id, s] of [...sessions]) if (s.provider === 'codex') sessions.delete(id);
+    if (!on && theirs().length) {
+      theirs().forEach(forget);
       persistSessions();
       pushState();
     }
@@ -1018,7 +1065,7 @@ function followCodex() {
   codexWatch.stop();
   codexWatch.clear();
   looked.codex = false;
-  for (const [id, s] of [...sessions]) if (s.provider === 'codex') sessions.delete(id);
+  theirs().forEach(forget);
   persistSessions();
   pushState();
 }
@@ -1563,10 +1610,18 @@ function reconcileSessions() {
   let changed = false;
   const alive = (pid, pname, pstart) =>
     running(pid) && !(pname && names.has(pid) && names.get(pid) !== pname) && !(pstart && pstart < bootTime - 5000);
-  for (const [id, s] of [...sessions]) {
+  // a hidden one that Claude Code's record shows at work again is hidden no longer
+  for (const id of [...removed.keys()]) {
+    const rec = reg.byId.get(id);
+    if (!rec || !alive(rec.pid, null, rec.pstart) || !dismissLib.activeSince(rec, dismissed.get(id))) continue;
+    bringBack(id);
+    changed = true;
+  }
+  // (a hidden one's process is watched too: it ends like any other)
+  for (const [id, s] of [...sessions, ...removed]) {
     // (Codex's are kept in line with its locks: reconcileCodex)
     if (s.provider === 'codex') {
-      if (passTime(id, s, null, now)) changed = true;
+      if (!removed.has(id) && passTime(id, s, null, now)) changed = true;
       continue;
     }
     const rec = reg.byId.get(id);
@@ -1593,12 +1648,9 @@ function reconcileSessions() {
           livenessLog(
             `drop ${short} pid=${s.pid} was=${s.pname || '?'}` + (replaced ? ` (process moved on to ${other.id.slice(0, 8)})` : '')
           );
-          noteEnded(id, s, sessionLabels().get(id));
-          sessions.delete(id);
-          extras.delete(id);
+          endSession(id);
           reaped.set(id, { at: now, pid: s.pid });
           while (reaped.size > 200) reaped.delete(reaped.keys().next().value);
-          contextReads.delete(id);
           changed = true;
           continue;
         }
@@ -1611,6 +1663,8 @@ function reconcileSessions() {
       Object.assign(s, command);
       changed = true;
     }
+    // (what a hidden one is doing is put right when it is back)
+    if (removed.has(id)) continue;
     const fix = registry.dialog(s, rec) || registry.drift(s, rec, now);
     if (fix) {
       const was = s.state;
@@ -3482,7 +3536,6 @@ function removeSessions(ids) {
     sessions.delete(id);
     dismissed.set(id, now);
     removed.set(id, s);
-    while (removed.size > 50) removed.delete(removed.keys().next().value);
     // the page leaves something in its place while the panel is open
     if (win && !win.isDestroyed()) win.webContents.send('removed', { id, label: labels.get(id) });
     livenessLog(`removed ${String(id).slice(0, 8)} by hand`);
@@ -3494,15 +3547,7 @@ function removeSessions(ids) {
 }
 
 function restoreSession(id) {
-  const s = removed.get(id);
-  removed.delete(id);
-  dismissed.delete(id);
-  if (s && !sessions.has(id)) {
-    // what it was asking was let go of when it was taken off (sweepAsks): it is
-    // still up in its own window, and can only be answered there now
-    for (const ask of sessionLib.openAsks(s)) if (!asks.has(ask)) sessionLib.unask(s, ask);
-    sessions.set(id, s);
-  }
+  bringBack(id);
   persistSessions();
   pushState();
   syncSessions(); // it may have moved on, or ended, meanwhile
@@ -3611,6 +3656,7 @@ function resetSessions() {
   dismissed.clear();
   removed.clear();
   extras.clear();
+  contextReads.clear();
   persistSessions();
   pushState();
   // those still running come back at once
