@@ -65,7 +65,7 @@ test('what Codex itself answers reads the same, and names any further limits', (
 
 test('a limit with no windows says nothing, and never passes for the plan having none', () => {
   const premium = usage.fromLimits({ limit_id: 'premium', primary: null, secondary: null, plan_type: 'plus' }, NOW);
-  assert.deepEqual(premium, { main: false, readings: [], plan: null });
+  assert.deepEqual(premium, { main: false, all: false, readings: [], plan: null });
   const state = usage.createState();
   usage.apply(state, usage.fromLimits(fromFile(), NOW));
   assert.equal(usage.apply(state, premium), false);
@@ -182,4 +182,49 @@ test('a further limit with two windows has each told apart where there is room t
   assert.equal(new Set(got.map((r) => r.key)).size, 2);
   // (the plan's own are known by their window, and need no more said)
   assert.ok(usage.fromLimits(fromFile(), NOW).readings.every((r) => r.title === undefined));
+});
+
+const month = (percent) => fromFile({ primary: { used_percent: percent, window_minutes: 43200, resets_at: secs(NOW + 700 * HOUR) }, secondary: null, plan_type: 'free' });
+const spark = { limitId: 'gpt-5.3-codex-spark', limitName: 'Spark', primary: { usedPercent: 31, windowDurationMins: 300, resetsAt: secs(NOW + 2 * HOUR) }, secondary: { usedPercent: 12, windowDurationMins: 10080, resetsAt: secs(NOW + 50 * HOUR) } };
+
+test('the windows of a plan that is no more do not come back with an older file', () => {
+  const state = usage.createState();
+  usage.apply(state, usage.fromLimits(month(1), NOW));
+  const old = usage.fromLimits(fromFile({ individual_limit: { limit: '50', used: '50', unit: 'usd' } }), NOW - HOUR);
+  assert.equal(usage.apply(state, old), false);
+  assert.deepEqual(Object.keys(state.readings), ['monthly']);
+  assert.equal(state.plan, 'Free');
+  // after a restart as well
+  const back = usage.restore(JSON.parse(JSON.stringify(usage.serialize(state))), NOW + MIN);
+  assert.equal(usage.apply(back, old), false);
+  assert.deepEqual(Object.keys(back.readings), ['monthly']);
+});
+
+test('a further limit that a full answer no longer names is gone, and an older file does not bring it back', () => {
+  const state = usage.createState();
+  usage.onSuccess(state, NOW, usage.fromLimits(fromApp({ spark }), NOW));
+  assert.equal(Object.keys(state.readings).length, 4);
+  // a session file has one limit at a time, and says nothing of the others
+  usage.apply(state, usage.fromLimits(fromFile(), NOW + MIN));
+  assert.equal(Object.keys(state.readings).length, 4);
+  assert.equal(usage.onSuccess(state, NOW + 2 * MIN, usage.fromLimits(fromApp(), NOW + 2 * MIN)), true);
+  assert.deepEqual(Object.keys(state.readings), ['session', 'weekly']);
+  const named = (at) => usage.fromLimits({ limit_id: 'gpt-5.3-codex-spark', limit_name: 'Spark', primary: { used_percent: 100, window_minutes: 300, resets_at: null }, secondary: null }, at);
+  const back = usage.restore(JSON.parse(JSON.stringify(usage.serialize(state))), NOW + 3 * MIN);
+  for (const books of [state, back]) assert.equal(usage.apply(books, named(NOW + MIN)), false);
+  // a newer word of it is believed
+  assert.equal(usage.apply(state, named(NOW + 4 * MIN)), true);
+  assert.equal(state.readings['gpt-5.3-codex-spark:session'].percent, 100);
+  // and an older answer, come late, takes nothing away
+  usage.apply(state, usage.fromLimits(fromApp(), NOW + MIN));
+  assert.equal(state.readings['gpt-5.3-codex-spark:session'].percent, 100);
+});
+
+test('the two windows of a further limit are still told apart after a restart', () => {
+  const state = usage.createState();
+  usage.onSuccess(state, NOW, usage.fromLimits(fromApp({ spark }), NOW));
+  const saved = JSON.parse(JSON.stringify(usage.serialize(state)));
+  assert.deepEqual(usage.snapshot(usage.restore(saved, NOW + MIN), NOW + MIN), usage.snapshot(state, NOW + MIN));
+  saved.readings['gpt-5.3-codex-spark:session'].title = { not: 'a name' };
+  assert.equal(usage.restore(saved, NOW + MIN).readings['gpt-5.3-codex-spark:session'].title, undefined);
 });
