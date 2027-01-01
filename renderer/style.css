@@ -173,9 +173,6 @@ td {
   align-items: baseline;
   gap: 8px;
 }
-.dot.sq {
-  border-radius: 1.5px;
-}
 .pname {
   flex: none;
   color: var(--ink);
@@ -1239,7 +1236,6 @@ td {
   #panel,
   #root.open #panel,
   #rest,
-  #lights,
   #word,
   #lamp,
   #light-dot,
