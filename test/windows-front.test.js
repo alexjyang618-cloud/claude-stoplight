@@ -32,3 +32,36 @@ test('elsewhere than on Windows no window is brought forward', () => {
   assert.equal(none.bring({ pid: process.pid }), null);
   assert.equal(none.reached(1), false);
 });
+
+let next = 1;
+const win = (pid, title, extra) => Object.assign({ hwnd: next++, pid, title, cls: 'Any', visible: true, tool: false, topmost: false, owner: 0 }, extra);
+const SELF = 900;
+
+test('a panel shut from the keyboard gives it back to the window it was opened over', () => {
+  const panel = win(SELF, 'Telltale', { topmost: true });
+  const mail = win(20, 'Mail');
+  const editor = win(30, 'main.js - app');
+  const wins = [panel, mail, editor];
+  const none = () => false;
+  assert.equal(W.nextInFront(editor.hwnd, wins, SELF, panel.hwnd, none), editor.hwnd);
+  // the desktop is a place to have been too, and so is the widget's own settings window
+  const desktop = win(4, 'Program Manager', { cls: 'Progman' });
+  assert.equal(W.nextInFront(desktop.hwnd, [...wins, desktop], SELF, panel.hwnd, none), desktop.hwnd);
+  const settings = win(SELF, 'Telltale Settings', { tool: true, topmost: true });
+  assert.equal(W.nextInFront(settings.hwnd, [panel, settings, editor], SELF, panel.hwnd, none), settings.hwnd);
+});
+
+test('opened from the tray icon, closed since, or put away: it goes to the first window behind', () => {
+  const panel = win(SELF, 'Telltale', { topmost: true });
+  const taskbar = win(4, '', { cls: 'Shell_TrayWnd', topmost: true });
+  const input = win(5, 'Windows Input Experience'); // there, and not to be seen
+  const monitor = win(6, 'Task Manager', { topmost: true }); // always in front, whoever is being worked in
+  const small = win(7, 'put away');
+  const palette = win(30, 'palette', { tool: true });
+  const editor = win(30, 'main.js - app');
+  const other = win(31, 'other');
+  const wins = [panel, taskbar, monitor, input, small, palette, editor, other];
+  const away = (hwnd) => hwnd === input.hwnd || hwnd === small.hwnd;
+  for (const had of [taskbar.hwnd, 0, 12345, small.hwnd, panel.hwnd]) assert.equal(W.nextInFront(had, wins, SELF, panel.hwnd, away), editor.hwnd, String(had));
+  assert.equal(W.nextInFront(0, [panel, taskbar], SELF, panel.hwnd, away), 0);
+});

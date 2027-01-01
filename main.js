@@ -4319,12 +4319,30 @@ function buildMenu() {
 // Opens the panel and leaves it open, with the keyboard on it, until the user
 // presses Esc or goes elsewhere; asked again, it closes. The way in for the
 // keyboard, and for a widget set to let clicks through.
+let openedOver = 0; // the window that had the keyboard when it was opened
+
 function openPanel() {
   if (!win || win.isDestroyed()) return;
+  try {
+    if (!win.isFocused()) openedOver = desk.front();
+  } catch {}
   hiddenForFullscreen = false; // asked for, it is shown whatever is in front
   win.show();
   win.focus();
   win.webContents.send('toggle');
+  // Clicked to shut a panel that was open, the tray icon has taken the keyboard
+  // off it, and so shut it, by the time of the click: the page then has nothing
+  // to report, and nothing to do with the keyboard it has just been given. (It
+  // is asked something first, to know that it has heard.)
+  setTimeout(() => {
+    if (!win || win.isDestroyed()) return;
+    win.webContents
+      .executeJavaScript('0')
+      .then(() => {
+        if (!live.open) giveKeyboardBack();
+      })
+      .catch(() => {});
+  }, 200);
 }
 
 function createTray() {
@@ -4341,6 +4359,7 @@ ipcMain.on('widget:live', (_e, region) => {
   // (the plate with the activity figures on it: the usage, or the day's work)
   const usage = Boolean(r.open && r.usage);
   const wasOpen = live.open;
+  const wasPinned = live.pinned;
   live = {
     open: Boolean(r.open),
     pinned: Boolean(r.open && r.pinned),
@@ -4349,6 +4368,9 @@ ipcMain.on('widget:live', (_e, region) => {
     bridge: r.open && Array.isArray(r.bridge) && r.bridge.length === 3 && r.bridge.every((q) => q && Number.isFinite(q.x) && Number.isFinite(q.y)) ? r.bridge.map((q) => ({ x: q.x, y: q.y })) : null,
   };
   if (live.open !== wasOpen) letClicksPass();
+  // A panel opened for the keyboard has been shut from it (Esc, or the shortcut
+  // again): what is typed next is for the window it was opened over.
+  if (wasPinned && !live.open) giveKeyboardBack();
   // The panel has opened, however it was opened: what it shows is worth
   // bringing up to date. (Both are spaced out by those who do them.)
   if (live.open && !wasOpen) {
@@ -4357,6 +4379,15 @@ ipcMain.on('widget:live', (_e, region) => {
     refreshActivity('open');
   }
 });
+function giveKeyboardBack() {
+  const to = openedOver;
+  openedOver = 0;
+  try {
+    if (win && !win.isDestroyed()) desk.giveBack(win.getNativeWindowHandle(), to);
+  } catch (err) {
+    livenessLog(`window: ${err && err.message}`);
+  }
+}
 // finished turns the user has had in front of them for a moment
 ipcMain.on('widget:seen', (_e, ids) => markSeen(Array.isArray(ids) ? ids : []));
 function markSeen(ids) {
