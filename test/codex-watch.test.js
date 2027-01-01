@@ -226,6 +226,25 @@ test('a thread whose file is not there yet is found at a later look, and one wri
   assert.equal(h.w.thread(B).file, inside);
 });
 
+test('what a thread left running is its own only since it was opened', async () => {
+  const text = meta(A) + started(NOW - 60000) + called(NOW - 50000, 'c1', 'npm run dev') + output(NOW - 40000, 'c1', 'Process running with session ID 4') + complete(NOW - 30000);
+  for (const [opened, running] of [
+    [NOW - 90000, ['npm run dev']],
+    [NOW - 10000, []],
+  ]) {
+    const h = home();
+    h.write(A, text);
+    h.lock(A);
+    fs.utimesSync(path.join(h.dir, 'thread-writer-locks', `${A}.lock`), opened / 1000, opened / 1000);
+    await h.w.sync();
+    assert.deepEqual([...h.w.thread(A).f.running.values()], running);
+    // (and read anew, as it was)
+    fs.writeFileSync(h.file(A), text.slice(0, text.lastIndexOf('{')));
+    await h.w.poll();
+    assert.deepEqual([...h.w.thread(A).f.running.values()], running);
+  }
+});
+
 test('a real lock is told from a file that merely exists', { skip: process.platform !== 'win32' }, () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'telltale-lock-'));
   const file = path.join(dir, 'x.lock');

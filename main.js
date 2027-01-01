@@ -838,9 +838,11 @@ function codexTook(t, out, rec, { replay }) {
     if (known) codexRestored.set(id, { unreadAt: known.unreadAt, lastEvent: known.lastEvent });
   }
   for (const [event, payload] of out.events || []) {
-    // its subagents that are still at work when its turn ends, as Claude Code lists them
+    // its subagents that are still at work when its turn ends, as Claude Code
+    // lists them, with the commands it left running
     if (event === 'Stop' && own) {
-      payload.background_tasks = codexWatch.agents(id).map((a) => ({ id: a.thread, type: 'subagent', status: 'running', agent_type: (a.f.meta.sub && (a.f.meta.sub.role || a.f.meta.sub.name)) || 'agent' }));
+      const agents = codexWatch.agents(id).map((a) => ({ id: a.thread, type: 'subagent', status: 'running', agent_type: (a.f.meta.sub && (a.f.meta.sub.role || a.f.meta.sub.name)) || 'agent' }));
+      payload.background_tasks = [...agents, ...(payload.background_tasks || [])];
     }
     applyCodex(id, event, payload, at, null, replay);
     if (event === 'Stop' && own && !replay) {
@@ -858,6 +860,12 @@ function codexTook(t, out, rec, { replay }) {
       codexChanged();
     }
     return;
+  }
+  // one it had left running has ended (Claude Code says so only with its next turn)
+  if (out.background && s.bg) {
+    s.bg = out.background.length ? out.background.slice(0, 20) : null;
+    if (!s.bg) s.bgSince = null;
+    codexChanged();
   }
   if (out.asked) Object.assign(s, { asked: out.asked, used: true });
   // (the model may have been named before the session was here to be told)

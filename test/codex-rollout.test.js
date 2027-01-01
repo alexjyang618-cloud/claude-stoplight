@@ -385,6 +385,16 @@ test('a model by its name', () => {
   }
 });
 
+test('a command that has ended is said to have, by the number it ran under', () => {
+  const ran = (more) => R.parse(done({ type: 'CommandExecution', id: 'call_1', process_id: '87924', command: ['bash', '-lc', 'npm run dev'], cwd: 'C:\\dev', parsed_cmd: [], source: 'unified_exec_startup', status: 'completed', aggregated_output: 'x'.repeat(5000), exit_code: 0, ...more }));
+  assert.deepEqual(ran(), { kind: 'ran', at: AT, process: '87924' });
+  assert.equal(ran({ process_id: null }), null);
+  // asked after, it may say so itself
+  const poll = R.parse(item('function_call', { name: 'write_stdin', arguments: JSON.stringify({ session_id: 87924, chars: '' }), call_id: 'call_3' }));
+  assert.equal(poll.process, '87924');
+  assert.equal(R.parse(item('function_call_output', { call_id: 'call_3', output: 'Chunk ID: 3f2a1c\nWall time: 1.0 seconds\nProcess exited with code 0\nOutput:\n' })).exited, true);
+});
+
 test('an output that says the call is still going on is marked so', () => {
   // a program in code mode that has run longer than it was given, as Codex words it
   const yielded = R.parse(item('custom_tool_call_output', { call_id: 'call_1', output: [{ type: 'input_text', text: 'Script running with cell ID 1\nWall time 31.0 seconds\nOutput:\n' }] }));
@@ -394,7 +404,14 @@ test('an output that says the call is still going on is marked so', () => {
   assert.equal(cell(R.parse(item('custom_tool_call_output', { call_id: 'call_1', output: [{ type: 'input_text', text: 'Script running with cell ID g12:3\nWall time 31.0 seconds\nOutput:\n' }] }))), 'g12:3');
   assert.equal(cell(call('wait', { cell_id: 'g12:3', yield_time_ms: 1000 })), 'g12:3');
   assert.equal(cell(call('wait', {})), undefined);
-  // and a command left running
-  assert.equal(R.parse(item('function_call_output', { call_id: 'call_2', output: 'Process running with session ID 4\nWall time 10 seconds' })).running, true);
+  // and a command left running, by the number it is known by from then on
+  const direct = R.parse(item('function_call_output', { call_id: 'call_2', output: 'Chunk ID: 3f2a1c\nWall time: 10.0021 seconds\nProcess running with session ID 4\nOriginal token count: 12\nOutput:\nready' }));
+  assert.deepEqual(direct, { kind: 'result', at: AT, call: 'call_2', running: true, left: ['4'] });
+  assert.deepEqual(R.parse(item('function_call_output', { call_id: 'call_2', output: 'Process running with session ID 4\nWall time 10 seconds' })).left, ['4']);
+  // in code mode the program is over, and has printed what it was given
+  const printed = JSON.stringify({ chunk_id: '3f2a1c', wall_time_seconds: 1.5, session_id: 87924, original_token_count: 3, output: 'ready' });
+  const over = R.parse(item('custom_tool_call_output', { call_id: 'call_1', output: [{ type: 'input_text', text: 'Script completed\nWall time 2.0 seconds\nOutput:\n' }, { type: 'input_text', text: printed }] }));
+  assert.deepEqual(over, { kind: 'result', at: AT, call: 'call_1', running: false, left: ['87924'] });
+  assert.equal(R.parse(item('function_call_output', { call_id: 'call_2', output: 'Chunk ID: 3f2a1c\nWall time: 1.0 seconds\nProcess exited with code 0\nOutput:\nProcess running with session ID 4' })).left, undefined);
   assert.equal(R.parse(item('function_call_output', { call_id: 'call_3', output: 'Script completed\nWall time 2 seconds\nOutput:\nScript running with cell ID 9 was what it printed' })).running, false);
 });

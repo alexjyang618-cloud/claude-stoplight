@@ -358,6 +358,94 @@ test('a request answered while its file was still being read is not shown as wai
   assert.deepEqual(codex.asked(r.f, Object.assign({ turn_id: 't1' }, bash('npm publish')), came), { over: true });
 });
 
+const left = (at, id, process, extra) => Object.assign(result(at, id), { running: true, left: [process] }, extra);
+
+test('a command left running when the turn ends is in the background until it is over', () => {
+  const p = player();
+  p.take(meta());
+  p.take(start(T));
+  p.take(call(T + SEC, 'c1', 'Shell', 'npm run dev'));
+  // the call is over, and what it started is not
+  p.take(left(T + 11 * SEC, 'c1', '4'));
+  assert.equal(p.f.calls.size, 0);
+  p.take(call(T + 12 * SEC, 'c2', 'Shell', 'npm test'));
+  p.take({ kind: 'ran', at: T + 20 * SEC, process: '5' });
+  p.take(result(T + 20 * SEC, 'c2'));
+  p.take(end(T + 30 * SEC));
+  assert.equal(p.s.state, 'ready');
+  assert.deepEqual(p.s.bg, ['npm run dev']);
+  // it runs on through another turn, and is looked at in that by its own name
+  p.take(start(T + MIN, 't2'));
+  p.take(call(T + MIN + SEC, 'c3', 'Shell', 'input to a running command', { process: '4' }));
+  p.take(left(T + MIN + 2 * SEC, 'c3', '4'));
+  p.take(end(T + MIN + 3 * SEC));
+  assert.deepEqual(p.s.bg, ['npm run dev']);
+  // and its end is said whenever it comes, with what is still running then
+  assert.deepEqual(p.take({ kind: 'ran', at: T + 2 * MIN, process: '4' }), { background: [] });
+  p.take(start(T + 3 * MIN, 't3'));
+  p.take(end(T + 3 * MIN + SEC));
+  assert.equal(p.s.bg, null);
+});
+
+test('a command is not said to be running that had ended, or that ran in an earlier run of Codex', () => {
+  const p = player();
+  p.take(meta());
+  p.take(start(T));
+  // a program says at its end what it was given at its beginning
+  p.take(call(T + SEC, 'c1', 'Shell', '2 calls'));
+  p.take({ kind: 'ran', at: T + 5 * SEC, process: '4' });
+  p.take(left(T + 9 * SEC, 'c1', '4'));
+  assert.equal(p.f.running.size, 0);
+  // one that cannot be named is still said to be there
+  p.take(call(T + 10 * SEC, 'c2', 'Shell', '2 calls'));
+  p.take(left(T + 11 * SEC, 'c2', '6'));
+  p.take(end(T + 12 * SEC));
+  assert.deepEqual(p.s.bg, ['a command']);
+
+  // what one Codex started is gone with it: the thread has been opened since
+  const q = player();
+  q.f.openedAt = T + MIN;
+  q.take(meta());
+  q.take(start(T));
+  q.take(call(T + SEC, 'c1', 'Shell', 'npm run dev'));
+  q.take(left(T + 2 * SEC, 'c1', '4'));
+  q.take(end(T + 3 * SEC));
+  assert.equal(q.s.bg, null);
+});
+
+test('in an older file, which does not say when a command ends, only what this turn left running is said', () => {
+  const p = player();
+  p.take(meta());
+  p.take(start(T));
+  p.take(call(T + SEC, 'c1', 'Shell', 'npm run dev'));
+  p.take(left(T + 2 * SEC, 'c1', '4'));
+  // (waiting for it may say so, though)
+  p.take(call(T + 3 * SEC, 'c2', 'Shell', 'npm run watch'));
+  p.take(left(T + 4 * SEC, 'c2', '5'));
+  p.take(call(T + 5 * SEC, 'c3', 'Shell', 'input to a running command', { process: '5' }));
+  assert.deepEqual(p.take(Object.assign(result(T + 6 * SEC, 'c3'), { exited: true })).background, ['npm run dev']);
+  p.take(end(T + 7 * SEC));
+  assert.deepEqual(p.s.bg, ['npm run dev']);
+  p.take(start(T + MIN, 't2'));
+  p.take(end(T + MIN + SEC));
+  assert.equal(p.s.bg, null);
+  // a newer one is known by the form of its messages
+  p.take({ kind: 'said', at: T + 2 * MIN, text: 'x', final: true, from: 'item' });
+  p.take(start(T + 2 * MIN, 't3'));
+  p.take(call(T + 2 * MIN, 'c4', 'Shell', 'npm run dev'));
+  p.take(left(T + 2 * MIN + SEC, 'c4', '7'));
+  p.take(start(T + 3 * MIN, 't4'));
+  p.take(end(T + 3 * MIN + SEC));
+  assert.deepEqual(p.s.bg, ['npm run dev']);
+});
+
+test('a command that comes back as still running has been allowed', () => {
+  const p = asking([['a', 'Shell', 'npm run dev']], bash('npm run dev'));
+  p.take(left(T + 12 * SEC, 'a', '4'));
+  assert.equal(p.s.state, 'working');
+  assert.equal(p.f.awaited, null);
+});
+
 test('a program waited on is told from another by the cell it runs in', () => {
   const p = asking([['a', 'Shell', 'npm publish'], ['b', 'Shell', 'npm run build']], bash('npm publish'));
   p.take(Object.assign(result(T + 32 * SEC, 'a'), { running: true, cell: '1' }));
