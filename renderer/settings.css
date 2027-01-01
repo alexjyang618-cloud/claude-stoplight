@@ -52,6 +52,17 @@ button {
   outline-offset: -2px;
 }
 
+/* That a change could not be saved, under the names. */
+#unsaved {
+  position: fixed;
+  left: 20px;
+  bottom: 16px;
+  width: 116px;
+  margin: 0;
+  font-size: 12px;
+  line-height: 16px;
+}
+
 /* On a display too short for the window this side scrolls. The bar's width is
    always kept for it, so that nothing moves aside when it comes. */
 #pane {

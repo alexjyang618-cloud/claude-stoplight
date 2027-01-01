@@ -36,6 +36,33 @@ test('a port that another program has leaves the old one listening, and says why
   old.close();
 });
 
+test('a port that is had and cannot be kept is given back, and the old one goes on', async () => {
+  const old = server();
+  const next = server();
+  await listen(old, 0);
+  let asked = 0;
+  const err = await takeOver(old, next, 0, () => {
+    asked += 1;
+    // it is asked with both of them listening
+    assert.equal(old.listening && next.listening, true);
+    return false;
+  });
+  assert.equal(err.code, 'NOTKEPT');
+  assert.equal(asked, 1);
+  assert.equal(next.listening, false);
+  assert.equal(await answers(old), true);
+  // and one that is not had is not asked about
+  const other = server();
+  await listen(other, 0);
+  assert.equal((await takeOver(old, server(), other.address().port, () => assert.fail('asked'))).code, 'EADDRINUSE');
+  // kept, it is as without the question
+  const third = server();
+  assert.equal(await takeOver(old, third, 0, () => true), null);
+  assert.equal(old.listening, false);
+  other.close();
+  third.close();
+});
+
 test('one that never got its own port to begin with can still take another', async () => {
   const other = server();
   const old = server();

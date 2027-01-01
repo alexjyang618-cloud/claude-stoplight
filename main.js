@@ -1739,18 +1739,19 @@ function startServer() {
   server.listen(config.port, '127.0.0.1');
 }
 
-// Move to another port, as asked in the settings. Says whether it could be had:
-// where not, the one in use goes on being listened on (lib/listen.js).
-async function takePort(port) {
+// Move to another port, as asked in the settings. `keep` writes the change down,
+// and says whether it could. Resolves to null once it is made, or to why it is
+// not: then the one in use goes on being listened on (lib/listen.js).
+async function takePort(port, keep) {
   const next = hookServer();
-  const err = await takeOver(server, next, port);
+  const err = await takeOver(server, next, port, keep);
   if (err) {
     livenessLog(`port ${port} could not be opened (${err.code || err.message}); still on ${config.port}`);
-    return false;
+    return err;
   }
   next.on('error', (e) => livenessLog(`server error: ${e && e.message}`));
   server = next;
-  return true;
+  return null;
 }
 
 // ---------------------------------------------------------------- liveness
@@ -2635,6 +2636,7 @@ function openSettings() {
     return;
   }
   portNote = '';
+  saveNote = '';
   settingsWin = new BrowserWindow({
     parent: ownerWin,
     width: SETTINGS_W,
@@ -2679,28 +2681,40 @@ function applyTheme() {
 
 // One change from the settings page at a time. A new port is listened on before
 // anything is made of it: nothing is saved, and no hook rewritten, for one that
-// cannot be had.
+// cannot be had. And nothing comes of a change before it is on disk: one that
+// could not be written would be gone at the next start, with the hooks, say,
+// left on a port nobody listens on.
 let settingsTurn = Promise.resolve();
 let portNote = ''; // why the last port asked for was not taken, for the page
+let saveNote = ''; // and that the last change could not be saved
 
 function saveSettings(next) {
   const turn = settingsTurn.then(async () => {
     const port = savedLib.number(next.port, 1024, 65535, config.port);
-    let kept = next;
-    if (port !== config.port) {
-      const had = await takePort(port);
-      portNote = had ? '' : `Port ${port} could not be opened (another program may be using it), so ${NAME} is still on ${config.port}.`;
-      if (!had) kept = Object.assign({}, next, { port: config.port });
+    let was = null; // the settings before the change, once it is kept
+    let asked = next;
+    const keep = () => Boolean((was = keepSettings(asked)));
+    if (port === config.port) keep();
+    else {
+      const err = await takePort(port, keep);
+      portNote = !err || err.code === 'NOTKEPT' ? '' : `Port ${port} could not be opened (another program may be using it), so ${NAME} is still on ${config.port}.`;
+      if (portNote) {
+        asked = Object.assign({}, next, { port: config.port });
+        keep();
+      }
     }
-    applySettings(kept);
+    saveNote = was ? '' : 'The change could not be saved, so nothing was changed. The log says why.';
+    if (was) applySettings(asked, was);
     return settingsForPage();
   });
   settingsTurn = turn.catch(() => {});
   return turn;
 }
 
-// (a port in `next` that differs from the one set is already being listened on)
-function applySettings(next) {
+// What was asked for on the page, made fit to keep, and kept. Returns the
+// settings as they were before; or null where they could not be written, and
+// then they are still as they were.
+function keepSettings(next) {
   const was = Object.assign({}, config);
   const flag = (key, dflt) => (typeof next[key] === 'boolean' ? next[key] : dflt);
   config.port = savedLib.number(next.port, 1024, 65535, was.port);
@@ -2719,7 +2733,14 @@ function applySettings(next) {
   }
   config.shortcut = shortcutOf(next.shortcut, was.shortcut);
   for (const agent of AGENTS) if (typeof next[agent] === 'boolean') config[agent] = next[agent];
-  saveConfig();
+  if (saveConfig()) return was;
+  Object.assign(config, was);
+  return null;
+}
+
+// What comes of the settings having changed from what they `was`.
+// (a port that differs is already being listened on)
+function applySettings(next, was) {
   if (config.theme !== was.theme) applyTheme();
   if (config.shortcut !== was.shortcut) setShortcut();
   const portChanged = config.port !== was.port;
@@ -2807,6 +2828,7 @@ function settingsForPage() {
     name: NAME,
     port: config.port,
     portNote,
+    saveNote,
     sizePct: config.sizePct,
     pruneHours: config.pruneHours,
     idleHours: config.idleHours,
