@@ -6,9 +6,9 @@
 
 **Fixed: what you are asked to allow**
 
-- **A request could go unmentioned when two were asked for the same file or address at once.** Two changes to one file, or two fetches of one page, waiting behind another request, were taken for one request asked twice: when the first was answered, the second was still up in Claude Code with the lamp back at Working. Where they are answered in Claude Code's own window, each is now kept until it is itself answered. (Where both are held for the panel and the first is answered there, its result can still end the second, as in 3.3.0: that is next.)
+- **A request could go unmentioned when two were asked for the same file or address at once.** Two changes to one file, or two fetches of one page, waiting behind another request, were taken for one request asked twice: when the first was answered, the second was still up in Claude Code with the lamp back at Working. Where they are not held for the panel (*Allow and deny from the panel* is off), each is now kept until it is itself answered. (Where both are held, as they are by default, the result of the first can still end the second, wherever the first was answered, as in 3.3.0: that is next.)
 - **A Codex request found again after a restart could be named for the wrong command, or not found.** It is found while any call of its turn may be its own, and named only when it is known which; where it is not, it reads *Allow Shell?* and says that Codex is asking in its own window.
-- **With the clock put back, a Codex request nobody had answered could be taken down**, when another conversation in the same app started a command. Which came first is told by the order things were seen in, and the clock has no say.
+- **With the clock put back, a Codex request nobody had answered could be taken down**, when another conversation in the same app started a command. Which came first is told by the order things were seen in.
 
 **Fixed: what counts as seen**
 
