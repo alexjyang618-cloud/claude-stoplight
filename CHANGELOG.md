@@ -2,7 +2,7 @@
 
 ## 3.4.0 (2027-01-01)
 
-**The lamp's one light divides into the sessions' lights as the panel opens, and a limit that is used up becomes a small timer beside the lamp once you have seen it.** And every part of the program was read again for faults and for work done for nothing, after the large additions of 3.2 and 3.3.
+**The lamp's one light divides into the sessions' lights as the panel opens, and a limit that is used up becomes a small timer beside the lamp once you have seen it.** *Finished* beside the lamp goes once you have opened the panel on it. And every part of the program was read again for faults and for work done for nothing, after the large additions of 3.2 and 3.3.
 
 **The light divides**
 
@@ -14,6 +14,14 @@
 - **That a limit is used up is still said in full first**, beside the lamp: *Codex 5-hour limit used up for 2h 14m*. Open the panel on that line, and from when it shuts the lamp has a small timer beside it and no line: a ring as long as the share of the limit's window that is still to wait, with a hand to its end, which winds back to nothing as the reset comes. It is amber beside the dial's red: the dial says the limit is used up, the timer how long there is to wait.
 - **When the panel opens the timer slides in behind the lamp**, as a lesser gauge is put away behind the main one, and comes out again when the panel shuts.
 - **The next window that is used up is said in full again.** That a line has been looked at is kept with the window it was said of, so a restart does not say it twice. With two limits used up, the one you have not seen yet is said, and once you have seen both, the timer is for the agent you can use again first. Only the wait for a reset gives way to the timer: *Needs you*, *Stopped*, *Finished*, *full in 42m* and a limit with no reset time are said as they were (though, as before, a limit that is only nearly full is not said while another is used up). To a screen reader the lamp still says the line.
+
+**Finished goes once you have seen it**
+
+- **Opening the panel on *Finished* is having seen it.** With *Finished* or *2 finished* beside the lamp, open the panel, by the pointer or from the tray icon, and every turn the word counted has been seen: when the panel shuts the word has gone, however briefly it was open, and so has the notification of a long turn. Before, a turn was seen only once its own row had been in view for most of a second, so a glance at the panel left the word standing, and a row that was out of sight kept it there until it had been scrolled to.
+- **While the panel is open the rows are as they stood.** The turns that had finished stay in bold and in their places until it shuts, so that you can still tell which they were. The next time they are plain.
+- **A turn that finishes while the panel is open** was not what you opened it on. It is marked until its row has been in view for a moment, as before, and one that never was is still *Finished* when the panel has shut.
+- ***Needs you* and *Stopped* stay until they are dealt with**, as before. With a limit used up behind *Finished*, that limit's line is what stands beside the lamp next, in full: it has not been looked at yet.
+- **A cloud session you have seen here stays seen.** Claude's service goes on calling a finished turn unread until the session is opened on its page, and Telltale took its word each time it met the session afresh: at every start the turn was new again, and the only way to be rid of *Finished* for good was to open the session in a browser. What you have seen on the widget is now kept with what is known of the session. The service's word is gone by only for something the session has finished since, which is new as it is for any session. Nothing is kept of a session the service no longer lists, the service is told nothing, and it is asked no more often.
 
 **Fixed: what Codex asks you to allow**
 

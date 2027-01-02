@@ -1436,7 +1436,8 @@ function lookAtCodexWaits() {
 // and lib/cloud-watch.js does the asking). Each row of the answer is a session
 // here like any other, under an id of its own kind, with a page in place of a
 // window. What was last known of them is kept in a file of its own, with the
-// books that say when the service may next be asked.
+// books that say when the service may next be asked, and which of their
+// finished turns have been looked at here.
 const CLOUD_PATH = path.join(DATA_DIR, 'cloud.json');
 let cloudSaved = {}; // agent -> its books, as they are on disk
 
@@ -4518,17 +4519,25 @@ function giveKeyboardBack() {
     livenessLog(`window: ${err && err.message}`);
   }
 }
-// finished turns the user has had in front of them for a moment
+// finished turns the user has looked at: those the panel was opened on, said
+// as it opens, and those that have since been in front of them for a moment
+// (renderer/page.js: seenOnOpening, look)
 ipcMain.on('widget:seen', (_e, ids) => markSeen(Array.isArray(ids) ? ids : []));
 function markSeen(ids) {
   let changed = false;
+  const inCloud = new Map(); // agent -> those of them that run in its cloud, by its service's ids
   for (const id of ids) {
     const s = sessions.get(String(id));
     if (!s || !s.unreadAt || s.state !== 'ready') continue;
     s.unreadAt = null;
+    if (s.cloud) inCloud.set(s.provider, (inCloud.get(s.provider) || []).concat(cloudLib.ownId(s.provider, id)));
     changed = true;
   }
   if (!changed) return;
+  // (A cloud session is kept nowhere but in its service's books, and its
+  // service goes on calling the turn new until its page is opened: so it is
+  // written there that it was looked at here. lib/cloud.js: see.)
+  for (const [agent, own] of inCloud) if (cloudWatches.has(agent)) cloudWatches.get(agent).seen(own);
   persistSessions();
   pushState();
 }
@@ -4747,6 +4756,8 @@ function runSmoke() {
       usage: usageLib.snapshot(usageState, Date.now()),
       activity: activityLib.summary(activityState, Date.now()),
       work: statsLib.summary(statsState, Date.now()),
+      // how many finished turns have not been looked at, as main has it
+      unread: [...sessions.values()].filter((s) => s.state === 'ready' && s.unreadAt).length,
     }),
     // sessions that have ended and can be taken up again, by name, and what would be typed for each
     resumable: () => ended.map((e) => e.label),
@@ -4766,6 +4777,22 @@ function runSmoke() {
       set(agent, on) {
         config[`${agent}Cloud`] = on;
         followCloud();
+      },
+      // As if the widget had died and been started again, as far as an
+      // agent's cloud sessions go: what is held of them is let go of, and
+      // they are begun with again from the books as they are on the disk
+      // (nothing is written first, as nothing would have been).
+      async again(agent) {
+        const watch = cloudWatches.get(agent);
+        if (!watch) return;
+        watch.stop();
+        cloudWatches.delete(agent);
+        for (const map of [sessions, removed]) {
+          for (const [id, s] of [...map]) if (s.cloud && s.provider === agent) forget(id);
+        }
+        loadCloud();
+        followCloud();
+        await cloudWatches.get(agent).look('startup');
       },
     },
     // Codex, which the run brings in part way through: its folder, and what

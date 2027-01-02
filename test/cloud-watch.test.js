@@ -438,6 +438,32 @@ test('started again just after signing in as another, what the next answer lists
   assert.deepEqual(once.told.at(-1), { ids: ['b:finished'], news: true });
 });
 
+test('a finished turn looked at on the widget is written down at once, and is not new again at the next start', async (t) => {
+  const h = harness({ on: { rows: (list) => h.told.push(list.map((r) => `${r.id}:${r.unread ? 'new' : 'looked at'}`)) } });
+  h.answer.body = { data: [{ id: 'a', state: 'finished', unread: true }, { id: 'b', state: 'finished', unread: true }] };
+  await h.watch.start();
+  assert.deepEqual(h.told.at(-1), ['a:new', 'b:new']);
+  const written = h.saves.length;
+  h.watch.seen(['a', 'nobody']);
+  assert.equal(h.saves.length, written + 1);
+  assert.deepEqual(h.saves.at(-1).seen, [['a', START - MIN]]);
+  // (nothing new to write, nothing written)
+  h.watch.seen(['a']);
+  assert.equal(h.saves.length, written + 1);
+  h.watch.stop();
+  // started again from what was saved, with the service saying what it said
+  const next = harness({ saved: h.saves.at(-1), now: () => START + 10 * MIN, on: { rows: (list) => next.told.push(list.map((r) => `${r.id}:${r.unread ? 'new' : 'looked at'}`)) } });
+  t.after(() => next.watch.stop());
+  next.answer.body = { data: [{ id: 'a', state: 'finished', unread: true, at: START - MIN }, { id: 'b', state: 'finished', unread: true, at: START - MIN }] };
+  await next.watch.start();
+  assert.equal(next.calls.length, 1);
+  assert.deepEqual(next.told, [['a:looked at', 'b:new'], ['a:looked at', 'b:new']]);
+  // no longer followed, nothing of it is kept for a later day
+  next.watch.stop();
+  next.watch.forget();
+  assert.deepEqual(next.saves.at(-1).seen, []);
+});
+
 test('stopped, it asks nothing more; and what is saved is what it starts from', async (t) => {
   const h = harness();
   h.answer.body = { data: [{ id: 'a', state: 'waiting' }] };

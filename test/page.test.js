@@ -61,6 +61,37 @@ test('a row keeps its place when it has been seen, until it is put to use', () =
   assert.deepEqual(order([s('older', 4, 10), s('done', 4, 70)], seen), ['older', 'done']);
 });
 
+test('opening the panel on Finished is having seen every finished turn there was, in view or not', () => {
+  const list = [session('a', { unread: true }), session('quiet'), session('b', { unread: true }), session('busy', { state: 'working' })];
+  assert.deepEqual(Page.seenOnOpening('finished', list), ['a', 'b']);
+  // opened on anything else, nothing is seen for the opening alone: each row has to have been in view
+  for (const about of ['asked', 'stopped', 'wait', 'limit', '']) assert.deepEqual(Page.seenOnOpening(about, list), [], about);
+  // (a turn that stopped on an error has not finished, and is not seen for this)
+  assert.deepEqual(Page.seenOnOpening('finished', [session('err', { failure: 'Rate limit', unread: true }), session('a', { unread: true })]), ['a']);
+  assert.deepEqual(Page.seenOnOpening('finished', []), []);
+});
+
+test('a turn the opening of the panel counted as seen is shown as it stood until the panel shuts', () => {
+  const s = (id, rank, since, unread) => ({ id, rank, since, unread, state: rank === 2 ? 'working' : 'ready' });
+  const shown = (list, seen) => Page.asOpened(list, seen).map((x) => [x.id, x.unread, x.rank]);
+  const seen = new Map([['done', { rank: 3, since: 50, opened: true }]]);
+  // main has been told, and has it as ready with nothing new: here it is still the one that finished
+  const list = [s('older', 4, 10, false), s('done', 4, 50, false)];
+  assert.deepEqual(shown(list, seen), [['older', false, 4], ['done', true, 3]]);
+  // (what main said is left as it was said)
+  assert.equal(list[1].unread, false);
+  // before main has answered it is as main has it, which is the same
+  assert.deepEqual(shown([s('done', 3, 50, true)], seen), [['done', true, 3]]);
+  // at work again, or finished anew, it is as main has it
+  assert.deepEqual(shown([s('done', 2, 80, false)], seen), [['done', false, 2]]);
+  assert.deepEqual(shown([s('done', 3, 70, true)], seen), [['done', true, 3]]);
+  assert.deepEqual(shown([s('done', 4, 70, false)], seen), [['done', false, 4]]);
+  // one that finished while the panel was open, and was seen by being in view, is no longer marked
+  assert.deepEqual(shown([s('late', 4, 60, false)], new Map([['late', { rank: 3, since: 60 }]])), [['late', false, 4]]);
+  // and with the panel shut nothing is held: every one is as main has it
+  assert.deepEqual(shown(list, new Map()), [['older', false, 4], ['done', false, 4]]);
+});
+
 // rows of a list from its top down, as high as they are said to be
 const laid = (...heights) => heights.map((height, i) => ({ top: heights.slice(0, i).reduce((a, b) => a + b, 0), height }));
 
