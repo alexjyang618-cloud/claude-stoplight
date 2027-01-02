@@ -4553,6 +4553,8 @@ function markSeen(ids) {
 // the line that says for how long a limit is used up has been looked at
 ipcMain.on('widget:looked', (_e, limit) => {
   const l = limit && typeof limit === 'object' ? limit : {};
+  // (as the page sends it, or not at all: not everything can be made a string of)
+  if (typeof l.agent !== 'string' || typeof l.key !== 'string' || typeof l.resetsAt !== 'number') return;
   if (limitsLib.look(limitsMemory, limitId(String(l.agent), String(l.key)), Number(l.resetsAt))) saveUsage();
 });
 ipcMain.on('widget:session-menu', (_e, id) => {
