@@ -169,3 +169,24 @@ test('a run that does not finish is ended with everything it started', { skip: p
     }
   }
 });
+
+// Windows gives the number of a process that has ended to the next one that
+// asks, and ending by number is all taskkill can do.
+test('a run that has already ended is not ended again by its number, which may be another program\'s by then', { skip: process.platform !== 'win32' && 'Windows only' }, async () => {
+  const { spawn } = require('child_process');
+  // (ends by itself in the end, so that a failure here leaves nothing behind)
+  const bystander = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 30000)'], { stdio: 'ignore', windowsHide: true });
+  try {
+    await new Promise((resolve, reject) => bystander.once('spawn', resolve).once('error', reject));
+    let asked = 0;
+    const ended = (how) => Object.assign({ pid: bystander.pid, exitCode: null, signalCode: null, kill: () => (asked += 1) }, how);
+    await renew.endTree(ended({ exitCode: 0 }));
+    await renew.endTree(ended({ signalCode: 'SIGTERM' }));
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    assert.equal(bystander.exitCode, null, 'the program that has the number now was ended');
+    assert.equal(bystander.signalCode, null);
+    assert.equal(asked, 0);
+  } finally {
+    bystander.kill();
+  }
+});

@@ -3825,6 +3825,9 @@ function tryWrapper() {
     child.stdin.on('error', () => {});
     child.on('error', (err) => finish(false, err.message));
     child.on('close', (code) => {
+      // (the 20 s were for the wrapper to run in: it has, and what is waited
+      // for below has its own three)
+      clearTimeout(timer);
       if (code !== 0) {
         finish(false, `exit code ${code}`);
         return;
