@@ -351,6 +351,30 @@ test('a session looked at here is new again once it has finished something since
   assert.equal(met(back, null, NOW + 5 * HOUR, false).unreadAt, null);
 });
 
+test('a turn looked at here is written down as that turn, and what the session has finished since is still new', () => {
+  // The turn of an hour ago was on the widget and was looked at; before that
+  // is heard, an answer has the session at a later turn, which nobody has seen.
+  const books = answered([flagged()]);
+  K.onSuccess(books, NOW + 10 * MIN, [flagged({ at: NOW + 8 * MIN, state: 'failed', failure: 'stopped' })]);
+  assert.equal(K.see(books, 'cse_a', NOW - HOUR), true);
+  assert.deepEqual(K.serialize(books).seen, [['cse_a', NOW - HOUR]]);
+  assert.equal(K.rowsNow(books, NOW + 10 * MIN)[0].unread, true);
+  // and through a restart: it is still to be looked at
+  const back = K.restore(JSON.parse(JSON.stringify(K.serialize(books))), NOW + 20 * MIN);
+  assert.equal(met(back, null, NOW + 20 * MIN, false).unreadAt, NOW + 8 * MIN);
+  // looked at in its turn, it is written down; and never a later turn than the row shows
+  assert.equal(K.see(books, 'cse_a', NOW + 8 * MIN), true);
+  assert.equal(K.rowsNow(books, NOW + 10 * MIN)[0].unread, false);
+  assert.equal(K.see(books, 'cse_a', NOW + 9 * HOUR), false);
+  assert.deepEqual(K.serialize(books).seen, [['cse_a', NOW + 8 * MIN]]);
+  // (an earlier turn than one written down already is nothing new, and a time that is none is the row's own)
+  assert.equal(K.see(books, 'cse_a', NOW - HOUR), false);
+  const plain = answered([flagged()]);
+  for (const at of [undefined, null, NaN, 'x', 0]) assert.equal(K.see(answered([flagged()]), 'cse_a', at), true, String(at));
+  K.see(plain, 'cse_a', NaN);
+  assert.deepEqual(K.serialize(plain).seen, [['cse_a', NOW - HOUR]]);
+});
+
 test('nothing is remembered of a session its service no longer lists, or of another account\'s', () => {
   const kept = (books) => K.serialize(books).seen;
   const books = answered([flagged(), flagged({ id: 'cse_b' })]);

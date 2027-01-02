@@ -28,25 +28,51 @@ test("only the user's own folder is written ~", () => {
   assert.equal(Page.tildePath(null, 'C:\\Users\\sam'), '');
 });
 
+// the rows in view: each session's id, and which turn of it its row shows (when it ended)
+const rowsOf = (...ids) => new Map(ids.map((id) => [id, 50]));
+const turnsOf = (...ids) => ids.map((id) => ({ id, at: 50 }));
+
 test('a finished turn is said to be seen while its row is still in view, and once', () => {
   const inView = new Map();
-  const a = new Set(['a']);
+  const a = rowsOf('a');
   assert.deepEqual(Page.look(inView, a, 1000), []);
   assert.deepEqual(Page.look(inView, a, 1000 + Page.SEEN_MS - 1), []);
-  assert.deepEqual(Page.look(inView, a, 1000 + Page.SEEN_MS), ['a']);
+  assert.deepEqual(Page.look(inView, a, 1000 + Page.SEEN_MS), turnsOf('a'));
   assert.deepEqual(Page.look(inView, a, 9000), []);
-  assert.deepEqual(Page.look(inView, new Set(), 9500), []);
+  assert.deepEqual(Page.look(inView, rowsOf(), 9500), []);
 });
 
 test('one scrolled away once it has been in view long enough still counts, and one sooner does not', () => {
   const inView = new Map();
-  Page.look(inView, new Set(['long', 'brief']), 0);
-  assert.deepEqual(Page.look(inView, new Set(['brief']), 5000), ['long', 'brief']);
-  Page.look(inView, new Set(['late']), 5100);
-  assert.deepEqual(Page.look(inView, new Set(), 5200), []);
+  Page.look(inView, rowsOf('long', 'brief'), 0);
+  assert.deepEqual(Page.look(inView, rowsOf('brief'), 5000), turnsOf('long', 'brief'));
+  Page.look(inView, rowsOf('late'), 5100);
+  assert.deepEqual(Page.look(inView, rowsOf(), 5200), []);
   // back again, it counts from then
-  assert.deepEqual(Page.look(inView, new Set(['late']), 6000), []);
-  assert.deepEqual(Page.look(inView, new Set(['late']), 6000 + Page.SEEN_MS), ['late']);
+  assert.deepEqual(Page.look(inView, rowsOf('late'), 6000), []);
+  assert.deepEqual(Page.look(inView, rowsOf('late'), 6000 + Page.SEEN_MS), turnsOf('late'));
+});
+
+test('a row that comes to show another turn of its session is in view from then, and each turn is said as itself', () => {
+  const inView = new Map();
+  const row = (at) => new Map([['a', at]]);
+  // A result has been in view for most of the time it takes, and the session
+  // then shows a newer one in the same row (a cloud session's, that has stopped
+  // since): that one has been in view for no time at all.
+  Page.look(inView, row(50), 1000);
+  assert.deepEqual(Page.look(inView, row(70), 1000 + Page.SEEN_MS - 10), []);
+  assert.deepEqual(Page.look(inView, row(70), 1000 + Page.SEEN_MS), []);
+  assert.deepEqual(Page.look(inView, row(70), 1000 + 2 * Page.SEEN_MS - 11), []);
+  assert.deepEqual(Page.look(inView, row(70), 1000 + 2 * Page.SEEN_MS - 10), [{ id: 'a', at: 70 }]);
+  // One that had been in view long enough by the time the next took its place
+  // is said, as the turn it was; and the next in its turn.
+  assert.deepEqual(Page.look(inView, row(90), 9000), []);
+  assert.deepEqual(Page.look(inView, row(95), 9000 + Page.SEEN_MS), [{ id: 'a', at: 90 }]);
+  assert.deepEqual(Page.look(inView, row(95), 9000 + 2 * Page.SEEN_MS), [{ id: 'a', at: 95 }]);
+  // (a session that does not say which turn is one row for as long as it is in view, as it was)
+  const plain = new Map();
+  Page.look(plain, new Map([['b', undefined]]), 0);
+  assert.deepEqual(Page.look(plain, new Map([['b', undefined]]), Page.SEEN_MS), [{ id: 'b', at: undefined }]);
 });
 
 test('a row keeps its place when it has been seen, until it is put to use', () => {
@@ -62,12 +88,13 @@ test('a row keeps its place when it has been seen, until it is put to use', () =
 });
 
 test('opening the panel on Finished is having seen every finished turn there was, in view or not', () => {
-  const list = [session('a', { unread: true }), session('quiet'), session('b', { unread: true }), session('busy', { state: 'working' })];
-  assert.deepEqual(Page.seenOnOpening('finished', list), ['a', 'b']);
+  // (each with which turn it is, by when it ended, where main has said)
+  const list = [session('a', { unread: true, unreadAt: 40 }), session('quiet'), session('b', { unread: true }), session('busy', { state: 'working' })];
+  assert.deepEqual(Page.seenOnOpening('finished', list), [{ id: 'a', at: 40 }, { id: 'b', at: undefined }]);
   // opened on anything else, nothing is seen for the opening alone: each row has to have been in view
   for (const about of ['asked', 'stopped', 'wait', 'limit', '']) assert.deepEqual(Page.seenOnOpening(about, list), [], about);
   // (a turn that stopped on an error has not finished, and is not seen for this)
-  assert.deepEqual(Page.seenOnOpening('finished', [session('err', { failure: 'Rate limit', unread: true }), session('a', { unread: true })]), ['a']);
+  assert.deepEqual(Page.seenOnOpening('finished', [session('err', { failure: 'Rate limit', unread: true }), session('a', { unread: true, unreadAt: 40 })]), [{ id: 'a', at: 40 }]);
   assert.deepEqual(Page.seenOnOpening('finished', []), []);
 });
 

@@ -250,6 +250,133 @@ test('the user\'s entry can be put back together from the wrapper\'s copy of the
   assert.equal(sl.fromCopy(theirs, 'node other.js\n'), null);
 });
 
+// The wrapper as the trial has it: a program that prints, and ends.
+function standIn() {
+  const { EventEmitter } = require('node:events');
+  const child = new EventEmitter();
+  child.stdout = new EventEmitter();
+  return child;
+}
+// (what a promise's settling sets going is done before the next line)
+const settled = () => new Promise((resolve) => setImmediate(resolve));
+
+function tried(t, more) {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const child = standIn();
+  const ended = [];
+  const trial = sl.trial(Object.assign({ start: () => child, end: (c) => (ended.push(c), Promise.resolve()) }, more));
+  let result = null;
+  trial.done.then((r) => (result = r));
+  return { child, ended, trial, result: () => settled().then(() => result), tick: (ms) => t.mock.timers.tick(ms) };
+}
+
+test('the wrapper passes its trial when it has ended well, printed, and its forward has been heard', async (t) => {
+  // the forward heard while it is still running
+  const a = tried(t);
+  a.child.stdout.emit('data', Buffer.from('Opus 12%'));
+  a.trial.heard();
+  assert.equal(await a.result(), null);
+  a.child.emit('close', 0);
+  assert.deepEqual(await a.result(), { ok: true, why: null });
+  t.mock.timers.reset();
+  // and a moment after it has ended, which it does not wait for
+  const b = tried(t);
+  b.child.stdout.emit('data', Buffer.from('Opus 12%'));
+  b.child.emit('close', 0);
+  b.tick(sl.TRIAL_FORWARD_MS - 1);
+  assert.equal(await b.result(), null);
+  b.trial.heard();
+  assert.deepEqual(await b.result(), { ok: true, why: null });
+  // nothing is left waiting, and nothing that comes later changes it
+  b.tick(sl.TRIAL_RUN_MS * 10);
+  b.child.emit('close', 1);
+  assert.deepEqual(await b.result(), { ok: true, why: null });
+  assert.deepEqual(b.ended, []);
+});
+
+test('a wrapper that ends badly, prints nothing, or cannot be started fails its trial at once', async (t) => {
+  const a = tried(t);
+  a.child.stdout.emit('data', Buffer.from('x'));
+  a.trial.heard();
+  a.child.emit('close', 3);
+  assert.deepEqual(await a.result(), { ok: false, why: 'exit code 3' });
+  t.mock.timers.reset();
+  const b = tried(t);
+  b.trial.heard();
+  b.child.emit('close', 0);
+  assert.deepEqual(await b.result(), { ok: false, why: 'the status line printed nothing through it' });
+  t.mock.timers.reset();
+  const c = tried(t);
+  c.child.emit('error', new Error('spawn EPERM'));
+  assert.deepEqual(await c.result(), { ok: false, why: 'spawn EPERM' });
+  t.mock.timers.reset();
+  const d = tried(t, { start: () => { throw new Error('no powershell'); } });
+  assert.deepEqual(await d.result(), { ok: false, why: 'no powershell' });
+  d.trial.heard(); // (and a forward heard of one that never started is nothing)
+  for (const x of [a, b, c, d]) assert.deepEqual(x.ended, []);
+});
+
+test('a forward that never arrives is waited for three seconds by a timer, whatever the clock is put to', async (t) => {
+  const real = Date.now;
+  t.after(() => (Date.now = real));
+  const a = tried(t);
+  a.child.stdout.emit('data', Buffer.from('x'));
+  a.child.emit('close', 0);
+  // the clock is put back an hour while it waits
+  Date.now = () => real() - 60 * 60 * 1000;
+  a.tick(sl.TRIAL_FORWARD_MS - 1);
+  assert.equal(await a.result(), null);
+  a.tick(1);
+  assert.deepEqual(await a.result(), { ok: false, why: 'its forward never arrived' });
+  // heard after that, it is too late, and nothing is ended that had ended by itself
+  a.trial.heard();
+  a.tick(sl.TRIAL_RUN_MS);
+  assert.deepEqual(await a.result(), { ok: false, why: 'its forward never arrived' });
+  assert.deepEqual(a.ended, []);
+});
+
+test('a wrapper that does not finish is ended with what it started, and the trial is over when that is, or after ten seconds', async (t) => {
+  // ended in good time
+  const a = tried(t);
+  a.tick(sl.TRIAL_RUN_MS - 1);
+  assert.deepEqual([await a.result(), a.ended.length], [null, 0]);
+  a.tick(1);
+  assert.deepEqual(await a.result(), { ok: false, why: 'it did not finish in 20 s' });
+  assert.deepEqual(a.ended, [a.child]);
+  // its closing then, which the ending brought about, starts no wait for a forward
+  a.child.stdout.emit('data', Buffer.from('x'));
+  a.child.emit('close', 0);
+  a.trial.heard();
+  a.tick(sl.TRIAL_FORWARD_MS + sl.TRIAL_END_MS);
+  assert.deepEqual(await a.result(), { ok: false, why: 'it did not finish in 20 s' });
+  assert.equal(a.ended.length, 1);
+  t.mock.timers.reset();
+  // the ending of it never comes back: the trial is over all the same
+  const b = tried(t, { end: () => new Promise(() => {}) });
+  b.tick(sl.TRIAL_RUN_MS);
+  assert.equal(await b.result(), null);
+  b.tick(sl.TRIAL_END_MS - 1);
+  assert.equal(await b.result(), null);
+  b.tick(1);
+  assert.deepEqual(await b.result(), { ok: false, why: 'it did not finish in 20 s' });
+  t.mock.timers.reset();
+  // or fails, or throws
+  for (const end of [() => Promise.reject(new Error('no')), () => { throw new Error('no'); }]) {
+    const c = tried(t, { end });
+    c.tick(sl.TRIAL_RUN_MS);
+    assert.deepEqual(await c.result(), { ok: false, why: 'it did not finish in 20 s' });
+    t.mock.timers.reset();
+  }
+  // (one that closes just as its time is up is a wrapper that ran)
+  const d = tried(t);
+  d.child.stdout.emit('data', Buffer.from('x'));
+  d.trial.heard();
+  d.tick(sl.TRIAL_RUN_MS - 1);
+  d.child.emit('close', 0);
+  d.tick(sl.TRIAL_RUN_MS);
+  assert.deepEqual([await d.result(), d.ended.length], [{ ok: true, why: null }, 0]);
+});
+
 test('a wrapper tried with a port the widget has since left is built and tried again', () => {
   const after = (more) => sl.afterTrial(Object.assign({ worked: true, wanted: true, tried: 47615, port: 47615 }, more));
   assert.equal(after(), 'install');
@@ -260,4 +387,12 @@ test('a wrapper tried with a port the widget has since left is built and tried a
   // turned off, or the hooks taken out, meanwhile
   assert.equal(after({ wanted: false }), 'drop');
   assert.equal(after({ wanted: false, port: 5000 }), 'drop');
+  // The port could not be had when it was tried, and has been had since: its
+  // forward had nowhere to land, and that it failed says nothing of it.
+  assert.equal(after({ worked: false, deaf: true, hears: true }), 'again');
+  // (still not had, it is kept as theirs until it is; and tried where it could be heard, it has its answer)
+  assert.equal(after({ worked: false, deaf: true, hears: false }), 'keep');
+  assert.equal(after({ worked: false, deaf: false, hears: true }), 'keep');
+  assert.equal(after({ worked: true, deaf: true, hears: true }), 'install');
+  assert.equal(after({ wanted: false, worked: false, deaf: true, hears: true }), 'drop');
 });

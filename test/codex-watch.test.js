@@ -5,6 +5,7 @@ const os = require('os');
 const path = require('path');
 
 const watch = require('../lib/codex-watch');
+const codex = require('../lib/codex-sessions');
 
 const NOW = Date.parse('2026-12-30T12:00:00Z');
 const A = '01a27ae5-b097-77c3-a984-549bb0ce2cd2';
@@ -242,6 +243,114 @@ test('what a thread left running is its own only since it was opened', async () 
     fs.writeFileSync(h.file(A), text.slice(0, text.lastIndexOf('{')));
     await h.w.poll();
     assert.deepEqual([...h.w.thread(A).f.running.values()], running);
+  }
+});
+
+// A thread (A) that asks leave for a command in Codex's own window, with the
+// programs of its process looked at as main.js looks at them: what was seen
+// is let go of while the thread is not alone there (lib/codex-sessions.js:
+// worksAlone). `look` is one look more, and says whether the command allowed
+// has been told; `open` opens another thread of the same process at a time.
+const RUNNING = 1500;
+const oneProcess = () => 100; // (all in one process, as the threads of the desktop app are)
+
+async function asking() {
+  const h = home();
+  h.write(A, meta(A) + started(NOW - 60000) + called(NOW - 50000, 'c1', 'npm publish'));
+  h.lock(A);
+  await h.w.sync();
+  const waiting = h.w.thread(A);
+  codex.asked(waiting.f, { tool_name: 'Bash', tool_input: { command: 'npm publish' } }, NOW - 40000, [7]);
+  h.alone = () => codex.worksAlone(waiting, h.w.threads(), oneProcess);
+  h.look = (now, children) => {
+    const w = waiting.f.awaited;
+    if (h.alone()) return codex.runsSince(w, children, now, RUNNING);
+    Object.assign(w, { before: null, since: null });
+    return false;
+  };
+  h.open = (id, at) => {
+    h.lock(id);
+    fs.utimesSync(path.join(h.dir, 'thread-writer-locks', `${id}.lock`), at / 1000, at / 1000);
+    h.now += 5000; // (the folders are looked through again for its file)
+  };
+  assert.equal(h.look(NOW, [7]), false);
+  return h;
+}
+
+test("a turn that ended before its thread was opened has not ended since a request's programs were looked at", async () => {
+  // (the thread is opened six tenths into a second, and a turn's end is written in whole seconds)
+  const OPENED = NOW - 4400;
+  for (const [ended, here] of [
+    [OPENED - 10 * 60000, false], // ten minutes before the thread was opened
+    [OPENED - 2000, false], // two seconds before
+    [OPENED + 2000, true], // after it was opened, and before it was found
+    [OPENED - 300, true], // in the second it was opened in: before or after, nothing says
+  ]) {
+    const h = await asking();
+    // The user says yes, and clicks another thread of the app's: its history
+    // is read, and the end of its last turn with it.
+    h.write(B, meta(B, {}, ended - 60000) + started(ended - 30000, 'x1') + complete(ended, 'x1'));
+    h.open(B, OPENED);
+    await h.w.sync();
+    assert.equal(h.w.thread(B).f.over, 'x1');
+    assert.equal(h.alone(), !here, `ended ${ended - OPENED} ms from the opening`);
+    // An old end leaves the request to be told by the command that was
+    // allowed (13). One since the opening may have left a program of its own,
+    // and the command is then among what is there at the next look.
+    assert.equal(h.look(NOW + 700, [7, 13]), false);
+    assert.equal(h.look(NOW + 1400, [7, 13]), false);
+    assert.equal(h.look(NOW + 2300, [7, 13]), !here, `ended ${ended - OPENED} ms from the opening`);
+  }
+});
+
+test('nor has one whose thread is read over again, or is a session only once it does something', async () => {
+  const OPENED = NOW - 4400;
+  const DAY = 86400000;
+  // A thread that last did anything a month ago is opened: no session yet,
+  // but its history is read. Then it writes something that is no turn.
+  const h = await asking();
+  h.write(B, meta(B, {}, NOW - 30 * DAY) + started(NOW - 30 * DAY, 'x1') + complete(NOW - 30 * DAY + 5000, 'x1'));
+  h.open(B, OPENED);
+  await h.w.sync();
+  assert.equal(h.w.thread(B), null);
+  h.write(B, line(NOW, 'event_msg', { type: 'token_count', rate_limits: { primary: { used_percent: 10 } } }));
+  await h.w.poll();
+  assert.deepEqual([h.w.thread(B).f.turn, h.w.thread(B).f.over], [null, 'x1']);
+  assert.equal(h.alone(), true);
+  // (a turn it then has is one that ended here)
+  h.write(B, started(NOW + 1000, 'x2') + complete(NOW + 2000, 'x2'));
+  await h.w.poll();
+  assert.equal(h.alone(), false);
+
+  // A thread followed since it was opened is put back to an earlier point
+  // hours after it last did anything: its file is read over, and the end of
+  // the turn it is put back to is an old one still.
+  const g = await asking();
+  const first = meta(B, {}, NOW - 50 * 60000) + started(NOW - 40 * 60000, 'x1') + complete(NOW - 30 * 60000, 'x1');
+  g.write(B, first + started(NOW - 20 * 60000, 'x2') + complete(NOW - 10 * 60000, 'x2'));
+  g.open(B, OPENED);
+  await g.w.sync();
+  assert.equal(g.w.thread(B).f.over, 'x2');
+  g.now += 7 * 60 * 60000;
+  assert.equal(g.look(g.now, [7]), false);
+  fs.writeFileSync(g.file(B), first);
+  await g.w.poll();
+  assert.equal(g.w.thread(B).f.over, 'x1');
+  assert.equal(g.alone(), true);
+
+  // (An end with no time to go by is not known to be an old one, and counts;
+  // and so does any where nothing says when the thread was opened.)
+  const undated = `${JSON.stringify({ timestamp: '', type: 'event_msg', payload: { type: 'turn_aborted', turn_id: 'x1', reason: 'interrupted' } })}\n`;
+  for (const [text, opened] of [
+    [meta(B, {}, NOW - 60000) + started(NOW - 50000, 'x1') + undated, OPENED],
+    [meta(B, {}, NOW - 50 * 60000) + started(NOW - 40 * 60000, 'x1') + complete(NOW - 30 * 60000, 'x1'), 0],
+  ]) {
+    const k = await asking();
+    k.write(B, text);
+    k.open(B, opened);
+    await k.w.sync();
+    assert.deepEqual([k.w.thread(B).f.over, k.w.thread(B).f.openedAt], ['x1', opened]);
+    assert.equal(k.alone(), false);
   }
 });
 

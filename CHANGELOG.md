@@ -1,5 +1,30 @@
 # Changelog
 
+## 3.4.1 (2027-01-01)
+
+**Some of the last fixes in 3.4.0 were themselves wrong**, and went out read by nobody but their writer. Two reviewers read them after the release; this puts right what they found, and each change here has been read by someone other than whoever wrote it.
+
+**Fixed: what you are asked to allow**
+
+- **A request could go unmentioned when two were asked for the same file or address at once.** Two changes to one file, or two fetches of one page, waiting behind another request, were taken for one request asked twice: when the first was answered, the second was still up in Claude Code with the lamp back at Working. Where they are not held for the panel (*Allow and deny from the panel* is off), each is now kept until it is itself answered. (Where both are held, as they are by default, the result of the first can still end the second, wherever the first was answered, as in 3.3.0: that is next.)
+- **A Codex request found again after a restart could be named for the wrong command, or not found.** It is found while any call of its turn may be its own, and named only when it is known which; where it is not, it reads *Allow Shell?* and says that Codex is asking in its own window.
+- **With the clock put back, a Codex request nobody had answered could be taken down**, when another conversation in the same app started a command. Which came first is told by the order things were seen in.
+
+**Fixed: what counts as seen**
+
+- **A result could be marked as seen that nobody had seen.** Opening the panel, a row in view, or a click on a cloud session marked the session, and where it had finished again in the moment between, or stopped on an error while the browser was starting, the new result lost its mark; for a cloud session, for good. Each now says which result it saw, and only that one is marked.
+- **When the shortcut cannot bring a window forward, the panel opens to say so, and that opening counted as having looked at everything finished.** It no longer does. A cloud session whose page cannot be opened from the shortcut now says so.
+
+**Fixed: the status line**
+
+- **Trying the status line's wrapper could go on for hours**, with the clock put back while it was being tried, or with Windows slow to end a status line that had hung; and meanwhile the status line could be neither installed nor taken out. Every wait in the trial has a limit of its own.
+- **Ending a status line that had hung could, in a rare moment, have ended another program** that had been given its process number. It is ended in the same breath as it is found to be running.
+- **A port that was taken at the start and was had while the wrapper was being tried** has the wrapper tried again.
+
+**Fixed: limits**
+
+- **A spending cap that was warned of before it had a reset time** says that it has reset when it has, and not at the next look.
+
 ## 3.4.0 (2027-01-01)
 
 **The lamp's one light divides into the sessions' lights as the panel opens, and a limit that is used up becomes a small timer beside the lamp once you have seen it.** *Finished* beside the lamp goes once you have opened the panel on it. And every part of the program was read again for faults and for work done for nothing, after the large additions of 3.2 and 3.3.

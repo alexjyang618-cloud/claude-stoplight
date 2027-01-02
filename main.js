@@ -1250,6 +1250,7 @@ async function codexHook(event, payload, res) {
     // else here has been looked at, and the command is then one that was not
     // there (see watchCodexWaits).
     const before = codexPrograms(id);
+    const seen = codexLib.endsSeen(); // (and which turns had ended by then: see worksAlone)
     if (!config.answer || (known && !codexOffer(known, payload))) nothing();
     // the call it is about is the last thing in the file: read up to it
     const t = await codexWatch.find(thread);
@@ -1260,8 +1261,8 @@ async function codexHook(event, payload, res) {
     // (a subagent's is shown with its session, which may not have been come to yet)
     if (!codexWatch.thread(t.session)) await codexWatch.find(t.session);
     // (with another thread at work there, what was running says nothing of this one)
-    const alone = codexLib.worksAlone(t, codexWatch.threads(), (session) => (sessions.get(session) || {}).pid, Date.now());
-    const got = codexLib.asked(t.f, payload, came, alone ? before : null);
+    const alone = codexLib.worksAlone(t, codexWatch.threads(), (session) => (sessions.get(session) || {}).pid);
+    const got = codexLib.asked(t.f, payload, came, alone ? before : null, seen);
     if (got.skip || got.over) return nothing();
     const session = t.session;
     const now = Date.now();
@@ -1379,8 +1380,8 @@ function codexWaiting() {
 // (lib/codex-sessions.js: askedThere). `held`: the thread, and the request.
 function codexAsksThere({ t, w }) {
   if (!w || t.f.awaited !== w) return;
-  const alone = codexLib.worksAlone(t, codexWatch.threads(), (session) => (sessions.get(session) || {}).pid, Date.now());
-  codexLib.askedThere(w, alone ? codexPrograms(t.session) : null, Date.now());
+  const alone = codexLib.worksAlone(t, codexWatch.threads(), (session) => (sessions.get(session) || {}).pid);
+  codexLib.askedThere(w, alone ? codexPrograms(t.session) : null);
 }
 
 let codexWaitDue = 0; // when the next look is
@@ -1393,7 +1394,7 @@ function watchCodexWaits() {
   // the rest are looked at often for: see lookAtCodexWaits)
   const now = Date.now();
   const pidOf = (session) => (sessions.get(session) || {}).pid;
-  const judged = new Set(waiting.filter((t) => pidOf(t.session) && codexLib.worksAlone(t, codexWatch.threads(), pidOf, now)).map((t) => t.f.awaited));
+  const judged = new Set(waiting.filter((t) => pidOf(t.session) && codexLib.worksAlone(t, codexWatch.threads(), pidOf)).map((t) => t.f.awaited));
   const due = now + codexLib.lookAgainIn(waiting.map((t) => t.f.awaited), now, (w) => judged.has(w));
   if (codexWaitTimer && codexWaitDue <= due) return;
   clearTimeout(codexWaitTimer);
@@ -1415,7 +1416,7 @@ function lookAtCodexWaits() {
     const s = sessions.get(id);
     const w = t.f.awaited;
     if (!s || !s.pid) continue;
-    if (!codexLib.worksAlone(t, codexWatch.threads(), (session) => (sessions.get(session) || {}).pid, Date.now())) {
+    if (!codexLib.worksAlone(t, codexWatch.threads(), (session) => (sessions.get(session) || {}).pid)) {
       // (what was seen of its programs is let go of: one another thread
       // started meanwhile would pass for its own once that thread is done)
       w.before = null;
@@ -1646,16 +1647,22 @@ function cloudRows(agent, rows, { news }) {
 function goToCloud(id, s) {
   const url = s.cloud.url;
   if (!url || !/^https:\/\//i.test(url)) {
-    if (win && !win.isDestroyed()) win.webContents.send('note', { id, text: 'It has no page to open' });
+    sayOnRow(id, 'It has no page to open');
     return;
   }
   // Gone to, it has been looked at, and is looked at sooner for a while. Not
   // where its page could not be opened (there is no browser to open it, say):
   // nothing of it was seen, and that it was would be written in its service's
   // books for good.
+  //
+  // What has been looked at is the turn it had to show as it was clicked, if
+  // it had one. Windows may take seconds to start the browser, and an answer
+  // from the service in that time may have the session finished anew, or
+  // stopped: that is not what was gone to.
+  const turn = sessionLib.seeable(s, false) ? s.unreadAt : null;
   const went = () => {
     livenessLog(`cloud: ${String(id).slice(0, 24)} opened in the browser`);
-    markSeen([id]);
+    if (turn !== null) markSeen([{ id, at: turn }]);
     const watch = cloudWatches.get(s.provider);
     if (watch) watch.visit();
   };
@@ -1667,7 +1674,7 @@ function goToCloud(id, s) {
   }
   shell.openExternal(url).then(went, (err) => {
     livenessLog(`cloud: its page could not be opened (${err && err.message})`);
-    if (win && !win.isDestroyed()) win.webContents.send('note', { id, text: 'Its page could not be opened' });
+    sayOnRow(id, 'Its page could not be opened');
   });
 }
 
@@ -3092,6 +3099,18 @@ async function settingsAction(name) {
 // window to be found, or Windows would not bring it, rather than doing nothing.
 const whereabouts = (s) => ({ pid: s.pid, folder: folderName(s.cwd) });
 
+// Say on a session's row why it could not be gone to. Asked for by the
+// shortcut, the panel is shut and there is no row to say it on: it is opened
+// for that. Nobody asked for the panel, though, so its opening is not the user
+// having looked at what has finished (`unasked`: renderer/app.js,
+// lookAtFinished): the turn that could not be gone to, and every other the
+// shortcut would have come to next, stay to be seen.
+function sayOnRow(id, text) {
+  if (!win || win.isDestroyed()) return;
+  if (!live.open) openPanel('unasked');
+  win.webContents.send('note', { id, text });
+}
+
 function goToSession(id) {
   const s = sessions.get(id);
   if (!s) return;
@@ -3106,11 +3125,7 @@ function goToSession(id) {
     livenessLog(`window: ${err && err.message}`);
   }
   const log = (how) => livenessLog(`window: ${String(id).slice(0, 8)} pid=${s.pid || '?'} ${how}`);
-  const say = (text) => {
-    if (!win || win.isDestroyed()) return;
-    if (!live.open) openPanel();
-    win.webContents.send('note', { id, text });
-  };
+  const say = (text) => sayOnRow(id, text);
   if (!at) {
     log('not found');
     say('Its window could not be found');
@@ -3812,66 +3827,30 @@ function removeWrapperFiles() {
   }
 }
 
+// Try the wrapper that has been written (lib/statusline.js: trial, which says
+// what it has to do, and sees that the trying always ends). Resolves to
+// whether it is one to use.
 function tryWrapper() {
-  return new Promise((resolve) => {
-    const nonce = crypto.randomBytes(8).toString('hex');
-    let heard = false;
-    let printed = 0;
-    let done = false;
-    let timer = null;
-    let child = null;
-    const finish = (ok, why, after) => {
-      if (done) return;
-      done = true;
-      clearTimeout(timer);
-      wrapperTrials.delete(nonce);
-      livenessLog(ok ? 'status line: the wrapper works' : `status line: the wrapper was not used (${why})`);
-      resolve(after ? after.then(() => ok) : ok);
-    };
-    wrapperTrials.set(nonce, () => {
-      heard = true;
-    });
-    try {
-      child = spawn(
+  const nonce = crypto.randomBytes(8).toString('hex');
+  const trial = statusline.trial({
+    start: () => {
+      const child = spawn(
         'powershell.exe',
         ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(DATA_DIR, statusline.FILES.wrapper)],
         { windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'], cwd: os.homedir() }
       );
-    } catch (err) {
-      finish(false, err.message);
-      return;
-    }
-    // (the user's own command is what hangs, two processes further down, and
-    // ending the wrapper alone would leave it there: lib/renew.js)
-    timer = setTimeout(() => finish(false, 'it did not finish in 20 s', renewal.endTree(child)), 20000);
-    child.stdout.on('data', (chunk) => {
-      printed += chunk.length;
-    });
-    child.stdin.on('error', () => {});
-    child.on('error', (err) => finish(false, err.message));
-    child.on('close', (code) => {
-      // (the 20 s were for the wrapper to run in: it has, and what is waited
-      // for below has its own three)
-      clearTimeout(timer);
-      if (code !== 0) {
-        finish(false, `exit code ${code}`);
-        return;
-      }
-      // a status line that shows nothing through the wrapper is not one to risk
-      if (!printed) {
-        finish(false, 'the status line printed nothing through it');
-        return;
-      }
-      // the wrapper does not wait for its forward: give that a moment to land
-      const until = Date.now() + 3000;
-      const check = () => {
-        if (heard) finish(true);
-        else if (Date.now() > until) finish(false, 'its forward never arrived');
-        else setTimeout(check, 100);
-      };
-      check();
-    });
-    child.stdin.end(JSON.stringify(statusline.samplePayload(nonce, os.homedir())));
+      child.stdin.on('error', () => {});
+      child.stdin.end(JSON.stringify(statusline.samplePayload(nonce, os.homedir())));
+      return child;
+    },
+    end: renewal.endTree,
+  });
+  // (its forward comes in on the port, carrying this: handleStatusLine)
+  wrapperTrials.set(nonce, trial.heard);
+  return trial.done.then(({ ok, why }) => {
+    wrapperTrials.delete(nonce);
+    livenessLog(ok ? 'status line: the wrapper works' : `status line: the wrapper was not used (${why})`);
+    return ok;
   });
 }
 
@@ -3913,12 +3892,14 @@ async function putStatusLine() {
       // ours already, but what it wraps is not on record: nothing to rebuild it from
       if (!plan.original) return;
       const tried = config.port;
+      const listened = () => Boolean(server && server.listening);
+      const deaf = !listened();
       writeWrapperFiles(plan.original);
       if (plan.current) return;
       const worked = await tryWrapper();
-      // the port may have changed, or the status line been turned off or the
-      // hooks taken out, while the wrapper was being tried
-      const next = statusline.afterTrial({ worked, wanted: statusLineWanted(), tried, port: config.port });
+      // the port may have changed, or been had at last, or the status line been
+      // turned off or the hooks taken out, while the wrapper was being tried
+      const next = statusline.afterTrial({ worked, wanted: statusLineWanted(), tried, port: config.port, deaf, hears: listened() });
       if (next === 'again') {
         retry = true;
         return;
@@ -4484,7 +4465,9 @@ let escapedAt = 0; // when Esc was last pressed on the page, until something has
 // Opens the panel and leaves it open, with the keyboard on it, until the user
 // presses Esc or goes elsewhere; asked again, it closes. The way in for the
 // keyboard, and for a widget set to let clicks through.
-function openPanel() {
+// (`how`: 'unasked' when it opens of itself, to say something: see sayOnRow.
+// Whatever else it is called with, a click's own account of itself, is not that.)
+function openPanel(how) {
   if (!win || win.isDestroyed()) return;
   try {
     if (!win.isFocused()) openedOver = desk.front();
@@ -4492,7 +4475,7 @@ function openPanel() {
   hiddenForFullscreen = false; // asked for, it is shown whatever is in front
   win.show();
   win.focus();
-  win.webContents.send('toggle');
+  win.webContents.send('toggle', { unasked: how === 'unasked' });
   // Clicked to shut a panel that was open, the tray icon has taken the keyboard
   // off it, and so shut it, by the time of the click: the page then has nothing
   // to report, and nothing to do with the keyboard it has just been given. (It
@@ -4559,15 +4542,26 @@ function giveKeyboardBack() {
 // as it opens, and those that have since been in front of them for a moment
 // (renderer/page.js: seenOnOpening, look)
 // (`opened`: it is the opening that saw them, which sees no turn that stopped)
-ipcMain.on('widget:seen', (_e, ids, opened) => markSeen(Array.isArray(ids) ? ids : [], opened === true));
-function markSeen(ids, opened = false) {
+//
+// `turns`: each { id, at }, a session and which turn of it was seen, by when
+// it ended as the page was told. Only that turn is marked: the session may
+// have finished another by the time this is heard (lib/sessions.js: seeable).
+// A bare id, or one with no time, is whichever turn the session has now.
+ipcMain.on('widget:seen', (_e, turns, opened) => markSeen(Array.isArray(turns) ? turns : [], opened === true));
+function markSeen(turns, opened = false) {
   let changed = false;
-  const inCloud = new Map(); // agent -> those of them that run in its cloud, by its service's ids
-  for (const id of ids) {
-    const s = sessions.get(String(id));
-    if (!s || !sessionLib.seeable(s, opened)) continue;
+  const inCloud = new Map(); // agent -> those of them that run in its cloud, by its service's ids, each with the turn
+  for (const one of turns) {
+    const said = one && typeof one === 'object' ? one : { id: one };
+    if (typeof said.id !== 'string') continue;
+    const id = said.id;
+    const at = typeof said.at === 'number' ? said.at : null;
+    const s = sessions.get(id);
+    if (!s || !sessionLib.seeable(s, opened, at)) continue;
     s.unreadAt = null;
-    if (s.cloud) inCloud.set(s.provider, (inCloud.get(s.provider) || []).concat(cloudLib.ownId(s.provider, id)));
+    // (which turn it is in its service's books: the row's time as the session
+    // has it, which is that turn's, since the session still shows it)
+    if (s.cloud) inCloud.set(s.provider, (inCloud.get(s.provider) || []).concat([at === null ? cloudLib.ownId(s.provider, id) : [cloudLib.ownId(s.provider, id), s.cloud.at]]));
     changed = true;
   }
   if (!changed) return;
