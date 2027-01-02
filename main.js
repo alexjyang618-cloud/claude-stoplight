@@ -4183,6 +4183,12 @@ function installUpdate(interactive) {
   // (nothing is said here of quitting. The updater quits by app.quit(), which
   // says so, in before-quit, ahead of closing any window; and one that cannot
   // run the installer does not quit at all)
+  // What was waiting a moment to be written is written first. The installer is
+  // started before the app is asked to quit, and ends one that is slow to go:
+  // the writing at will-quit may then never come about.
+  try {
+    flushAll();
+  } catch {}
   const why = updateLib.install(updater);
   if (!why) return '';
   livenessLog(`update: ${updateReady} was not installed (${why})`);
