@@ -184,6 +184,17 @@ test('only the wait for a reset gives way to the timer, and only once its line h
   for (const about of ['asked', 'stopped', 'finished', 'limit', '']) assert.equal(Page.timed(about, lim, at), false, about);
 });
 
+test('whether a line has been looked at can be asked apart from whether it has a timer', () => {
+  const at = Date.UTC(2027, 0, 1, 17);
+  const lim = { percent: 100, resetsAt: at, span: 0 };
+  assert.equal(Page.lookedAt(lim, undefined), false);
+  assert.equal(Page.lookedAt(lim, at - 2 * 60 * 1000), true);
+  assert.equal(Page.lookedAt(lim, at - 60 * 60 * 1000), false);
+  assert.equal(Page.lookedAt(Object.assign({ looked: true }, lim), undefined), true);
+  // with no reset there is no window it can have been looked at in
+  assert.equal(Page.lookedAt({ percent: 100, resetsAt: null, span: 0 }, undefined), false);
+});
+
 test('the next window of the same limit says its line in full again', () => {
   const HOUR = 60 * 60 * 1000;
   const at = Date.UTC(2027, 0, 1, 17);

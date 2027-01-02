@@ -109,7 +109,12 @@
   // time of the window in which the line was looked at here, if it was;
   // `lim.looked` is main saying that it was, before this page was loaded.
   function timed(about, lim, seen) {
-    if (about !== 'wait' || !(lim.span > 0)) return false;
+    return about === 'wait' && lim.span > 0 && lookedAt(lim, seen);
+  }
+
+  // Has the line of this limit been looked at, in the window it is in now?
+  // (`seen` as for timed)
+  function lookedAt(lim, seen) {
     return Boolean(lim.looked) || Math.abs(seen - lim.resetsAt) <= SAME_WINDOW_MS;
   }
 
@@ -188,5 +193,5 @@
     return most > 0 && next.length ? Math.max(0, Math.min(...next) - most) : 0;
   }
 
-  return { SEEN_MS, lightOf, mix, tint, lampNames, restAbout, timed, whereCloud, cloudAbout, whoseSaid, whoseSpoken, cloudSpoken, cloudOpens, tildePath, look, rowOrder, reveal, endSpace };
+  return { SEEN_MS, lightOf, mix, tint, lampNames, restAbout, timed, lookedAt, whereCloud, cloudAbout, whoseSaid, whoseSpoken, cloudSpoken, cloudOpens, tildePath, look, rowOrder, reveal, endSpace };
 });

@@ -458,8 +458,12 @@ function tightestNow(now, all = limitsNow(now)) {
 // The limit to say aloud beside the resting lamp: of every agent's, the most
 // pressing of those at red (pace.js: reddest), or null when none is. (Not a
 // figure too old to trust: on the panel that one is drawn dim, and not in red.)
+// The one whose line the panel has been opened on is that one until the panel
+// has shut, and only then gives way to the line of another that is used up: see
+// restTimed.
 function reddestNow(now, all = limitsNow(now)) {
-  return Pace.reddest(all.filter((r) => r.begun && !r.stale));
+  const looked = (r) => Page.lookedAt(r, lookedAt.get(limitId(r))) && !(expanded && limitId(r) === openedOn);
+  return Pace.reddest(all.filter((r) => r.begun && !r.stale), looked);
 }
 
 // every agent's limits in one list, each with whose it is (`figures`: the
@@ -1724,13 +1728,16 @@ const limitId = (lim) => `${lim.provider}:${lim.key}`;
 // fading as the panel opens, and the line that has just been looked at must
 // not be gone from it before it has.
 let restTimed = false;
+let openedOn = null; // the limit whose line the panel was last opened on, if it was on one
 
 // The panel has just opened. If what stood beside the lamp was the line that
 // a limit is used up, that line has been looked at.
 function lookAtWait() {
+  openedOn = null;
   const lim = reddestNow(Date.now());
   if (Page.restAbout(data.lamp, unreadNow(), lim) !== 'wait' || restTimed) return;
-  lookedAt.set(limitId(lim), lim.resetsAt);
+  openedOn = limitId(lim);
+  lookedAt.set(openedOn, lim.resetsAt);
   window.telltale.looked({ agent: lim.provider, key: lim.key, resetsAt: lim.resetsAt });
 }
 
