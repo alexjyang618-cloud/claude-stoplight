@@ -790,6 +790,25 @@ test("the permission mode is the main conversation's, as last heard", () => {
   assert.ok(!('mode' in S.serialize(p.s)));
 });
 
+test('the opening of the panel sees a turn that finished, and never one that stopped on an error', () => {
+  const p = play();
+  p.at(0, 'UserPromptSubmit');
+  p.at(9, 'Stop', { last_assistant_message: 'Done.' });
+  assert.deepEqual([S.seeable(p.s, false), S.seeable(p.s, true)], [true, true]);
+  // The page was opened on Finished, and says so by the session alone: by the
+  // time it is heard the turn may be another, and have stopped on an error.
+  p.at(20, 'UserPromptSubmit');
+  p.at(29, 'StopFailure', { error: 'rate_limit' });
+  assert.equal(S.seeable(p.s, true), false);
+  // its row in view for a moment sees it, as ever
+  assert.equal(S.seeable(p.s, false), true);
+  // and there is nothing to see of one looked at already, or at work
+  p.s.unreadAt = null;
+  assert.equal(S.seeable(p.s, false), false);
+  p.at(40, 'UserPromptSubmit');
+  assert.equal(S.seeable(p.s, true), false);
+});
+
 test('a turn that ends in an error says so, and the lamp is red until it is seen', () => {
   const p = play();
   p.at(0, 'UserPromptSubmit');

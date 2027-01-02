@@ -4545,13 +4545,14 @@ function giveKeyboardBack() {
 // finished turns the user has looked at: those the panel was opened on, said
 // as it opens, and those that have since been in front of them for a moment
 // (renderer/page.js: seenOnOpening, look)
-ipcMain.on('widget:seen', (_e, ids) => markSeen(Array.isArray(ids) ? ids : []));
-function markSeen(ids) {
+// (`opened`: it is the opening that saw them, which sees no turn that stopped)
+ipcMain.on('widget:seen', (_e, ids, opened) => markSeen(Array.isArray(ids) ? ids : [], opened === true));
+function markSeen(ids, opened = false) {
   let changed = false;
   const inCloud = new Map(); // agent -> those of them that run in its cloud, by its service's ids
   for (const id of ids) {
     const s = sessions.get(String(id));
-    if (!s || !s.unreadAt || s.state !== 'ready') continue;
+    if (!s || !sessionLib.seeable(s, opened)) continue;
     s.unreadAt = null;
     if (s.cloud) inCloud.set(s.provider, (inCloud.get(s.provider) || []).concat(cloudLib.ownId(s.provider, id)));
     changed = true;
