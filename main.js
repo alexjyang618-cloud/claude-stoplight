@@ -1370,9 +1370,14 @@ let codexWaitDue = 0; // when the next look is
 function watchCodexWaits() {
   const waiting = desk.available ? codexWaiting() : [];
   if (!waiting.length) return;
-  // (one that has just been asked about does not wait for a look put off for the others)
+  // (one that has just been asked about does not wait for a look put off for
+  // the others; and one that cannot be told by its process as things stand,
+  // with no process on record or another thread at work there, is not what
+  // the rest are looked at often for: see lookAtCodexWaits)
   const now = Date.now();
-  const due = now + codexLib.lookAgainIn(waiting.map((t) => t.f.awaited), now);
+  const pidOf = (session) => (sessions.get(session) || {}).pid;
+  const judged = new Set(waiting.filter((t) => pidOf(t.session) && codexLib.worksAlone(t, codexWatch.threads(), pidOf)).map((t) => t.f.awaited));
+  const due = now + codexLib.lookAgainIn(waiting.map((t) => t.f.awaited), now, (w) => judged.has(w));
   if (codexWaitTimer && codexWaitDue <= due) return;
   clearTimeout(codexWaitTimer);
   codexWaitDue = due;

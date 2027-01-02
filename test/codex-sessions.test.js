@@ -757,6 +757,26 @@ test('a request that has stood a while is looked at less often, until there is s
   assert.equal(codex.lookAgainIn([w], T + 11 * MIN), codex.LOOK_MS);
 });
 
+test('a request that cannot be judged by its process is not what the others are looked at often for', () => {
+  // A subagent's, say: the thread that launched it has its turn open for as
+  // long as the subagent works, so nothing seen of the programs is ever kept
+  // for it. Beside it, one of another session, alone in another process.
+  const blind = { at: T, before: null, since: null };
+  const other = { at: T, before: new Set([7]), since: null };
+  const judged = (w) => w !== blind;
+  // lately asked, it is looked at often like any other: it may be alone in a moment
+  assert.equal(codex.lookAgainIn([blind, other], T + MIN, judged), codex.LOOK_MS);
+  // after that it does not set the pace, all night, with every process listed each time for the other
+  assert.equal(codex.lookAgainIn([blind, other], T + 10 * MIN, judged), codex.LOOK_LATER_MS);
+  assert.equal(codex.lookAgainIn([blind], T + 10 * MIN, judged), codex.LOOK_LATER_MS);
+  // nor does a program seen to be new before it could no longer be judged (its session taken off the widget, say)
+  const hidden = { at: T, before: new Set([7]), since: new Map([[12, T + 9 * MIN]]) };
+  assert.equal(codex.lookAgainIn([hidden, other], T + 10 * MIN, (w) => w === other), codex.LOOK_LATER_MS);
+  // once it can be judged again, what is running is looked at soon
+  assert.equal(codex.lookAgainIn([blind, other], T + 10 * MIN, () => true), codex.LOOK_MS);
+  assert.equal(codex.lookAgainIn([blind, other], T + 10 * MIN), codex.LOOK_MS);
+});
+
 test("a subagent whose work was over before its thread was found says nothing that is news", () => {
   const sub = { id: 'thread-9', session: 'thread-1', source: 'subagent', sub: { parent: 'thread-1', kind: 'spawn', role: 'explorer', name: 'Ada' } };
   const history = (...recs) => {
