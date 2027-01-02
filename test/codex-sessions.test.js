@@ -692,6 +692,66 @@ test('a request put back is not said to be for a call that was open before it, w
   assert.equal(r.view().wait.subject, 'git status');
 });
 
+test('a request put back is said to be for the one call open only where that call can be what was asked about', () => {
+  const since = T + 3 * SEC;
+  const replay = (recs) => {
+    const q = player();
+    for (const rec of [meta(), start(T), ...recs]) q.take(rec);
+    return q;
+  };
+  const publish = call(T + 4 * SEC, 'b', 'Shell', 'npm publish', { full: 'npm publish --tag next' });
+  const notes = call(T + 5 * SEC, 'c', 'Edit', 'notes.md', { full: '*** Update File: notes.md' });
+  const wait = (q) => [q.s.state, q.view().wait.tool, q.view().wait.subject, q.view().wait.full];
+  // the hook asks for Shell with nothing open, and the widget is shut before any call is written
+  const none = codex.waitsKept([['thread-1', codex.waitKept(asking([], bash('npm publish'), null).f, since)]]).get('thread-1');
+  assert.deepEqual([none.calls, none.open, none.tool], [[], [], 'Shell']);
+
+  // While it is shut the command is allowed and runs, beside an edit that is
+  // still open. There was no moment with nothing open, so it is put back: but
+  // an edit is not what leave for Shell was asked for, and is not said to be.
+  let q = replay([publish, notes, result(T + 6 * SEC, 'b')]);
+  const still = codex.askedStill(q.f, none);
+  assert.deepEqual([still[1].tool_name, still[1].tool_subject, still[1].tool_input], ['Shell', null, {}]);
+  q.apply([still], since);
+  assert.deepEqual(wait(q), ['permission', 'Shell', null, null]);
+  assert.equal(q.f.awaited.subject, null);
+  assert.equal(JSON.stringify(q.view().wait).includes('notes.md'), false);
+  // (it is over as it would have been: once nothing is open)
+  q.take(result(T + MIN, 'c'));
+  assert.equal(q.s.state, 'working');
+
+  // One call open of the tool that was asked for, and no id kept: it is that one.
+  q = replay([publish]);
+  q.apply([codex.askedStill(q.f, none)], since);
+  assert.deepEqual(wait(q), ['permission', 'Shell', 'npm publish', 'npm publish --tag next']);
+  // And so is a program that calls its tools, which a command may be one of.
+  const program = 'await tools.exec_command({cmd:"npm publish --tag next"})';
+  q = replay([call(T + 4 * SEC, 'b', 'Code', null, { full: program })]);
+  q.apply([codex.askedStill(q.f, none)], since);
+  assert.deepEqual(wait(q), ['permission', 'Shell', null, program]);
+  // (a program that calls none is no more a command than an edit is)
+  q = replay([call(T + 4 * SEC, 'b', 'Code', null, { full: 'text("done")' })]);
+  q.apply([codex.askedStill(q.f, none)], since);
+  assert.deepEqual(wait(q), ['permission', 'Shell', null, null]);
+
+  // Two open, and nothing kept to say which: the tool alone, as before.
+  q = replay([publish, notes]);
+  q.apply([codex.askedStill(q.f, none)], since);
+  assert.deepEqual(wait(q), ['permission', 'Shell', null, null]);
+
+  // Its own call open with its id kept: it is known by the id, whatever else
+  // is open, and under whatever name it was asked for (a command that wants
+  // the network is a Shell call in the file).
+  const own = shutWhileAsked([['a', 'Shell', 'npm publish', { full: 'npm publish --tag next' }], ['c', 'Edit', 'notes.md']], bash('npm publish'));
+  assert.deepEqual(own.kept.calls, ['a']);
+  own.q.apply([codex.askedStill(own.q.f, own.kept)], since);
+  assert.deepEqual(wait(own.q), ['permission', 'Shell', 'npm publish', 'npm publish --tag next']);
+  const net = shutWhileAsked([['a', 'Shell', 'curl example.com', { full: 'curl example.com' }]], bash('curl example.com', 'network-access example.com'));
+  assert.deepEqual([net.kept.calls, net.kept.tool], [['a'], 'Network']);
+  net.q.apply([codex.askedStill(net.q.f, net.kept)], since);
+  assert.deepEqual(wait(net.q), ['permission', 'Network', 'curl example.com', 'curl example.com']);
+});
+
 test("a subagent's request is put back as its own, and one that has yielded lets the turn's other calls be told", () => {
   const f = codex.follower('thread-9');
   const child = meta({ id: 'thread-9', session: 'thread-1', source: 'subagent', sub: { parent: 'thread-1', kind: 'spawn', role: 'explorer', name: 'Ada' } });
