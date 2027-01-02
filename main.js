@@ -1885,9 +1885,7 @@ function heardAgain() {
   unheard = '';
   if (unheardToast) unheardToast.close();
   unheardToast = null;
-  if (!was || portNote !== was) return;
-  portNote = '';
-  refreshSettingsPage();
+  if (was) refreshSettingsPage();
 }
 
 function listeningOn(next) {
@@ -2790,7 +2788,7 @@ function openSettings() {
     settingsWin.focus();
     return;
   }
-  portNote = unheard;
+  portNote = '';
   saveNote = '';
   settingsWin = new BrowserWindow({
     parent: ownerWin,
@@ -2979,7 +2977,9 @@ function settingsForPage() {
     codexCloud: config.codexCloud === true,
     codexSignedIn: here.signedIn,
     port: config.port,
-    portNote,
+    // (and, whatever came of the last one asked for, that the one it is set to
+    // cannot be had, for as long as that is so)
+    portNote: [portNote, unheard].filter(Boolean).join(' '),
     saveNote,
     sizePct: config.sizePct,
     pruneHours: config.pruneHours,
