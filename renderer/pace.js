@@ -29,6 +29,9 @@
   const TOLERANCE = 3;
   const NEAR = 90; // a figure this high is nearly at its limit
 
+  // How long a figure's window is, in ms; 0 when there is no telling.
+  const span = (bar) => (bar && (bar.windowMs > 0 ? bar.windowMs : WINDOW_MS[bar.key])) || 0;
+
   // bar: { key, percent, resetsAt, windowMs }. Returns null when there is no telling: a
   // window with no reset time (one that has not begun), or one that has reset.
   //
@@ -45,7 +48,7 @@
   //              pace and that is before the reset; null otherwise, once it is
   //              already there, and until settled
   function of(bar, now) {
-    const windowMs = bar ? (bar.windowMs > 0 ? bar.windowMs : WINDOW_MS[bar.key]) : 0;
+    const windowMs = span(bar);
     if (!windowMs || !bar.resetsAt || !Number.isFinite(bar.percent)) return null;
     const left = bar.resetsAt - now;
     if (!(left > 0) || left > windowMs + SLACK_MS) return null;
@@ -82,6 +85,25 @@
     return pace.runsOutAt ? 'amber' : '';
   }
 
+  // A figure read this long ago is too old to go by: on the panel it is drawn
+  // dim, with when it was read.
+  const STALE_MS = 15 * 60 * 1000;
+
+  // Is this figure ({ percent, resetsAt, asOf }) too old to go by? One read
+  // `after` or longer ago, with one exception: an agent at its limit stops
+  // replying, and its figures stop coming, so one that is full stays as it
+  // was read until its window resets. That takes a reset to wait for. A full
+  // one with none (a spending cap may have none) cannot roll over by the
+  // clock either, and would read as reached, at red, for as long as it was
+  // kept, whatever had been done about it since: it grows old like any other.
+  // One whose window has reset since it was read is shown as nothing used,
+  // and that is not an old figure.
+  function stale(bar, now, after = STALE_MS) {
+    if (!bar || (bar.resetsAt && now >= bar.resetsAt)) return false;
+    if (now - (bar.asOf || 0) < after) return false;
+    return !(bar.percent >= 100 && bar.resetsAt > now);
+  }
+
   // Codex's further limits, each some model's own, are keyed "<limit>:<window>"
   // (lib/codex-usage.js); the plan's own have no colon.
   const isFurther = (key) => String(key).includes(':');
@@ -97,7 +119,6 @@
   // held.
   function holders(list, now) {
     const all = list || [];
-    const span = (b) => (b.windowMs > 0 ? b.windowMs : WINDOW_MS[b.key]) || 0;
     const plain = (b) => Boolean(b) && !isFurther(b.key) && b.key !== 'model' && b.key !== 'spend' && span(b) > 0;
     return all.map((b, i) => {
       let by = -1;
@@ -146,8 +167,21 @@
   // and is what the dial shows, in amber; a week at 92% and over its pace is
   // the one at red. One that is held by another is at nothing. Returns null
   // when none is at red.
-  function reddest(list) {
-    return tightest((list || []).filter((r) => r && !r.held && tone(r.percent, r.pace) === 'red'));
+  //
+  // Of several that are used up, one whose line has not been looked at yet is
+  // news, and comes first (`looked` says of one whether it has). One with no
+  // reset to wait for cannot be looked at and give way, so any that can is said
+  // before it. With all of them looked at there is a timer and no line
+  // (page.js: timed), and it is for the agent that can be used again first:
+  // of one agent's own it is the one tightest has, as on the dial.
+  function reddest(list, looked = (r) => r.looked) {
+    const red = (list || []).filter((r) => r && !r.held && tone(r.percent, r.pace) === 'red');
+    const usedUp = red.filter((r) => r.percent >= 100);
+    if (!usedUp.length) return tightest(red);
+    const news = usedUp.filter((r) => !looked(r));
+    if (news.length) return tightest(news.filter((r) => r.resetsAt)) || tightest(news);
+    const each = usedUp.filter((r, i) => usedUp.findIndex((o) => o.provider === r.provider) === i);
+    return each.reduce((a, b) => (b.resetsAt < a.resetsAt ? b : a));
   }
 
   // What a limit is called: the length of its window, and whose it is when it
@@ -240,5 +274,5 @@
     return (list || []).find((r) => r && choiceOf(r.provider, r.key) === choice) || null;
   }
 
-  return { WINDOW_MS, TOLERANCE, NEAR, AUTO, of, tone, holders, tightest, reddest, limitName, limitNames, limitSpoken, isChoice, choices, chosen };
+  return { WINDOW_MS, TOLERANCE, NEAR, STALE_MS, AUTO, span, of, tone, stale, holders, tightest, reddest, limitName, limitNames, limitSpoken, isChoice, choices, chosen };
 });

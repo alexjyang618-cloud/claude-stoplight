@@ -35,7 +35,6 @@ function session(now, o) {
       state: 'ready',
       rank: 3,
       since: now - 40 * 1000,
-      lastEvent: now - 40 * 1000,
       cwd: `C:\\Users\\sam\\dev\\${o.label}`,
       stopped: false,
       tool: null,
@@ -57,7 +56,6 @@ function session(now, o) {
       unread: false,
       branch: null,
       tokens: null,
-      replies: null,
       cloud: null,
     },
     o
@@ -343,6 +341,55 @@ function cloud(now) {
   return base;
 }
 
+// As many sessions as are asked for (`count`, twelve if it is not said), for
+// looking at the lamp's lights: how many there are decides where they stand.
+// `mix` says what they are:
+//   mixed    (as it is if nothing is said) every colour and shape a light can
+//            have: the first asks, a third of them work, the rest are ready;
+//            every third is Codex's, and every fourth after the second runs in
+//            the cloud
+//   urgent   the same, and the first has been asking for six minutes, so the
+//            housing is red
+//   working  all Claude Code's, all at work: every light breathes
+//   ready    all Claude Code's, all ready: one colour, one shape
+function crowd(now, { count, mix } = {}) {
+  const base = calm(now);
+  const n = Math.max(1, Math.floor(Number(count)) || 12);
+  const plain = mix === 'working' || mix === 'ready';
+  base.state.sessions = Array.from({ length: n }, (_, i) => {
+    const state = plain ? mix : i === 0 ? 'permission' : i <= Math.ceil(n / 3) ? 'working' : 'ready';
+    const o = { label: `crowd-${i + 1}`, state, rank: { permission: 0, working: 2, ready: 4 }[state], since: now - (i + 1) * 50 * 1000 };
+    if (state === 'permission') {
+      o.since = now - (mix === 'urgent' ? 6 * MIN : 50 * 1000);
+      o.wait = { kind: 'permission', tool: 'Bash', subject: 'npm test', agent: null, ask: null, full: 'npm test', always: null, more: false };
+    }
+    if (!plain && i % 3 === 1) o.provider = 'codex';
+    if (!plain && i % 4 === 2) {
+      o.id = `cloud:${o.provider || 'claude'}:${o.label}`;
+      o.cwd = null;
+      o.cloud = { repo: 'sam/api-server', branch: `work/${i + 1}` };
+    }
+    return session(now, o);
+  });
+  base.state.lamp = base.state.sessions[0].state;
+  return base;
+}
+
+// A limit that is used up, with hours to go until it resets: the line that
+// says so, beside the resting lamp.
+function spent(now) {
+  const base = calm(now);
+  base.usage.providers[0].bars[0] = { key: 'session', label: '5h', percent: 100, resetsAt: now + 2 * HOUR + 14 * MIN, asOf: now - 20 * 1000 };
+  return base;
+}
+
+// The same once that line has been looked at: the timer in its place.
+function waiting(now) {
+  const base = spent(now);
+  base.usage.providers[0].bars[0].looked = true;
+  return base;
+}
+
 // Only Claude Code is followed, and its plan has one more limit than most.
 function solo(now) {
   const base = calm(now);
@@ -354,4 +401,4 @@ function solo(now) {
   return base;
 }
 
-module.exports = { calm, busy, working, done, stale, empty, solo, cloud };
+module.exports = { calm, busy, working, done, stale, spent, waiting, empty, solo, cloud, crowd };

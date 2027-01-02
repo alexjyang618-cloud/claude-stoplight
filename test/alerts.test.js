@@ -48,6 +48,14 @@ test('a long turn that finishes is notified with what it ended on; a short one i
   assert.deepEqual(look(long, 5 * MIN, { up: new Set([a.key]) }).list, []);
 });
 
+test('a notification of a wait is told from one of a result by its key', () => {
+  // (main.js leaves those of waits up while a request from before a restart is still to be found)
+  const waiting = play([0, 'UserPromptSubmit'], [10 * SEC, 'PermissionRequest', ask]);
+  const done = play([0, 'UserPromptSubmit'], [5 * MIN, 'Stop', { background_tasks: [] }]);
+  assert.equal(A.isWait(look(waiting, 40 * SEC).list[0].key), true);
+  assert.equal(A.isWait(look(done, 5 * MIN).list[0].key), false);
+});
+
 test('a turn is not finished while its subagents are at work', () => {
   const s = play([0, 'UserPromptSubmit'], [5 * MIN, 'Stop', { background_tasks: [{ id: 'a1', type: 'subagent', status: 'running', agent_type: 'Explore' }] }]);
   assert.deepEqual(look(s, 5 * MIN).list, []);

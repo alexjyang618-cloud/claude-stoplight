@@ -388,6 +388,44 @@ test('what each session has used, a reply counted once', async (t) => {
   assert.equal(activity.sessionTotals(state, []).size, 0);
 });
 
+// books of these replies whose lists count how often they are gone through
+function watched(files) {
+  const state = activity.createState();
+  let walks = 0;
+  for (const [file, rec] of Object.entries(files)) {
+    const { entries, ...rest } = rec;
+    state.files[file] = Object.defineProperty(rest, 'entries', { enumerable: true, get: () => (walks++, entries) });
+  }
+  return { state, walks: () => walks };
+}
+
+test('with no session to be told of, no reply is gone through', async (t) => {
+  const root = scratch(t);
+  put(root, 'p/a.jsonl', [reply('1', HOUR, [1, 0, 0, 0])]);
+  const books = watched((await read(root)).files);
+  assert.equal(activity.sessionTotals(books.state, []).size, 0);
+  assert.equal(books.walks(), 0);
+  assert.equal(activity.sessionTotals(books.state, ['sess-a']).size, 1);
+  assert.ok(books.walks() > 0);
+});
+
+test('with one agent on the books, its figures are the whole, added up once', async (t) => {
+  const dir = scratch(t);
+  put(dir, 'claude/p/a.jsonl', [by('1', 'claude-opus-5-6', 100, { extra: { cwd: 'C:\\dev\\alpha' } }), by('2', 'claude-haiku-5-5', 7, { ago: 3 * DAY })]);
+  const one = (await read(path.join(dir, 'claude'))).files;
+  const books = watched(one);
+  const { asOf, ready, providers, ...whole } = sum(books.state);
+  assert.deepEqual(Object.keys(providers), ['claude']);
+  assert.deepEqual(whole, providers.claude);
+  assert.equal(whole.windows[1].tokens, 107);
+  const alone = books.walks();
+  // (beside another agent's, they are added up again for the two together)
+  put(dir, `codex/${rollout('th-a')}`, [meta('th-a'), used('r1', 'th-a', [1, 0, 0, 0])]);
+  const both = watched({ ...one, ...(await readCodex(path.join(dir, 'codex'))).files });
+  assert.equal(sum(both.state).windows[1].tokens, 108);
+  assert.equal(both.walks(), 4 * alone);
+});
+
 test('saved books of the new shape are taken back, and malformed ones are not', async (t) => {
   const root = scratch(t);
   const file = put(root, 'p/a.jsonl', [by('1', 'claude-opus-5-6', 5, { extra: { cwd: 'C:\\dev\\alpha' } })]);
@@ -513,6 +551,36 @@ test("a Codex subagent's replies belong to the session that started it, and to i
   assert.deepEqual(sum(await readCodex(dir, state)).projects, [{ name: 'Unknown', cwd: '', tokens: 5, sessions: 1 }]);
 });
 
+test("a subagent's rollout that names only its parent belongs to the session at the top, and to its folder", async (t) => {
+  const dir = scratch(t);
+  // (as an older Codex wrote them: no session is named, in the first line or by the counts)
+  const launched = (id, parent) => meta(id, { session_id: undefined, cwd: 'C:\\dev\\elsewhere', source: { subagent: { thread_spawn: { parent_thread_id: parent } } } });
+  put(dir, rollout('th-a'), [meta('th-a', { session_id: undefined }), counted([10, 0, 0, 0], 10)]);
+  put(dir, rollout('th-b'), [launched('th-b', 'th-a'), counted([5, 0, 0, 0], 5)]);
+  put(dir, rollout('th-c'), [launched('th-c', 'th-b'), counted([2, 0, 0, 0], 2)]); // one that a subagent launched
+  const state = await readCodex(dir);
+  assert.deepEqual(sum(state).windows.map((w) => [w.tokens, w.sessions]), [[17, 1], [17, 1], [17, 1]]);
+  assert.deepEqual(sum(state).projects, [{ name: 'alpha', cwd: 'C:\\dev\\alpha', tokens: 17, sessions: 1 }]);
+  assert.deepEqual([...activity.sessionTotals(state, ['th-a', 'th-b', 'th-c'])], [['th-a', { tokens: 17, replies: 3, firstAt: NOW - HOUR }]]);
+  // and after a restart
+  const saved = JSON.stringify(activity.serialize(state));
+  assert.deepEqual(activity.restore(JSON.parse(saved), NOW).files, state.files);
+
+  // books kept before the parent was: those it is missing from are read again, and only those
+  const old = JSON.parse(saved);
+  for (const r of Object.values(old.files)) delete r.parent;
+  const back = activity.restore(old, NOW);
+  assert.deepEqual(Object.values(back.files).map((r) => r.thread), ['th-a']);
+  await readCodex(dir, back);
+  assert.deepEqual(sum(back), sum(state));
+
+  // two that name each other, which Codex never writes, hold nothing up
+  const loop = scratch(t);
+  put(loop, rollout('th-x'), [launched('th-x', 'th-y'), counted([1, 0, 0, 0], 1)]);
+  put(loop, rollout('th-y'), [launched('th-y', 'th-x'), counted([3, 0, 0, 0], 3)]);
+  assert.equal(windows(await readCodex(loop))['24h'].tokens, 4);
+});
+
 test('a response with a usage record is not also counted from the running count', async (t) => {
   const dir = scratch(t);
   const file = put(dir, rollout('th-a'), [
@@ -574,6 +642,29 @@ test('a rollout whose compressed form cannot be read yet keeps its place on the 
   assert.equal(windows(state)['24h'].tokens, 9);
   fs.rmSync(packed);
   assert.equal(windows(await readCodex(dir, state))['24h'].tokens, 0);
+});
+
+test('a compressed rollout given up on is forgotten once it has gone', zstd, async (t) => {
+  const dir = scratch(t);
+  const packed = compress(put(dir, rollout('th-a'), [meta('th-a'), used('r1', 'th-a', [9, 0, 0, 0])]));
+  const good = fs.readFileSync(packed);
+  const write = (bytes) => {
+    fs.writeFileSync(packed, bytes);
+    fs.utimesSync(packed, NOW / 1000, NOW / 1000);
+  };
+  write(Buffer.alloc(good.length, 1));
+  const state = activity.createState();
+  for (let i = 0; i < 3; i++) await readCodex(dir, state);
+  // damaged, and the same each time: it is left alone for as long as it looks the same
+  write(good);
+  await readCodex(dir, state);
+  assert.equal(windows(state)['24h'].tokens, 0);
+  // taken away and put back, it is a file like any other
+  fs.rmSync(packed);
+  await readCodex(dir, state);
+  write(good);
+  await readCodex(dir, state);
+  assert.equal(windows(state)['24h'].tokens, 9);
 });
 
 test('each provider has its own figures, and together they are the whole', async (t) => {

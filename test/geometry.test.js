@@ -226,7 +226,9 @@ test('the dial is inside the housing at rest and is the lamp\'s edge when opened
   assert.equal(G.DIAL_FROM - 90, 90 - (G.DIAL_FROM + G.DIAL_SWEEP - 360));
   assert.ok(css.includes(`stroke-dasharray: ${G.DIAL_SWEEP} ${360 - G.DIAL_SWEEP};`));
   assert.ok(html.includes(`<g id="dial" transform="rotate(${G.DIAL_FROM} ${G.LAMP_R} ${G.LAMP_R})"`));
-  assert.equal((html.match(/pathLength="360"/g) || []).length, 2);
+  // (measured in degrees: the dial's two, and the timer's ring)
+  assert.equal((html.match(/<circle id="dial-(?:track|arc)"[^>]* pathLength="360"/g) || []).length, 2);
+  assert.equal((html.match(/pathLength="360"/g) || []).length, 3);
 });
 
 test('the dial\'s arc is as long as what has been used, and anything used is seen', () => {
@@ -267,4 +269,273 @@ test('a hollow light has a line that is seen and a hole in it, however many ligh
       assert.ok(r - line >= 0.85, `${n} lights: a hole of ${r - line} in ${r}`);
     }
   }
+});
+
+// ------------------------------------------------------------ the division
+
+// What joins the lights, as the rings of its outline ([[x, y], ...] each), and
+// whether a point is inside a ring.
+const rings = (path) => path.split('M').filter(Boolean).map((ring) => ring.replace('Z', '').split('L').map((p) => p.split(' ').map(Number)));
+const within = (ring, x, y) => {
+  let inside = false;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const [[xi, yi], [xj, yj]] = [ring[i], ring[j]];
+    if (yi > y !== yj > y && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) inside = !inside;
+  }
+  return inside;
+};
+const inShape = (path, x, y) => rings(path).filter((ring) => within(ring, x, y)).length % 2 === 1;
+// the lights of so many sessions, that long into the division
+const bodiesAt = (n, ms) => G.lights(n).map((place) => G.daughter(place, G.LIGHT_R, G.split(ms)));
+
+test('a light is drawn as it always was: round or a rounded square, full or hollow', () => {
+  const place = { x: 12.8, y: 20, r: 3.1 };
+  assert.deepEqual(G.lightBox(place, false, false), { x: 12.8 - 3.1, y: 20 - 3.1, width: 6.2, height: 6.2, rx: 3.1, line: 0 });
+  // a square one is as heavy to the eye as the round light it stands beside
+  const half = 3.1 * 0.9;
+  assert.deepEqual(G.lightBox(place, true, false), { x: 12.8 - half, y: 20 - half, width: 2 * half, height: 2 * half, rx: 3.1 * 0.34, line: 0 });
+  // one in the cloud is hollow: its line lies inside where the light's edge would be
+  const line = G.hollow(3.1);
+  assert.deepEqual(G.lightBox(place, false, true), { x: 12.8 - (3.1 - line / 2), y: 20 - (3.1 - line / 2), width: 2 * (3.1 - line / 2), height: 2 * (3.1 - line / 2), rx: 3.1 - line / 2, line });
+  const square = G.lightBox(place, true, true);
+  assert.equal(square.width + square.line, 2 * half);
+  assert.equal(square.rx, 3.1 * 0.34 - line / 4);
+});
+
+test('as it begins to divide every light is the one light: in the middle, as large, round and full', () => {
+  const at = G.split(0);
+  assert.deepEqual(at, { out: 0, size: 0, join: 1, stem: 1, lamp: 0, tint: 0, form: 0, hole: 0 });
+  for (let n = 1; n <= G.LIGHTS_MAX; n++) {
+    for (const place of G.lights(n)) assert.deepEqual(G.daughter(place, G.LIGHT_R, at), { x: G.LAMP_R, y: G.LAMP_R, r: G.LIGHT_R });
+    // (and nothing is drawn under them: together they are that light and no more)
+    assert.equal(G.joined(bodiesAt(n, 0), at), '', `${n} lights`);
+  }
+  // whatever it is to be: a square one is round, and one in the cloud has no hole yet
+  for (const [square, cloud] of [[true, false], [false, true], [true, true]]) {
+    const box = G.lightBox({ x: 20, y: 20, r: G.LIGHT_R }, square, cloud, at.form, at.hole);
+    assert.equal(box.rx, box.width / 2);
+    assert.equal((box.width + box.line) / 2, G.LIGHT_R);
+    if (cloud) assert.equal(box.width / 2 - box.line / 2, 0, 'no hole');
+  }
+});
+
+test('when it has divided every light is in its place, as it is drawn, and nothing joins them', () => {
+  for (const ms of [G.SPLIT_MS, G.SPLIT_MS + 1, 10 * G.SPLIT_MS]) {
+    const at = G.split(ms);
+    assert.deepEqual(at, { out: 1, size: 1, join: 0, stem: 0, lamp: 1, tint: 1, form: 1, hole: 1 });
+    for (let n = 1; n <= G.LIGHTS_MAX; n++) {
+      for (const place of G.lights(n)) {
+        const now = G.daughter(place, G.LIGHT_R, at);
+        for (const side of ['x', 'y', 'r']) assert.ok(Math.abs(now[side] - place[side]) < 1e-9, `${n} lights`);
+      }
+      assert.equal(G.joined(G.lights(n), at), '', `${n} lights`);
+    }
+  }
+  // and it takes as long as the lamp's own way to where it opens
+  assert.ok(css.includes(`#root.open #lamp {\r\n  transition: right ${G.SPLIT_MS / 1000}s var(--iris),`) || css.includes(`#root.open #lamp {\n  transition: right ${G.SPLIT_MS / 1000}s var(--iris),`));
+});
+
+test('on the way every light draws straight out from the middle and only grows smaller, and each part of it only goes on', () => {
+  let last = G.split(0);
+  for (let ms = 4; ms <= G.SPLIT_MS; ms += 4) {
+    const at = G.split(ms);
+    for (const part of ['out', 'size', 'lamp', 'tint', 'form', 'hole']) assert.ok(at[part] >= last[part] && at[part] <= 1, `${part} at ${ms}`);
+    for (const part of ['join', 'stem']) assert.ok(at[part] <= last[part] && at[part] >= 0, `${part} at ${ms}`);
+    const [was, now] = [G.daughter(G.lights(5)[1], G.LIGHT_R, last), G.daughter(G.lights(5)[1], G.LIGHT_R, at)];
+    const place = G.lights(5)[1];
+    const out = (p) => Math.hypot(p.x - G.LAMP_R, p.y - G.LAMP_R);
+    assert.ok(out(now) >= out(was) && now.r <= was.r, `at ${ms}`);
+    // (straight: always on the line from the middle to its place)
+    assert.ok(Math.abs((now.x - G.LAMP_R) * (place.y - G.LAMP_R) - (now.y - G.LAMP_R) * (place.x - G.LAMP_R)) < 1e-9);
+    last = at;
+  }
+  // They are bodies of their own size before they are in their places; they
+  // part before they take their colours, since what is one body is one
+  // colour; and one in the cloud is hollow only once nothing joins it.
+  const mid = G.split(G.SPLIT_MS / 2);
+  assert.ok(mid.size > mid.out);
+  for (let ms = 0; ms <= G.SPLIT_MS; ms += 4) {
+    const at = G.split(ms);
+    if (at.tint > 0.25) assert.ok(at.join === 0, `at ${ms}`);
+    if (at.hole > 0) assert.ok(at.stem < 0.3, `at ${ms}`);
+  }
+});
+
+test('two lights that divide are one body with a waist, which narrows to a neck and then parts', () => {
+  const c = G.LAMP_R;
+  let waist = Infinity;
+  let parted = false;
+  let necked = 0;
+  for (let ms = 8; ms < G.SPLIT_MS; ms += 8) {
+    const at = G.split(ms);
+    const [a, b] = bodiesAt(2, ms);
+    const path = G.joined([a, b], at);
+    const apart = b.x - a.x - a.r - b.r > 0;
+    // how far the body reaches up from the middle, between the two: half its waist
+    let up = 0;
+    while (up < 8 && (inShape(path, c, c - up - 0.05) || Math.hypot(a.x - c, up + 0.05) < a.r)) up += 0.05;
+    if (inShape(path, c, c) || !apart) {
+      assert.ok(!parted, `joined again at ${ms}`);
+      // (one body: one outline, with no hole in it)
+      if (path) assert.equal(rings(path).length, 1, `at ${ms}`);
+      // the waist never wider than the bodies on either side of it, and never grows
+      assert.ok(up <= a.r + 0.05, `a waist of ${up} between bodies of ${a.r} at ${ms}`);
+      if (apart) {
+        assert.ok(up <= waist + 0.05, `the waist grows at ${ms}`);
+        assert.ok(up < a.r * 0.85, `a neck of ${up} at ${ms}`);
+        necked++;
+        waist = up;
+      }
+    } else parted = true;
+    // what joins them keeps inside the belt about the two: it is no fatter than they are
+    for (const ring of rings(path)) for (const [x, y] of ring) assert.ok(Math.abs(y - c) <= a.r + 0.15 && x >= a.x - a.r - 0.05 && x <= b.x + b.r + 0.05, `at ${ms}`);
+  }
+  // they are still joined for a while after they no longer touch, by a neck
+  // that comes down to a fraction of them; and they do part
+  assert.ok(necked >= 3, `${necked} frames of a neck`);
+  assert.ok(waist < G.lights(2)[0].r * 0.35, `a neck of ${waist} at the last`);
+  assert.ok(parted);
+});
+
+test('however many lights there are, they are one body while they divide, and it keeps within their own reach', () => {
+  const c = G.LAMP_R;
+  for (let n = 2; n <= G.LIGHTS_MAX; n++) {
+    for (const ms of [60, 120, 180, 220]) {
+      const at = G.split(ms);
+      const bodies = bodiesAt(n, ms);
+      const path = G.joined(bodies, at);
+      // one outline goes round all of them (whatever holes it has inside it)
+      const outer = rings(path).filter((ring) => bodies.every((b) => within(ring, b.x, b.y)));
+      assert.equal(outer.length, 1, `${n} lights at ${ms}`);
+      // (it keeps a hair inside the bodies' edges, and never reaches past the furthest of them)
+      const reach = Math.max(...bodies.map((b) => Math.hypot(b.x - c, b.y - c) + b.r));
+      for (const [x, y] of outer[0]) assert.ok(Math.hypot(x - c, y - c) <= reach, `${n} lights at ${ms}`);
+    }
+  }
+});
+
+test('a light that breathes, or is smaller than the rest, is joined as it is seen', () => {
+  // (the bodies are given as they are drawn at that moment, whatever their sizes)
+  const at = G.split(200);
+  const [a, b] = bodiesAt(2, 200);
+  const small = { ...b, r: b.r * 0.64 };
+  const path = G.joined([a, small], at);
+  assert.equal(rings(path).length, 1);
+  assert.ok(inShape(path, (a.x + small.x) / 2, G.LAMP_R));
+  for (const ring of rings(path)) for (const [x] of ring) assert.ok(x <= small.x + small.r + 0.05);
+  // and one alone has nothing to be joined to
+  assert.equal(G.joined([a], at), '');
+  assert.equal(G.joined([], at), '');
+});
+
+test('the one light is changed for the lights at once, opening and shutting, so that nothing is seen of it', () => {
+  const rule = (selector) => (new RegExp(`(?:^|\\n)${selector.replace(/[.#:()]/g, '\\$&')} \\{([^}]*)\\}`).exec(css) || [])[1] || '';
+  assert.match(rule('.open:not(.lamp-off) #light-dot'), /opacity: 0;/);
+  assert.match(rule('#lights'), /opacity: 0;/);
+  assert.match(rule('.open #lights'), /opacity: 1;/);
+  for (const selector of ['.open:not(.lamp-off) #light-dot', '#lights', '.open #lights']) assert.ok(!rule(selector).includes('transition'), selector);
+  // (what joins them is drawn as they are)
+  assert.match(css, /\.light,\s*\.join \{/);
+});
+
+test('in a contrast theme the housing that has turned red keeps its red: it has no outline then, and nothing else to be seen by', () => {
+  const contrast = css.slice(css.indexOf('@media (forced-colors: active)'), css.indexOf('@media (prefers-reduced-motion: reduce)'));
+  assert.match(contrast, /\n\s*\.urgent #rest \{\s*forced-color-adjust: none;\s*\}/);
+  assert.match(css, /\.urgent #rest::after \{\s*content: none;\s*\}/);
+});
+
+test('the one light is held while the panel is open, where it is not seen, and does not breathe there', () => {
+  const held = /(?:^|\n)\.open #light-dot \{([^}]*)\}/.exec(css);
+  assert.match(held ? held[1] : '', /animation-play-state: paused;/);
+  // (after the rule that has it breathe, which would else have the last word)
+  assert.ok(held.index > css.indexOf('animation: breathe '));
+});
+
+test('the timer is the lesser gauge beside the dial, in a housing as round about it as about the lamp, and is drawn to those measurements', () => {
+  const out = G.TIMER_R + G.TIMER_W / 2; // to its outer edge
+  const dial = G.DIAL_REST_R + G.DIAL_W / 2;
+  // smaller than the dial, so much that it would go inside it, and no heavier
+  assert.ok(out < G.DIAL_REST_R - G.DIAL_W / 2);
+  assert.ok(G.TIMER_W <= G.DIAL_W);
+  // clear of the dial, and as far from the housing's far end as the lamp is from the near one
+  assert.ok(G.TIMER_OUT - out - dial >= 4);
+  assert.equal(G.REST_TIMED_W, G.TIMER_OUT + 2 * G.REST_R);
+  assert.equal(px('#rest.timed', 'width'), G.REST_TIMED_W);
+  assert.equal(G.REST_TIMED_W % 4, 0);
+  // drawn where the resting lamp is, and moved out along the housing: away from the screen's edge
+  for (const [side, prop] of [['.r', 'right'], ['.l', 'left'], ['.b', 'bottom'], ['.t', 'top']]) assert.equal(px(`${side} #timer`, prop), px(`${side} #lamp`, prop), side);
+  assert.equal(px('#timer', 'width'), 2 * G.LAMP_R);
+  assert.ok(css.includes(`.r #timer-gauge { transform: translate(-${G.TIMER_OUT}px, 0) scale(1); }`));
+  assert.ok(css.includes(`.l #timer-gauge { transform: translate(${G.TIMER_OUT}px, 0) scale(1); }`));
+  // its ring and its track, and a hand from the middle to the ring
+  for (const id of ['timer-track', 'timer-arc']) assert.ok(html.includes(`<circle id="${id}" cx="${G.LAMP_R}" cy="${G.LAMP_R}" r="${G.TIMER_R}"`), id);
+  assert.ok(html.includes(`<line id="timer-hand" x1="${G.LAMP_R}" y1="${G.LAMP_R}" x2="${G.LAMP_R}" y2="${G.LAMP_R - G.TIMER_R}"/>`));
+  // (the ring starts at twelve o'clock: a circle is drawn from three)
+  assert.ok(html.includes(`pathLength="360" transform="rotate(-90 ${G.LAMP_R} ${G.LAMP_R})"/>`));
+  assert.equal(px('#timer-hand', 'stroke-width'), G.TIMER_W);
+});
+
+test('the timer goes in behind the lamp: to where the opened lamp is, cut off at the lamp\'s own edge all the way', () => {
+  const moved = G.MARGIN + G.OPEN_INSET - G.LAMP_INSET; // how far the lamp goes in from the corner as it opens
+  // it ends at the opened lamp's middle, smaller, and so well inside the lamp
+  for (const [corner, x, y] of [['.r.b', -moved, -moved], ['.l.b', moved, -moved], ['.r.t', -moved, moved], ['.l.t', moved, moved]]) {
+    const to = new RegExp(`${corner.replace(/\./g, '\\.')}\\.open #timer-gauge \\{ transform: translate\\((-?\\d+)px, (-?\\d+)px\\) scale\\(([\\d.]+)\\); \\}`).exec(css);
+    assert.ok(to, corner);
+    assert.deepEqual([Number(to[1]), Number(to[2])], [x, y], corner);
+    assert.ok(Number(to[3]) * (G.TIMER_R + G.TIMER_W / 2) < G.DIAL_OPEN_R - G.DIAL_W / 2, corner);
+  }
+  // the edge it is cut off at is the dial's outer one, at rest and opened, where the lamp is
+  assert.equal(px('#timer-lamp', 'r'), G.DIAL_REST_R + G.DIAL_W / 2);
+  assert.equal(px('.open #timer-lamp', 'r'), G.DIAL_OPEN_R + G.DIAL_W / 2);
+  assert.ok(html.includes(`<circle id="timer-lamp" cx="${G.LAMP_R}" cy="${G.LAMP_R}" r="${G.DIAL_REST_R + G.DIAL_W / 2}" fill="#000"/>`));
+  assert.equal(px('#timer-lamp', 'cx'), G.LAMP_R);
+  assert.equal(px('#timer-lamp', 'cy'), G.LAMP_R);
+  assert.equal(px('.r.open #timer-lamp', 'cx'), G.LAMP_R - moved);
+  assert.equal(px('.l.open #timer-lamp', 'cx'), G.LAMP_R + moved);
+  assert.equal(px('.b.open #timer-lamp', 'cy'), G.LAMP_R - moved);
+  assert.equal(px('.t.open #timer-lamp', 'cy'), G.LAMP_R + moved);
+  // and it goes and grows in the time the lamp and its dial do, both ways
+  const timing = (selector, prop) => {
+    for (const m of css.matchAll(/(?:^|\n)([^\n{}@][^{}]*)\{([^}]*)\}/g)) {
+      if (!m[1].split(',').some((sel) => sel.trim() === selector)) continue;
+      const t = new RegExp(`transition:[^;]*\\b${prop} ([\\d.]+s [^,;]+)`).exec(m[2]);
+      if (t) return t[1];
+    }
+    return assert.fail(`no transition of ${prop} for ${selector}`);
+  };
+  for (const prop of ['cx', 'cy']) {
+    assert.equal(timing('#timer-lamp', prop), timing('#lamp', 'right'));
+    assert.equal(timing('.open #timer-lamp', prop), timing('#root.open #lamp', 'right'));
+  }
+  assert.equal(timing('#timer-lamp', 'r'), timing('#dial circle', 'r'));
+  assert.equal(timing('.open #timer-lamp', 'r'), timing('.open #dial circle', 'r'));
+});
+
+test('the timer\'s ring is as long as the share of the window that is still to wait', () => {
+  const HOUR = 60 * 60 * 1000;
+  const now = Date.UTC(2027, 0, 1, 12);
+  const of = (left, all = 5 * HOUR) => G.timer(now + left, now, all);
+  assert.equal(of(5 * HOUR), 360);
+  assert.equal(of(2.5 * HOUR), 180);
+  assert.equal(of(1.25 * HOUR), 90);
+  // (a week's is a week's)
+  assert.equal(of(3 * 24 * HOUR, 7 * 24 * HOUR), 153);
+  // nothing once the reset has come, or where there is no telling
+  assert.equal(of(0), 0);
+  assert.equal(of(-HOUR), 0);
+  for (const none of [0, -1, NaN, undefined, null]) assert.equal(G.timer(now + HOUR, now, none), 0, String(none));
+  assert.equal(G.timer(null, now, 5 * HOUR), 0);
+  assert.equal(G.timer(NaN, now, 5 * HOUR), 0);
+  // a reset further off than a whole window is the whole ring
+  assert.equal(of(5 * HOUR + 4 * 60 * 1000), 360);
+  // it moves in steps too small to see, so that it is not drawn again for nothing: and only ever back
+  let last = 360;
+  for (let left = 5 * HOUR; left >= 0; left -= 60 * 1000) {
+    const arc = of(left);
+    assert.equal(arc % G.TIMER_STEP, 0);
+    assert.ok(arc <= last && last - arc <= G.TIMER_STEP, String(left));
+    last = arc;
+  }
+  assert.equal(last, 0);
+  assert.ok((G.TIMER_STEP / 360) * 2 * Math.PI * G.TIMER_R * 2 < 1);
 });

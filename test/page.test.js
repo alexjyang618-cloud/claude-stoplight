@@ -61,6 +61,37 @@ test('a row keeps its place when it has been seen, until it is put to use', () =
   assert.deepEqual(order([s('older', 4, 10), s('done', 4, 70)], seen), ['older', 'done']);
 });
 
+test('opening the panel on Finished is having seen every finished turn there was, in view or not', () => {
+  const list = [session('a', { unread: true }), session('quiet'), session('b', { unread: true }), session('busy', { state: 'working' })];
+  assert.deepEqual(Page.seenOnOpening('finished', list), ['a', 'b']);
+  // opened on anything else, nothing is seen for the opening alone: each row has to have been in view
+  for (const about of ['asked', 'stopped', 'wait', 'limit', '']) assert.deepEqual(Page.seenOnOpening(about, list), [], about);
+  // (a turn that stopped on an error has not finished, and is not seen for this)
+  assert.deepEqual(Page.seenOnOpening('finished', [session('err', { failure: 'Rate limit', unread: true }), session('a', { unread: true })]), ['a']);
+  assert.deepEqual(Page.seenOnOpening('finished', []), []);
+});
+
+test('a turn the opening of the panel counted as seen is shown as it stood until the panel shuts', () => {
+  const s = (id, rank, since, unread) => ({ id, rank, since, unread, state: rank === 2 ? 'working' : 'ready' });
+  const shown = (list, seen) => Page.asOpened(list, seen).map((x) => [x.id, x.unread, x.rank]);
+  const seen = new Map([['done', { rank: 3, since: 50, opened: true }]]);
+  // main has been told, and has it as ready with nothing new: here it is still the one that finished
+  const list = [s('older', 4, 10, false), s('done', 4, 50, false)];
+  assert.deepEqual(shown(list, seen), [['older', false, 4], ['done', true, 3]]);
+  // (what main said is left as it was said)
+  assert.equal(list[1].unread, false);
+  // before main has answered it is as main has it, which is the same
+  assert.deepEqual(shown([s('done', 3, 50, true)], seen), [['done', true, 3]]);
+  // at work again, or finished anew, it is as main has it
+  assert.deepEqual(shown([s('done', 2, 80, false)], seen), [['done', false, 2]]);
+  assert.deepEqual(shown([s('done', 3, 70, true)], seen), [['done', true, 3]]);
+  assert.deepEqual(shown([s('done', 4, 70, false)], seen), [['done', false, 4]]);
+  // one that finished while the panel was open, and was seen by being in view, is no longer marked
+  assert.deepEqual(shown([s('late', 4, 60, false)], new Map([['late', { rank: 3, since: 60 }]])), [['late', false, 4]]);
+  // and with the panel shut nothing is held: every one is as main has it
+  assert.deepEqual(shown(list, new Map()), [['older', false, 4], ['done', false, 4]]);
+});
+
 // rows of a list from its top down, as high as they are said to be
 const laid = (...heights) => heights.map((height, i) => ({ top: heights.slice(0, i).reduce((a, b) => a + b, 0), height }));
 
@@ -120,4 +151,96 @@ test('that a session is in the cloud is said wherever whose it is is said, and o
 test("a cloud session's plate says that a click opens it in the browser, which is where one that asks is answered", () => {
   assert.equal(Page.cloudOpens(cloud({ wait: { kind: 'question' } })), 'Answer it on its page: a click opens it in the browser.');
   assert.equal(Page.cloudOpens(cloud()), 'A click opens it in the browser.');
+});
+
+test('a light comes from the one light\'s colour to its own by way of the colours between, and is never the brown they make mixed', () => {
+  const light = { red: [210, 48, 31], amber: [221, 146, 0], green: [42, 146, 71] };
+  const dark = { red: [238, 76, 57], amber: [240, 168, 28], green: [63, 180, 99] };
+  const strong = (c) => (Math.max(...c) - Math.min(...c)) / 255;
+  for (const set of [light, dark]) {
+    for (const from of Object.values(set)) {
+      for (const to of Object.values(set)) {
+        assert.deepEqual(Page.tint(from, to, 0), from);
+        assert.deepEqual(Page.tint(from, to, 1), to);
+        for (let k = 0; k <= 1; k += 0.05) {
+          const c = Page.tint(from, to, k);
+          assert.ok(c.every((v) => Number.isInteger(v) && v >= 0 && v <= 255), `${from} to ${to} at ${k}`);
+          // as strong a colour as the weaker of the two, all the way
+          assert.ok(strong(c) >= Math.min(strong(from), strong(to)) - 0.02, `${from} to ${to} at ${k}: ${c}`);
+        }
+      }
+    }
+    // from red to green it is amber on the way: more red and green in it than blue, and no less green than red by the middle
+    const mid = Page.tint(set.red, set.green, 0.5);
+    assert.ok(mid[0] > mid[2] && mid[1] > mid[2] && mid[1] >= mid[0] * 0.9, String(mid));
+  }
+  // (out of range is the nearer end)
+  assert.deepEqual(Page.tint(light.red, light.green, -1), light.red);
+  assert.deepEqual(Page.tint(light.red, light.green, 2), light.green);
+});
+
+test('the one light\'s colour leaves the ink it has on a red housing straight for its own', () => {
+  assert.deepEqual(Page.mix([255, 255, 255], [210, 48, 31], 0), [255, 255, 255]);
+  assert.deepEqual(Page.mix([255, 255, 255], [210, 48, 31], 1), [210, 48, 31]);
+  assert.deepEqual(Page.mix([255, 255, 255], [210, 48, 31], 0.5), [233, 152, 143]);
+  assert.deepEqual(Page.mix([26, 5, 2], [238, 76, 57], 2), [238, 76, 57]);
+  // and a colour with no hue in it has no way round to go: it is mixed straight too
+  assert.deepEqual(Page.tint([255, 255, 255], [42, 146, 71], 0.5), Page.mix([255, 255, 255], [42, 146, 71], 0.5));
+});
+
+test('what is said beside the resting lamp is the first of: a wait for the user, a stop, turns finished, and then a limit at red', () => {
+  const HOUR = 60 * 60 * 1000;
+  const spent = { percent: 100, resetsAt: 1e12 + HOUR };
+  assert.equal(Page.restAbout('permission', 2, spent), 'asked');
+  assert.equal(Page.restAbout('failed', 2, spent), 'stopped');
+  assert.equal(Page.restAbout('ready', 2, spent), 'finished');
+  assert.equal(Page.restAbout('working', 0, spent), 'wait');
+  assert.equal(Page.restAbout('off', 0, spent), 'wait');
+  // a limit that is used up and does not say when it resets is not a wait for anything; nor is one only nearly full
+  assert.equal(Page.restAbout('off', 0, { percent: 100, resetsAt: null }), 'limit');
+  assert.equal(Page.restAbout('off', 0, { percent: 97, resetsAt: 1e12 + HOUR }), 'limit');
+  assert.equal(Page.restAbout('ready', 0, null), '');
+});
+
+test('only the wait for a reset gives way to the timer, and only once its line has been looked at', () => {
+  const MIN = 60 * 1000;
+  const at = Date.UTC(2027, 0, 1, 17);
+  const lim = { percent: 100, resetsAt: at, span: 300 * MIN };
+  // said in full first
+  assert.equal(Page.timed('wait', lim, undefined), false);
+  // looked at, in this window (its reset time may be said a little differently from one reading to the next)
+  assert.equal(Page.timed('wait', lim, at), true);
+  assert.equal(Page.timed('wait', lim, at - 2 * MIN), true);
+  // whatever else is said is said as it was, looked at or not
+  for (const about of ['asked', 'stopped', 'finished', 'limit', '']) assert.equal(Page.timed(about, lim, at), false, about);
+});
+
+test('whether a line has been looked at can be asked apart from whether it has a timer', () => {
+  const at = Date.UTC(2027, 0, 1, 17);
+  const lim = { percent: 100, resetsAt: at, span: 0 };
+  assert.equal(Page.lookedAt(lim, undefined), false);
+  assert.equal(Page.lookedAt(lim, at - 2 * 60 * 1000), true);
+  assert.equal(Page.lookedAt(lim, at - 60 * 60 * 1000), false);
+  assert.equal(Page.lookedAt(Object.assign({ looked: true }, lim), undefined), true);
+  // with no reset there is no window it can have been looked at in
+  assert.equal(Page.lookedAt({ percent: 100, resetsAt: null, span: 0 }, undefined), false);
+});
+
+test('the next window of the same limit says its line in full again', () => {
+  const HOUR = 60 * 60 * 1000;
+  const at = Date.UTC(2027, 0, 1, 17);
+  const next = { percent: 100, resetsAt: at + 5 * HOUR, span: 5 * HOUR };
+  assert.equal(Page.timed('wait', next, at), false);
+  assert.equal(Page.timed('wait', next, at + 5 * HOUR), true);
+});
+
+test('that main says the line was looked at is enough, as it is after a restart', () => {
+  const lim = { percent: 100, resetsAt: Date.UTC(2027, 0, 1, 17), span: 5 * 60 * 60 * 1000, looked: true };
+  assert.equal(Page.timed('wait', lim, undefined), true);
+  assert.equal(Page.timed('limit', lim, undefined), false);
+});
+
+test('a limit whose window has no known length keeps its line, there being no share of it to draw', () => {
+  const at = Date.UTC(2027, 0, 1, 17);
+  assert.equal(Page.timed('wait', { percent: 100, resetsAt: at, span: 0, looked: true }, at), false);
 });

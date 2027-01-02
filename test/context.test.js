@@ -27,6 +27,9 @@ test("OpenAI's models by the names people call them", () => {
     ['gpt-5.1-codex-max', 'GPT-5.1 Codex Max'],
     ['gpt-5', 'GPT-5'],
     ['gpt-5-2026-08-07', 'GPT-5'],
+    ['gpt-5-codex-20260807', 'GPT-5 Codex'],
+    [' some-other-model ', 'some-other-model'],
+    ['y'.repeat(50), 'y'.repeat(32)],
     ['gpt-4o-mini', 'GPT-4o Mini'],
     ['codex-mini-latest', 'Codex Mini'],
     ['o4-mini', 'o4-mini'],
@@ -49,6 +52,57 @@ test('the last reply of a transcript says how much was sent for it', () => {
   ].join('\n');
   assert.deepEqual(C.fromTranscript(tail), { tokens: 140604, model: 'Opus 5.6' });
   assert.equal(C.fromTranscript('nothing here\n'), null);
+});
+
+// an open file of this text, which notes how much is asked of it
+function opened(text, mtimeMs = 1000) {
+  const bytes = Buffer.from(text);
+  const f = {
+    asked: [],
+    stat: async () => ({ size: bytes.length, mtimeMs }),
+    read: async (into, at, length, from) => {
+      f.asked.push(length);
+      return { bytesRead: bytes.copy(into, at, from, from + length) };
+    },
+  };
+  return f;
+}
+
+test('only the end of a transcript is read, and more of it where one enormous result fills that', async () => {
+  const KB = 1024;
+  const long = `${JSON.stringify({ type: 'user', message: { content: 'x'.repeat(300 * KB) } })}\n`;
+  const near = opened(`${long}${long}${reply({ input_tokens: 7 })}\n`);
+  assert.deepEqual((await C.lastReply(near)).found, { tokens: 7, model: 'Opus 5.6' });
+  assert.deepEqual(near.asked, [256 * KB]);
+  const behind = opened(`${long.repeat(3)}${reply({ input_tokens: 7 })}\n${long}`);
+  assert.equal((await C.lastReply(behind)).found.tokens, 7);
+  assert.deepEqual(behind.asked, [256 * KB, 1024 * KB]);
+  // and no further back than 4 MB
+  const far = opened(`${reply({ input_tokens: 7 })}\n${long.repeat(20)}`);
+  assert.equal((await C.lastReply(far)).found, null);
+  assert.deepEqual(far.asked, [256 * KB, 1024 * KB, 4096 * KB]);
+  // a short one is read once, whole
+  const short = opened('nothing here\n');
+  assert.equal((await C.lastReply(short)).found, null);
+  assert.deepEqual(short.asked, [13]);
+});
+
+test('a transcript that is as it was when last read is not read again', async () => {
+  const text = `${reply({ input_tokens: 7 })}\n`;
+  const last = await C.lastReply(opened(text));
+  const same = opened(text);
+  assert.equal(await C.lastReply(same, last), last);
+  assert.deepEqual(same.asked, []);
+  // added to, or written anew to the same length
+  const more = await C.lastReply(opened(`${text}${reply({ input_tokens: 9 })}\n`), last);
+  assert.equal(more.found.tokens, 9);
+  const anew = await C.lastReply(opened(`${reply({ input_tokens: 8 })}\n`, 2000), last);
+  assert.equal(anew.found.tokens, 8);
+  // nothing found is an answer too, and the dearest to come by
+  const none = await C.lastReply(opened('nothing here\n'));
+  const still = opened('nothing here\n');
+  assert.equal((await C.lastReply(still, none)).found, null);
+  assert.deepEqual(still.asked, []);
 });
 
 test('after a compaction it is not known until the next reply', () => {
@@ -81,6 +135,11 @@ test("what the status line says stands over the transcript only for as long as i
   // with no figure (before a first reply, or after compacting) it names the model and no more
   assert.deepEqual(C.withStatusLine(said, { percent: null, model: 'Fable' }), { model: 'Fable', percent: 41, tokens: null, size: 200000, exact: false });
   assert.deepEqual(C.withStatusLine(null, { percent: null, model: null }), { model: null, percent: null, tokens: null, size: null, exact: false });
+  // said again, it is no news: what there was is given back, and not a copy of it
+  assert.equal(C.withStatusLine(said, { percent: 41, model: 'Opus' }), said);
+  assert.equal(C.withStatusLine(said, { percent: 41, model: null }), said);
+  assert.notEqual(C.withStatusLine(said, { percent: 42, model: 'Opus' }), said);
+  assert.equal(C.withStatusLine(read, { percent: 20, model: null }).exact, true); // (the same figure, and now to be gone by)
   // and when nothing will say it again, the transcript's are read from then on
   assert.deepEqual(C.unpinned(said), Object.assign({}, said, { exact: false }));
   assert.equal(C.unpinned(read), read);

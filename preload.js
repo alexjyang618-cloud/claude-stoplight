@@ -18,8 +18,12 @@ contextBridge.exposeInMainWorld('telltale', {
   onToggle: on('toggle'),
   // what the widget is right now: { open, pinned, usage, rects }
   live: (region) => ipcRenderer.send('widget:live', region),
-  // finished turns that have been in view for a moment
-  seen: (ids) => ipcRenderer.send('widget:seen', ids),
+  // finished turns that have been in view for a moment, or (`opened`) that the
+  // panel was opened on
+  seen: (ids, opened) => ipcRenderer.send('widget:seen', ids, opened === true),
+  // the line that says for how long a limit is used up has been looked at:
+  // { agent, key, resetsAt }
+  looked: (limit) => ipcRenderer.send('widget:looked', limit),
   focusSession: (id) => ipcRenderer.send('widget:focus-session', id),
   // a right-click on a session
   sessionMenu: (id) => ipcRenderer.send('widget:session-menu', id),

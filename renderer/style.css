@@ -61,6 +61,7 @@ td {
 #panel,
 #plate,
 #rest,
+#timer,
 #lamp {
   position: absolute;
 }
@@ -171,9 +172,6 @@ td {
   display: flex;
   align-items: baseline;
   gap: 8px;
-}
-.dot.sq {
-  border-radius: 1.5px;
 }
 .pname {
   flex: none;
@@ -637,6 +635,10 @@ td {
 .t #rest { top: 16px; }
 .r #rest.said { padding: 0 42px 0 15px; }
 .l #rest.said { padding: 0 15px 0 42px; }
+/* (with the timer in it and no word: as wide as the two of them) */
+#rest.timed {
+  width: 64px;
+}
 /* (once it has faded it is not there at all: what is only unseen is still
    dragged by, and with a word in it the housing reaches over the buttons of a
    session that is asking) */
@@ -664,8 +666,96 @@ td {
 
 /* quiet mode: fade when idle */
 .dim:not(.open) #rest,
+.dim:not(.open) #timer,
 .dim:not(.open) #lamp {
   opacity: 0.5;
+}
+
+/* ----------------------------------------------------------------- the timer */
+
+/* That a limit is used up is said in full beside the lamp until it has been
+   looked at. After that the wait for its reset, which may be days, is a timer
+   in the housing and no line: a ring from twelve o'clock, as long as the share
+   of the limit's window that is still to wait, and a hand to its end (app.js
+   sets how long, in degrees). It is a gauge like the dial, drawn the same way
+   over a track, and plainly the lesser of the two.
+
+   It is drawn where the resting lamp is, and moved out along the housing from
+   there. When the panel opens it slides back in behind the lamp, growing
+   smaller as it goes, as a lesser gauge is put away behind the main one; and
+   comes out again when the panel shuts. */
+#timer {
+  /* What the ring and its hand are drawn in: amber, as the dial's arc is for a
+     limit that is not there yet. The dial beside it says that the limit is
+     used up, in red; this says how long is left to wait, which is no alarm,
+     and the two are told apart at a glance. (var(--red) here would have it
+     as red as the dial, and var(--ink) in ink.) */
+  --timer: var(--amber-fill);
+  width: 40px;
+  height: 40px;
+  overflow: visible;
+  pointer-events: none;
+}
+.r #timer { right: 14px; }
+.l #timer { left: 14px; }
+.b #timer { bottom: 14px; }
+.t #timer { top: 14px; }
+#timer-track,
+#timer-arc,
+#timer-hand {
+  fill: none;
+  stroke-width: 2px;
+}
+#timer-track {
+  stroke: var(--track);
+}
+#timer-arc,
+#timer-hand {
+  stroke: var(--timer);
+}
+#timer-hand {
+  stroke-linecap: round;
+}
+#timer-gauge {
+  transform-box: view-box;
+  transform-origin: 20px 20px;
+  transition: transform 0.17s var(--ease);
+}
+.r #timer-gauge { transform: translate(-28px, 0) scale(1); }
+.l #timer-gauge { transform: translate(28px, 0) scale(1); }
+/* (To where the opened lamp's middle is, at very nearly an even pace, and
+   not on the lamp's own curve: that one starts slowly, and the dial grows out
+   to meet the timer, so on it the timer stood still for a twentieth of a
+   second and was under the lamp's edge a tenth after that, gone before it was
+   seen to go. Like this it is moving from the first frame and is seen to for
+   a fifth of a second. Its last stretch is out of sight behind the lamp.) */
+.open #timer-gauge {
+  transition: transform 0.46s cubic-bezier(0.3, 0.2, 0.7, 0.8);
+}
+.r.b.open #timer-gauge { transform: translate(-4px, -4px) scale(0.7); }
+.l.b.open #timer-gauge { transform: translate(4px, -4px) scale(0.7); }
+.r.t.open #timer-gauge { transform: translate(-4px, 4px) scale(0.7); }
+.l.t.open #timer-gauge { transform: translate(4px, 4px) scale(0.7); }
+/* The lamp's own edge, which the timer is cut off at: it goes where the lamp
+   goes and grows as the dial does, in the same time (see the lamp, below). */
+#timer-lamp {
+  cx: 20px;
+  cy: 20px;
+  r: 14.5px;
+  transition: cx 0.17s var(--ease), cy 0.17s var(--ease), r 0.17s var(--ease);
+}
+.open #timer-lamp {
+  r: 20px;
+  transition: cx 0.38s var(--iris), cy 0.38s var(--iris), r 0.38s var(--iris);
+}
+.r.open #timer-lamp { cx: 16px; }
+.l.open #timer-lamp { cx: 24px; }
+.b.open #timer-lamp { cy: 16px; }
+.t.open #timer-lamp { cy: 24px; }
+/* (and once it is behind the lamp it is not drawn at all) */
+.open #timer {
+  visibility: hidden;
+  transition: visibility 0s linear 0.46s;
 }
 
 /* ------------------------------------------------------------------ the lamp */
@@ -772,6 +862,13 @@ td {
   0%, 100% { transform: scale(1); }
   50% { transform: scale(var(--low, 0.636)); }
 }
+/* (Opened, the one light is not seen: it is held as it was, and only the
+   lights that are seen breathe. Held and not stopped, so that the lights it
+   divides into begin as large as it was at that moment; and shut, it goes on
+   in step with them: app.js, breatheTogether.) */
+.open #light-dot {
+  animation-play-state: paused;
+}
 /* waited on for five minutes, the housing is red: the dial is not drawn on
    it, and the light is the housing's own ink */
 .urgent:not(.open) #dial { opacity: 0; }
@@ -780,21 +877,23 @@ td {
 
 /* Opened, the one light gives way to a light for each session, in its colour,
    round for Claude's and square for Codex's (app.js places them; geometry.js
-   says where). One session alone has the same light in the same place, so the
-   one goes only when the others are up, and is back before they have gone. */
+   says where). It divides into them, as a cell does: app.js draws that, frame
+   by frame, and at its first frame the lights are all where the one is, as
+   large and in its colour. So the one is changed for the others at once, with
+   nothing to be seen of it, and one session alone has the same light in the
+   same place. Shut, the others are changed for the one as suddenly: never
+   both. */
 .open:not(.lamp-off) #light-dot {
   opacity: 0;
-  transition: opacity 0.06s linear 0.3s, fill 0.15s linear;
 }
 #lights {
   opacity: 0;
-  transition: opacity 0.06s linear;
 }
 .open #lights {
   opacity: 1;
-  transition: opacity 0.12s linear 0.18s;
 }
-.light {
+.light,
+.join {
   color: var(--green);
   fill: currentColor;
 }
@@ -1103,9 +1202,20 @@ td {
   .bars span,
   #thumb,
   .light,
+  .join,
   #light-dot,
   #light-ping,
-  #dial circle {
+  #dial circle,
+  #timer circle,
+  #timer line,
+  #timer rect {
+    forced-color-adjust: none;
+  }
+  /* (And the housing that has turned red: it has no outline then, and its
+     light is in its own ink, so with the theme's ground in place of the red
+     there was nothing of it but its words. It keeps its red, and the ink
+     that is written on that.) */
+  .urgent #rest {
     forced-color-adjust: none;
   }
   .prov.hot,
@@ -1132,12 +1242,14 @@ td {
   #panel,
   #root.open #panel,
   #rest,
-  #lights,
   #word,
   #lamp,
   #light-dot,
   #dial,
-  #dial circle {
+  #dial circle,
+  #timer,
+  #timer-gauge,
+  #timer-lamp {
     transition: none !important;
   }
   .lamp-working #light-dot,

@@ -194,6 +194,64 @@ test('turned off while a request is out, nothing of its answer is kept', async (
   assert.deepEqual(slow.told, [{ ids: [], news: false }]);
 });
 
+test('turned off and on again while a request is out, its answer is still nobody\'s, and the list is asked for afresh once the minute is up', async (t) => {
+  let release;
+  const held = new Promise((resolve) => (release = resolve));
+  const h = harness();
+  const inner = h.fetch;
+  h.watch.stop();
+  let wait = true;
+  const slow = harness({ fetch: async (...args) => (wait && (await held), inner(...args)) });
+  t.after(() => slow.watch.stop());
+  h.answer.body = { data: [{ id: 'a' }] };
+  const going = slow.watch.start();
+  await new Promise((resolve) => setImmediate(resolve));
+  slow.watch.stop();
+  slow.watch.forget();
+  const again = slow.watch.start();
+  release();
+  await Promise.all([going, again]);
+  assert.equal(h.calls.length, 1);
+  assert.equal(slow.watch.state().rows.length, 0);
+  assert.equal(slow.watch.state().lastOkAt, 0);
+  assert.equal(slow.saves.at(-1).rows.length, 0);
+  assert.deepEqual(slow.told, [{ ids: [], news: false }, { ids: [], news: false }]);
+  // the time between two requests stands, and then it is asked for what it is to show
+  assert.equal(slow.watch.due(), START + cloud.FLOOR_MS);
+  wait = false;
+  slow.t += cloud.FLOOR_MS;
+  await slow.watch.look('timer');
+  assert.equal(h.calls.length, 2);
+  assert.deepEqual(slow.told.at(-1), { ids: ['a:working'], news: false });
+});
+
+test('a refusal is waited out though it came for a request nobody wanted any more', async (t) => {
+  for (const back of [false, true]) {
+    let release;
+    const held = new Promise((resolve) => (release = resolve));
+    const h = harness();
+    const inner = h.fetch;
+    h.watch.stop();
+    const slow = harness({ fetch: async (...args) => (await held, inner(...args)) });
+    t.after(() => slow.watch.stop());
+    h.answer = { status: 429, headers: { 'retry-after': '1800' }, body: 'slow down' };
+    const going = slow.watch.start();
+    await new Promise((resolve) => setImmediate(resolve));
+    slow.watch.stop();
+    slow.watch.forget();
+    if (back) slow.watch.start();
+    release();
+    await going;
+    assert.equal(slow.watch.state().retryAt, START + 30 * MIN);
+    assert.equal(slow.saves.at(-1).retryAt, START + 30 * MIN);
+    // and turned on again, nothing is asked before the wait is over
+    if (!back) await slow.watch.start();
+    slow.t += 29 * MIN;
+    await slow.watch.look('open');
+    assert.equal(h.calls.length, 1);
+  }
+});
+
 test('turned off and on again, the list is asked for afresh once the minute is up', async (t) => {
   const h = harness();
   t.after(() => h.watch.stop());
@@ -278,6 +336,132 @@ test('when the service cannot be asked, a session last seen at work is no longer
   h.t += 61 * MIN;
   await h.watch.look('timer');
   assert.deepEqual(h.told.at(-1), { ids: ['a:idle'], news: false });
+});
+
+test('when every request fails, a session last seen at work is no longer said to be, and in the end is not shown', async (t) => {
+  const h = harness();
+  t.after(() => h.watch.stop());
+  h.answer.body = { data: [{ id: 'a' }] };
+  await h.watch.start();
+  h.answer = { throws: Object.assign(new Error('fetch failed'), { cause: { code: 'ENOTFOUND' } }) };
+  // (each look comes when the wait is over, so each one asks, and fails)
+  for (let i = 0; i < 4; i++) {
+    h.t = Math.max(h.watch.state().retryAt, h.t + 3 * MIN);
+    await h.watch.look('timer');
+  }
+  assert.equal(h.calls.length, 5);
+  assert.ok(h.t - START < cloud.STALE_MS);
+  assert.deepEqual(h.told.at(-1), { ids: ['a:working'], news: false });
+  h.t = START + cloud.STALE_MS + MIN;
+  await h.watch.look('timer');
+  assert.equal(h.calls.length, 6);
+  assert.deepEqual(h.told.at(-1), { ids: ['a:idle'], news: false });
+  h.t = START + cloud.KEEP_MS + MIN;
+  await h.watch.look('timer');
+  assert.equal(h.calls.length, 7);
+  assert.deepEqual(h.told.at(-1), { ids: [], news: false });
+});
+
+test('a request that could not be put on record leaves the rows to grow old all the same', async (t) => {
+  let writes = true;
+  const h = harness({ save: () => writes });
+  t.after(() => h.watch.stop());
+  h.answer.body = { data: [{ id: 'a' }] };
+  await h.watch.start();
+  writes = false;
+  h.t = START + cloud.STALE_MS + MIN;
+  await h.watch.look('timer');
+  assert.equal(h.calls.length, 1);
+  assert.deepEqual(h.told.at(-1), { ids: ['a:idle'], news: false });
+});
+
+test('signed in as another, the sessions held are no longer shown, and the list is asked for no sooner', async (t) => {
+  const h = harness();
+  t.after(() => h.watch.stop());
+  h.creds = { token: 'tok-one', expired: false, who: 'account-a' };
+  h.answer.body = { data: [{ id: 'a', state: 'waiting' }] };
+  await h.watch.start();
+  // the same account with its sign-in renewed keeps its rows
+  h.t += MIN;
+  h.creds = { token: 'tok-two', expired: false, who: 'account-a' };
+  await h.watch.look('timer');
+  assert.deepEqual(h.told.at(-1).ids, ['a:waiting']);
+  h.t += 2 * MIN;
+  h.creds = { token: 'tok-three', expired: false, who: 'account-b' };
+  h.answer.body = { data: [{ id: 'b' }] };
+  await h.watch.look('timer');
+  assert.equal(h.calls.length, 1);
+  assert.deepEqual(h.told.at(-1), { ids: [], news: false });
+  assert.equal(h.saves.at(-1).rows.length, 0);
+  assert.equal(h.watch.due(), START + cloud.IDLE_MS);
+  // asked as it would have been anyway (the panel is opened, and the answer is old), the other's are shown, as how things stand
+  await h.watch.look('open');
+  assert.equal(h.calls.length, 2);
+  assert.deepEqual(h.told.at(-1), { ids: ['b:working'], news: false });
+});
+
+test('started again just after signing in as another, what the next answer lists is how things stand, and no news', async (t) => {
+  const first = harness();
+  first.creds = { token: 'tok-one', expired: false, who: 'account-a' };
+  first.answer.body = { data: [{ id: 'a', state: 'waiting' }] };
+  await first.watch.start();
+  first.watch.stop();
+  const again = harness({ saved: first.saves.at(-1) });
+  t.after(() => again.watch.stop());
+  again.t = first.t + 2 * MIN;
+  again.creds = { token: 'tok-two', expired: false, who: 'account-b' };
+  again.answer.body = { data: [{ id: 'b', state: 'waiting' }] };
+  await again.watch.start();
+  // the list is not old, so it is not asked for yet
+  assert.equal(again.calls.length, 0);
+  assert.deepEqual(again.told.at(-1), { ids: [], news: false });
+  // nor is it news where the widget was started once more before that answer
+  again.watch.stop();
+  const once = harness({ saved: again.saves.at(-1) });
+  t.after(() => once.watch.stop());
+  once.t = again.t + MIN / 2;
+  once.creds = again.creds;
+  once.answer = again.answer;
+  await once.watch.start();
+  assert.equal(once.calls.length, 0);
+  for (const h of [again, once]) {
+    if (h === again) await h.watch.start();
+    h.t = first.t + 3 * MIN;
+    await h.watch.look('open');
+    assert.equal(h.calls.length, 1);
+    assert.deepEqual(h.told.at(-1), { ids: ['b:waiting'], news: false });
+  }
+  // from then on what changes is
+  once.t += 3 * MIN;
+  once.answer = { status: 200, body: { data: [{ id: 'b', state: 'finished' }] } };
+  await once.watch.look('open');
+  assert.deepEqual(once.told.at(-1), { ids: ['b:finished'], news: true });
+});
+
+test('a finished turn looked at on the widget is written down at once, and is not new again at the next start', async (t) => {
+  const h = harness({ on: { rows: (list) => h.told.push(list.map((r) => `${r.id}:${r.unread ? 'new' : 'looked at'}`)) } });
+  h.answer.body = { data: [{ id: 'a', state: 'finished', unread: true }, { id: 'b', state: 'finished', unread: true }] };
+  await h.watch.start();
+  assert.deepEqual(h.told.at(-1), ['a:new', 'b:new']);
+  const written = h.saves.length;
+  h.watch.seen(['a', 'nobody']);
+  assert.equal(h.saves.length, written + 1);
+  assert.deepEqual(h.saves.at(-1).seen, [['a', START - MIN]]);
+  // (nothing new to write, nothing written)
+  h.watch.seen(['a']);
+  assert.equal(h.saves.length, written + 1);
+  h.watch.stop();
+  // started again from what was saved, with the service saying what it said
+  const next = harness({ saved: h.saves.at(-1), now: () => START + 10 * MIN, on: { rows: (list) => next.told.push(list.map((r) => `${r.id}:${r.unread ? 'new' : 'looked at'}`)) } });
+  t.after(() => next.watch.stop());
+  next.answer.body = { data: [{ id: 'a', state: 'finished', unread: true, at: START - MIN }, { id: 'b', state: 'finished', unread: true, at: START - MIN }] };
+  await next.watch.start();
+  assert.equal(next.calls.length, 1);
+  assert.deepEqual(next.told, [['a:looked at', 'b:new'], ['a:looked at', 'b:new']]);
+  // no longer followed, nothing of it is kept for a later day
+  next.watch.stop();
+  next.watch.forget();
+  assert.deepEqual(next.saves.at(-1).seen, []);
 });
 
 test('stopped, it asks nothing more; and what is saved is what it starts from', async (t) => {

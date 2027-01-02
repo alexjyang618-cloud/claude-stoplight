@@ -26,6 +26,109 @@ const blocked = (at, extra) => {
 const found = (rec, now) => Object.assign(sessions.blank(now), registry.discover(rec, now));
 const state = (s) => [s.state, s.since];
 
+// one of Claude Code's files, as it is read
+const FILETIME = String((BigInt(T0) + 11644473600000n) * 10000n); // T0, as Windows counts
+const file = (extra) => Object.assign({ pid: 29424, sessionId: 'b00822a4-0000-4000-8000-000000000000', cwd: 'C:\\work', startedAt: T0, procStart: FILETIME }, extra);
+
+test("one of Claude Code's files is made into a record, and what is missing from it is null", () => {
+  assert.deepEqual(registry.record(file(), 'win32'), {
+    id: 'b00822a4-0000-4000-8000-000000000000',
+    pid: 29424,
+    cwd: 'C:\\work',
+    startedAt: T0,
+    pstart: T0,
+    status: null,
+    statusAt: null,
+    entrypoint: null,
+    waitingFor: null,
+    name: null,
+    nameSource: null,
+  });
+  const full = registry.record(file({ status: 'waiting', statusUpdatedAt: T0 + SEC, waitingFor: 'approve Bash', entrypoint: 'cli', name: '  api-e7 ', nameSource: 'derived' }), 'win32');
+  assert.deepEqual([full.status, full.statusAt, full.waitingFor, full.entrypoint, full.name, full.nameSource], ['waiting', T0 + SEC, 'approve Bash', 'cli', 'api-e7', 'derived']);
+  // what is of the wrong kind is as good as not there
+  const odd = registry.record(file({ cwd: '', startedAt: '9', status: 7, statusUpdatedAt: 'now', entrypoint: {}, waitingFor: [], name: '   ', nameSource: 3 }), 'win32');
+  assert.deepEqual([odd.cwd, odd.startedAt, odd.status, odd.statusAt, odd.entrypoint, odd.waitingFor, odd.name, odd.nameSource], [null, null, null, null, null, null, null, null]);
+});
+
+test('a file that names no session, or no process, is no record', () => {
+  for (const j of [null, undefined, 7, 'text', [], {}, file({ sessionId: 42 }), file({ sessionId: undefined }), file({ pid: '29424' }), file({ pid: 1.5 }), file({ pid: 0 }), file({ pid: -4 })]) {
+    assert.equal(registry.record(j, 'win32'), null, JSON.stringify(j));
+  }
+});
+
+test('when its process began is read only where Windows wrote it, and only when it is a time', () => {
+  assert.equal(registry.filetimeToMs(FILETIME), T0);
+  assert.equal(registry.filetimeToMs(BigInt(FILETIME)), T0);
+  for (const v of [undefined, null, '', 'soon', '0', '-5', '1.5', {}]) assert.equal(registry.filetimeToMs(v), null, String(v));
+  // (another clock elsewhere)
+  for (const platform of ['darwin', 'linux']) assert.equal(registry.record(file(), platform).pstart, null);
+  assert.equal(registry.record(file({ procStart: 'soon' }), 'win32').pstart, null);
+});
+
+test('of two records of one session the one started last is the session\'s, and each process has its own', () => {
+  const rec = (extra) => registry.record(file(extra), 'win32');
+  const old = rec({ pid: 100, startedAt: T0 - MIN });
+  const now = rec({ pid: 200, startedAt: T0 });
+  const other = rec({ pid: 300, sessionId: 'c1' });
+  // a process that ended without tidying up left the older one behind, whichever is read first
+  for (const list of [[old, now, other], [now, old, other]]) {
+    const reg = registry.index(list);
+    assert.deepEqual([reg.byId.get(old.id), reg.byId.get('c1'), reg.byId.size], [now, other, 2]);
+    assert.deepEqual([reg.byPid.get(100), reg.byPid.get(200), reg.byPid.get(300), reg.byPid.size], [old, now, other, 3]);
+  }
+  // started at the same moment, or at none that is known: the one read last
+  const twin = rec({ pid: 201, startedAt: T0 });
+  assert.equal(registry.index([now, twin]).byId.get(now.id), twin);
+  assert.equal(registry.index([twin, now]).byId.get(now.id), now);
+  const undated = rec({ pid: 202, startedAt: null });
+  assert.equal(registry.index([undated, rec({ pid: 203, startedAt: undefined })]).byId.get(now.id).pid, 203);
+  assert.equal(registry.index([now, undated]).byId.get(now.id), now);
+  // one process id in two files (it cannot be, but a file can say anything): the one read last
+  const again = rec({ pid: 100, sessionId: 'c2' });
+  assert.equal(registry.index([old, again]).byPid.get(100), again);
+  assert.deepEqual([registry.index([]).byId.size, registry.index([]).byPid.size], [0, 0]);
+});
+
+test('a process begun before the clock was put forward is not taken for one from before the computer started', () => {
+  const HOUR = 60 * MIN;
+  // up for two hours, with a session begun ten minutes ago
+  const boot = registry.bootedAt(T0, 2 * HOUR, null);
+  const pstart = T0 - 10 * MIN;
+  assert.deepEqual([boot, registry.beforeBoot(pstart, boot)], [T0 - 2 * HOUR, false]);
+  // the next sync, twenty seconds on: as it was
+  assert.equal(registry.bootedAt(T0 + 20 * SEC, 2 * HOUR + 20 * SEC, boot), boot);
+  // the clock is put forward three hours: the session began when it began
+  const later = registry.bootedAt(T0 + 3 * HOUR + 40 * SEC, 2 * HOUR + 40 * SEC, boot);
+  assert.deepEqual([later, registry.beforeBoot(pstart, later)], [boot, false]);
+  // put back, the start is as early as that makes it, and nothing running began before it
+  const back = registry.bootedAt(T0 - HOUR + MIN, 2 * HOUR + MIN, later);
+  assert.deepEqual([back, registry.beforeBoot(pstart, back)], [T0 - 3 * HOUR, false]);
+  // a process id kept from before a restart is still told by when it began
+  assert.equal(registry.beforeBoot(T0 - 5 * HOUR, boot), true);
+  assert.equal(registry.beforeBoot(boot - 2 * SEC, boot), false); // (the two clocks are not read at one instant)
+  assert.equal(registry.beforeBoot(null, boot), false);
+});
+
+test('a list of the programs running says nothing of a process begun after it was made', () => {
+  const HOUR = 60 * MIN;
+  // Listed hours ago (only Codex has been in use since), when the process id
+  // a Claude session has just been started under was another program's.
+  const listedAt = T0 - 5 * HOUR;
+  assert.equal(registry.onList(T0 - 2 * SEC, listedAt, T0), false);
+  // one that was running when the list was made is what the list says it is
+  assert.equal(registry.onList(T0 - 6 * HOUR, listedAt, T0), true);
+  // and so is every one, once the list has been made again
+  assert.equal(registry.onList(T0 - 2 * SEC, T0, T0 + SEC), true);
+  // (begun in the instant the list was being made, it may not be on it)
+  assert.equal(registry.onList(T0, T0, T0 + SEC), false);
+  // Where it is not known when the process began, the list is gone by, as it
+  // always was; and so where it began later than the clock, which has been put
+  // back since: no list would be gone by until the clock had caught up.
+  assert.equal(registry.onList(null, listedAt, T0), true);
+  assert.equal(registry.onList(T0 + HOUR, listedAt, T0), true);
+});
+
 test('a record with no status is discovered as ready, with no turn running', () => {
   const s = found(record(), T0);
   assert.deepEqual([...state(s), s.turnStart, s.lastEvent], ['ready', T0 - 10 * MIN, null, T0]); // since it started

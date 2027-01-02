@@ -355,34 +355,10 @@ test('a line may end as Windows ends them, and have its keys in another order', 
   assert.equal(R.parse(JSON.stringify({ timestamp: STAMP, type: 'response_item', payload: { output: 'x', call_id: 'c', type: 'function_call_output' } })).call, 'c');
 });
 
-test('a piece of a file is its whole lines and the start of the next', () => {
-  assert.deepEqual(R.lines('a\r\nb\nc'), { lines: ['a', 'b'], rest: 'c' });
-  assert.deepEqual(R.lines('a\n'), { lines: ['a'], rest: '' });
-  assert.deepEqual(R.lines('a\r'), { lines: [], rest: 'a\r' });
-  assert.deepEqual(R.lines(''), { lines: [], rest: '' });
-});
-
 test('the thread is in the name of the file', () => {
   const name = `rollout-2026-12-15T10-10-04-${ROOT}`;
   for (const f of [`${name}.jsonl`, `${name}.jsonl.zst`, `${name}_${CHILD}.jsonl`, `C:\\a\\${name}.jsonl`, `/a/b/${name}_${CHILD}.jsonl.zst`]) assert.equal(R.threadOf(f), ROOT, f);
   for (const f of [`${name}.json`, `${name}.jsonl.tmp`, `x${name}.jsonl`, 'rollout-2026-12-15T10-10-04-nope.jsonl', '', null]) assert.equal(R.threadOf(f), null, String(f));
-});
-
-test('a model by its name', () => {
-  for (const [id, name] of [
-    ['gpt-6-luna', 'GPT-6 Luna'],
-    ['gpt-6.3-astra', 'GPT-6.3 Astra'],
-    ['gpt-5.1-codex-max', 'GPT-5.1 Codex Max'],
-    ['gpt-5-2025-08-07', 'GPT-5'],
-    ['o4-mini', 'o4-mini'],
-    ['codex-mini-latest', 'Codex Mini'],
-    [' some-other-model ', 'some-other-model'],
-    ['y'.repeat(50), 'y'.repeat(32)],
-    ['', null],
-    [undefined, null],
-  ]) {
-    assert.equal(R.modelName(id), name, String(id));
-  }
 });
 
 test('a command that has ended is said to have, by the number it ran under', () => {

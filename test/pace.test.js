@@ -170,6 +170,41 @@ test('what is said aloud is the most pressing limit at red, whether or not it bi
   assert.equal(Pace.reddest(null), null);
 });
 
+test('of limits that are used up, one whose line has not been looked at is said before one that is only a timer', () => {
+  const up = (provider, name, leftMs, extra) => Object.assign({ provider, name, percent: 100, pace: null, resetsAt: leftMs && NOW + leftMs }, extra);
+  const week = up('claude', 'week', 4 * DAY, { looked: true });
+  const five = up('codex', 'five', 2 * HOUR);
+  // whichever of them comes first in the list
+  assert.equal(Pace.reddest([week, five]).name, 'five');
+  assert.equal(Pace.reddest([five, week]).name, 'five');
+  // it may be for the caller to say what has been looked at
+  assert.equal(Pace.reddest([week, five], (r) => r.name === 'five').name, 'week');
+  // with none looked at, the first, as it is for the dial
+  assert.equal(Pace.reddest([up('claude', 'week', 4 * DAY), five]).name, 'week');
+  // one with no reset to wait for can never be looked at and give way: one that
+  // can is said before it, and it is said before a timer
+  const spend = up('claude', 'spend', null);
+  assert.equal(Pace.reddest([spend, five]).name, 'five');
+  assert.equal(Pace.reddest([week, spend]).name, 'spend');
+  // one that is held by a longer one is at nothing, looked at or not
+  assert.equal(Pace.reddest([week, up('claude', 'five', HOUR, { held: 'week' })]).name, 'week');
+  // and one that is only nearly full is still after any that is used up
+  assert.equal(Pace.reddest([week, up('codex', 'five', 2 * HOUR, { percent: 95, pace: { state: 'over', runsOutAt: NOW + HOUR } })]).name, 'week');
+});
+
+test('with every line looked at, the timer is for the agent that can be used again first', () => {
+  const up = (provider, name, leftMs) => ({ provider, name, percent: 100, pace: null, resetsAt: NOW + leftMs, looked: true });
+  const week = up('claude', 'week', 4 * DAY);
+  const five = up('codex', 'five', 2 * HOUR);
+  assert.equal(Pace.reddest([week, five]).name, 'five');
+  assert.equal(Pace.reddest([five, week]).name, 'five');
+  // of one agent's own it is the first, as it is for the dial: with the plan's
+  // week used up, one model's limit brings nothing back by resetting before it
+  const model = up('claude', 'model', DAY);
+  assert.equal(Pace.reddest([week, model]).name, 'week');
+  assert.equal(Pace.reddest([week, model, up('codex', 'week', 2 * DAY)]).provider, 'codex');
+});
+
 test('a figure wants attention for where it is heading, not for how full it is', () => {
   const tone = (percent, leftMs, key = 'weekly') => Pace.tone(percent, week(percent, leftMs, key));
   // 95% with an hour of the week left lasts: no colour
@@ -350,4 +385,40 @@ test('with none reached or running out, the ring shows the fullest', () => {
   assert.equal(Pace.tightest([r('week', 96, lasts), r('spend', 93, null)]).name, 'week');
   // one that does run out still comes first
   assert.equal(Pace.tightest([r('week', 96, lasts), r('soon', 40, week(40, 6.3 * DAY))]).name, 'soon');
+});
+
+test('a window is as long as its figure says, or as long as its kind is; and there is no telling of one that is neither', () => {
+  assert.equal(Pace.span({ key: 'session' }), 5 * HOUR);
+  assert.equal(Pace.span({ key: 'weekly' }), 7 * DAY);
+  assert.equal(Pace.span({ key: 'model' }), 7 * DAY);
+  assert.equal(Pace.span({ key: 'codex_x:session', windowMs: 3 * HOUR }), 3 * HOUR);
+  assert.equal(Pace.span({ key: 'session', windowMs: 3 * HOUR }), 3 * HOUR);
+  assert.equal(Pace.span({ key: 'spend' }), 0);
+  assert.equal(Pace.span(null), 0);
+});
+
+test('a figure is too old to go by a quarter of an hour after it was read, unless it is full and waiting for its reset', () => {
+  const MIN = 60 * 1000;
+  const read = (percent, ago, resetsIn) => ({ key: 'weekly', percent, asOf: NOW - ago, resetsAt: resetsIn === null ? null : NOW + resetsIn });
+  assert.equal(Pace.STALE_MS, 15 * MIN);
+  assert.equal(Pace.stale(read(40, 14 * MIN, DAY), NOW), false);
+  assert.equal(Pace.stale(read(40, 15 * MIN, DAY), NOW), true);
+  assert.equal(Pace.stale(read(99, 3 * HOUR, DAY), NOW), true);
+  // an agent at its limit stops replying: one that is full is as it was read until its window resets
+  assert.equal(Pace.stale(read(100, 3 * DAY, DAY), NOW), false);
+  // One that is full and has no reset to wait for is not kept so: a spending
+  // cap may have none, and would go on reading as reached, at red, for as long
+  // as it was kept, whatever had been done about it since.
+  assert.equal(Pace.stale({ key: 'spend', percent: 100, asOf: NOW - 14 * MIN, resetsAt: null }, NOW), false);
+  assert.equal(Pace.stale({ key: 'spend', percent: 100, asOf: NOW - 15 * MIN, resetsAt: null }, NOW), true);
+  assert.equal(Pace.stale({ key: 'spend', percent: 100, asOf: NOW - 3 * DAY }, NOW), true);
+  // one whose window has reset since is shown as nothing used, which is not an old figure
+  assert.equal(Pace.stale(read(100, 3 * HOUR, -MIN), NOW), false);
+  assert.equal(Pace.stale(read(40, 3 * HOUR, -MIN), NOW), false);
+  assert.equal(Pace.stale(read(40, 3 * HOUR, 0), NOW), false);
+  // one that does not say when it was read was read who knows when
+  assert.equal(Pace.stale({ key: 'weekly', percent: 40, resetsAt: NOW + DAY }, NOW), true);
+  assert.equal(Pace.stale(null, NOW), false);
+  // and how old is too old can be said
+  assert.equal(Pace.stale(read(40, 5 * MIN, DAY), NOW, 5 * MIN), true);
 });

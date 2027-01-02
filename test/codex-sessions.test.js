@@ -488,12 +488,12 @@ test('a call that gives something back while its command waits to be allowed has
   const got = codex.asked(p.f, { tool_name: 'Bash', tool_input: { command: 'npm publish' } });
   p.s = sessions.onEvent(p.s, got.event[0], got.event[1], T + 2 * SEC, 'q1').session;
   // half a minute on, the program the command is in reports that it is still running
-  assert.deepEqual(p.take(Object.assign(result(T + 32 * SEC, 'c1'), { running: true })), { running: true });
+  assert.deepEqual(p.take(Object.assign(result(T + 32 * SEC, 'c1'), { running: true })), { running: true, yielded: true });
   assert.equal(p.s.state, 'permission');
   assert.equal(p.view().wait.ask, 'q1');
   // and the model waits on it, which is not a new thing for it to be doing
   assert.equal(p.take(call(T + 33 * SEC, 'w1', 'Wait', null)), null);
-  assert.deepEqual(p.take(Object.assign(result(T + 34 * SEC, 'w1'), { running: true })), { running: true });
+  assert.deepEqual(p.take(Object.assign(result(T + 34 * SEC, 'w1'), { running: true })), { running: true, yielded: true });
   assert.deepEqual([p.view().wait.tool, p.view().wait.subject], ['Shell', 'npm publish']);
   // allowed at last, it runs, and the wait that sees it finish is the answer
   p.take(call(T + 60 * SEC, 'w2', 'Wait', null));
@@ -516,4 +516,435 @@ test('a remembered session whose history is read again is as it was left, unless
   assert.equal(codex.markAfterHistory(null, { unreadAt: ended, lastEvent: ended }), null);
   // and one that was not remembered at all keeps what its history left it
   assert.equal(codex.markAfterHistory(ended, null), ended);
+});
+
+// A wait for permission is known only from the hook, which is not run again:
+// what is kept of it over a restart says whether it is still up once the
+// thread's history has been read again.
+function shutWhileAsked(calls, hook, then = []) {
+  const p = asking(calls, hook, null);
+  const kept = codex.waitsKept([['thread-1', codex.waitKept(p.f, T + 2 * SEC)]]).get('thread-1');
+  // the widget is shut, and started again: the session as it was saved, and the file read over
+  const q = player();
+  q.s = sessions.restore(JSON.parse(JSON.stringify(sessions.serialize(p.s))), T + 5 * MIN);
+  q.take(meta());
+  q.take(start(T));
+  calls.forEach((c, i) => q.take(call(T + SEC + i, ...c)));
+  then.forEach((rec) => q.take(rec));
+  return { q, kept };
+}
+
+test('a request still unanswered when the widget is started again is still waited for', () => {
+  const { q, kept } = shutWhileAsked([['a', 'Shell', 'npm publish', { full: 'npm publish --tag next' }], ['b', 'Shell', 'git status']], bash('npm publish'));
+  // (nothing of what it was for is kept: the file says that again)
+  assert.deepEqual(kept, { turn: 't1', calls: ['a'], open: ['a', 'b'], tool: 'Shell', since: T + 2 * SEC });
+  // read over, the history alone says only that it is at work
+  assert.equal(q.s.state, 'working');
+  const still = codex.askedStill(q.f, kept);
+  q.apply([still], kept.since);
+  assert.equal(q.s.state, 'permission');
+  const w = q.view().wait;
+  assert.deepEqual([w.kind, w.tool, w.subject, w.full, w.ask, w.more], ['permission', 'Shell', 'npm publish', 'npm publish --tag next', null, false]);
+  assert.equal(q.s.since, T + 2 * SEC);
+  // and it is over as it would have been: at that call's result, and no other's
+  q.take(result(T + 6 * MIN, 'b'));
+  assert.equal(q.s.state, 'permission');
+  q.take(result(T + 7 * MIN, 'a'));
+  assert.equal(q.s.state, 'working');
+  assert.equal(q.f.awaited, null);
+});
+
+test('one answered while the widget was shut is not put back', () => {
+  // the call has its result, and the turn has gone on to another
+  const ran = shutWhileAsked([['a', 'Shell', 'npm publish']], bash('npm publish'), [result(T + MIN, 'a'), call(T + 2 * MIN, 'c', 'Shell', 'npm run build')]);
+  assert.equal(codex.askedStill(ran.q.f, ran.kept), null);
+  assert.equal(ran.q.f.awaited, null);
+  // the turn has ended, or another has begun
+  const ended = shutWhileAsked([['a', 'Shell', 'npm publish']], bash('npm publish'), [end(T + MIN)]);
+  assert.equal(codex.askedStill(ended.q.f, ended.kept), null);
+  const next = shutWhileAsked([['a', 'Shell', 'npm publish']], bash('npm publish'), [start(T + MIN, 't2'), call(T + MIN, 'a', 'Shell', 'npm publish')]);
+  assert.equal(codex.askedStill(next.q.f, next.kept), null);
+  // and nothing was kept, or what was kept cannot be read
+  assert.equal(codex.askedStill(ran.q.f, undefined), null);
+  assert.equal(codex.waitKept(ran.q.f, T), null);
+  assert.deepEqual([...codex.waitsKept([['thread-1', { turn: 't1' }], ['thread-2', null], 'x', ['thread-3', { turn: 't1', calls: ['a', 7], open: [], tool: 'Shell', since: T }]])], [['thread-3', { turn: 't1', calls: ['a'], open: [], tool: 'Shell', since: T }]]);
+  assert.equal(codex.waitsKept(null).size, 0);
+});
+
+test('where it was not known which call was asked about, it is waited for while one that was open then still is', () => {
+  const calls = [['a', 'Shell', null, { full: 'tools.exec_command({cmd:`npm ${what}`})' }], ['b', 'Shell', 'git status']];
+  const { q, kept } = shutWhileAsked(calls, bash('npm publish'), [result(T + MIN, 'b')]);
+  assert.deepEqual([kept.calls, kept.open], [[], ['a', 'b']]);
+  q.apply([codex.askedStill(q.f, kept)], kept.since);
+  // (the one of them still open is what there is to read of it)
+  assert.deepEqual([q.s.state, q.view().wait.tool, q.view().wait.full, q.f.awaited.calls.size], ['permission', 'Shell', 'tools.exec_command({cmd:`npm ${what}`})', 0]);
+  q.take(result(T + 6 * MIN, 'a'));
+  assert.equal(q.s.state, 'working');
+  // with every one of them come back, it was answered
+  const done = shutWhileAsked(calls, bash('npm publish'), [result(T + MIN, 'b'), result(T + MIN, 'a'), call(T + 2 * MIN, 'c', 'Shell', 'npm test')]);
+  assert.equal(codex.askedStill(done.q.f, done.kept), null);
+});
+
+test('a request asked before its call was written is kept anew once the call is, and found by it after a restart', () => {
+  const since = T + 2 * SEC;
+  const p = asking([], bash('npm publish'), null);
+  // as it is written down when the hook comes: no call to know it by
+  const first = codex.waitKept(p.f, since);
+  assert.deepEqual(first, { turn: 't1', calls: [], open: [], tool: 'Shell', since });
+  // A call made with it, and then its own, are written after the hook. Neither
+  // is news of the session, but each changes what is to be kept of the request.
+  assert.deepEqual(p.take(call(T + 3 * SEC, 'b', 'Shell', 'git status')), { kept: true });
+  assert.deepEqual(p.take(call(T + 3 * SEC, 'a', 'Shell', 'npm publish')), { kept: true });
+  assert.equal(p.s.state, 'permission');
+  const kept = codex.waitsKept([['thread-1', codex.waitKept(p.f, since)]]).get('thread-1');
+  assert.deepEqual([kept.calls, kept.open], [['a'], ['b', 'a']]);
+  // the widget is shut and started again, and the file read over
+  const again = () => {
+    const q = player();
+    for (const rec of [meta(), start(T), call(T + 3 * SEC, 'b', 'Shell', 'git status'), call(T + 3 * SEC, 'a', 'Shell', 'npm publish'), result(T + 4 * SEC, 'b')]) q.take(rec);
+    return q;
+  };
+  const q = again();
+  q.apply([codex.askedStill(q.f, kept)], since);
+  assert.deepEqual([q.s.state, q.view().wait.subject], ['permission', 'npm publish']);
+  // (by what was written down as the hook came, it was not found)
+  assert.equal(codex.askedStill(again().f, first), null);
+  // a call with nothing to know it by changes nothing that is kept
+  assert.equal(p.take(call(T + 5 * SEC, undefined, 'Search', 'node releases')), null);
+});
+
+test('a request put back is not said to be for a call that was open before it, where its own has been made since', () => {
+  const since = T + 3 * SEC;
+  // git status is running as the hook asks about npm publish, whose call is not written yet
+  const p = asking([['a', 'Shell', 'git status']], bash('npm publish'), null);
+  const kept = codex.waitsKept([['thread-1', codex.waitKept(p.f, since)]]).get('thread-1');
+  assert.deepEqual([kept.calls, kept.open], [[], ['a']]);
+  // the widget is shut there, and the file read over at the next start: both are open
+  const q = player();
+  for (const rec of [meta(), start(T), call(T + SEC, 'a', 'Shell', 'git status'), call(T + 4 * SEC, 'b', 'Shell', 'npm publish')]) q.take(rec);
+  q.apply([codex.askedStill(q.f, kept)], since);
+  // it is up again, and no call is taken for it: it is said with the one the
+  // session is on now (lib/sessions.js), the last that was made
+  assert.equal(q.f.awaited.subject, null);
+  assert.deepEqual([q.s.state, q.view().wait.tool, q.view().wait.subject], ['permission', 'Shell', 'npm publish']);
+  // with nothing made since, the one that was open then is still taken for it
+  const r = player();
+  for (const rec of [meta(), start(T), call(T + SEC, 'a', 'Shell', 'git status')]) r.take(rec);
+  r.apply([codex.askedStill(r.f, kept)], since);
+  assert.equal(r.view().wait.subject, 'git status');
+});
+
+test("a subagent's request is put back as its own, and one that has yielded lets the turn's other calls be told", () => {
+  const f = codex.follower('thread-9');
+  const child = meta({ id: 'thread-9', session: 'thread-1', source: 'subagent', sub: { parent: 'thread-1', kind: 'spawn', role: 'explorer', name: 'Ada' } });
+  for (const rec of [child, start(T, 's1'), call(T + SEC, 'k1', 'Shell', 'npm publish')]) codex.take(f, rec);
+  codex.asked(f, bash('npm publish'));
+  codex.take(f, Object.assign(result(T + 30 * SEC, 'k1'), { running: true, cell: '1' }));
+  const kept = codex.waitKept(f, T + 2 * SEC);
+  const g = codex.follower('thread-9');
+  for (const rec of [child, start(T, 's1'), call(T + SEC, 'k1', 'Shell', 'npm publish'), Object.assign(result(T + 30 * SEC, 'k1'), { running: true, cell: '1' })]) codex.take(g, rec);
+  const [name, payload] = codex.askedStill(g, kept);
+  assert.deepEqual([name, payload.agent_id, payload.agent_type, payload.tool_name], ['PermissionRequest', 'thread-9', 'explorer', 'Shell']);
+  assert.equal(g.awaited.yielded, true);
+  assert.equal(codex.take(g, call(T + MIN, 'k2', 'Shell', 'git status')).events[0][0], 'PreToolUse');
+});
+
+test('a request is judged by what its process starts only while no other thread is at work there', () => {
+  const thread = (id, session, turn) => {
+    const f = codex.follower(id);
+    if (turn) codex.take(f, start(T, turn));
+    return { thread: id, session, f };
+  };
+  const pids = new Map([['A', 100], ['X', 100], ['Y', 200]]);
+  const pidOf = (session) => pids.get(session) || null;
+  const waiting = thread('b', 'A', 's1');
+  // by itself, and beside threads that are not in a turn or are in another process
+  assert.equal(codex.worksAlone(waiting, [waiting], pidOf), true);
+  assert.equal(codex.worksAlone(waiting, [waiting, thread('A', 'A', null), thread('Y', 'Y', 'y1'), thread('Z', 'Z', 'z1')], pidOf), true);
+  // another session in the same process starts programs there too
+  assert.equal(codex.worksAlone(waiting, [waiting, thread('X', 'X', 'x1')], pidOf), false);
+  // and so does a subagent of the same session, and the thread that launched them both
+  assert.equal(codex.worksAlone(waiting, [waiting, thread('c', 'A', 's2')], pidOf), false);
+  assert.equal(codex.worksAlone(waiting, [thread('A', 'A', 't1'), waiting], pidOf), false);
+});
+
+test("another thread's turn that began and ended between two looks at the programs is not missed", () => {
+  const RUNNING = 1500;
+  const pidOf = () => 100; // (all in one process, as the threads of the desktop app are)
+  const p = player('b');
+  p.take(meta({ id: 'b', session: 'b' }));
+  p.take(start(T));
+  p.take(call(T + SEC, 'a', 'Shell', 'npm publish'));
+  const waiting = { thread: 'b', session: 'b', f: p.f };
+  const other = { thread: 'X', session: 'X', f: codex.follower('X') };
+  const threads = [waiting, other];
+  // as main.js looks: what was seen is let go of while the thread is not alone
+  const look = (now, children) => {
+    const w = p.f.awaited;
+    if (codex.worksAlone(waiting, threads, pidOf)) return codex.runsSince(w, children, now, RUNNING);
+    Object.assign(w, { before: null, since: null });
+    return false;
+  };
+  codex.asked(p.f, bash('npm publish'), T + 2 * SEC, [7]);
+  // Long unanswered, it is looked at every five seconds. Between two looks the
+  // other thread has a whole turn, and leaves a program (12) running.
+  assert.equal(look(T + 10 * MIN, [7]), false);
+  codex.take(other.f, start(T + 10 * MIN + SEC, 'x1'));
+  codex.take(other.f, end(T + 10 * MIN + 3 * SEC, { turn: 'x1' }));
+  assert.equal(other.f.turn, null);
+  assert.equal(look(T + 10 * MIN + 5 * SEC, [7, 12]), false);
+  assert.equal(p.f.awaited.before, null);
+  // so its program is among what was there, and never passes for the command allowed
+  assert.equal(look(T + 10 * MIN + 10 * SEC, [7, 12]), false);
+  assert.equal(look(T + 10 * MIN + 15 * SEC, [7, 12]), false);
+  assert.equal(look(T + 20 * MIN, [7, 12]), false);
+  // and the command that is allowed after that still does
+  assert.equal(look(T + 20 * MIN + 5 * SEC, [7, 12, 13]), false);
+  assert.equal(look(T + 20 * MIN + 5 * SEC + 700, [7, 12, 13]), false);
+  assert.equal(look(T + 20 * MIN + 5 * SEC + 2100, [7, 12, 13]), true);
+  // (a turn's end is written in whole seconds: one that reads as just before the last look may have been after it)
+  const q = codex.follower('b');
+  for (const rec of [meta({ id: 'b', session: 'b' }), start(T), call(T + SEC, 'a', 'Shell', 'npm publish')]) codex.take(q, rec);
+  codex.asked(q, bash('npm publish'), T + 2 * SEC, [7]);
+  const again = { thread: 'b', session: 'b', f: q };
+  codex.runsSince(q.awaited, [7], T + 30 * MIN + 500, RUNNING);
+  codex.take(other.f, start(T + 30 * MIN, 'x2'));
+  codex.take(other.f, end(T + 30 * MIN, { turn: 'x2' }));
+  assert.equal(codex.worksAlone(again, [again, other], pidOf), false);
+  // one that ended well before the last look is no matter, nor one in another process
+  codex.runsSince(q.awaited, [7], T + 40 * MIN, RUNNING);
+  assert.equal(codex.worksAlone(again, [again, other], pidOf), true);
+  codex.take(other.f, start(T + 40 * MIN + SEC, 'x3'));
+  codex.take(other.f, end(T + 40 * MIN + 2 * SEC, { turn: 'x3' }));
+  assert.equal(codex.worksAlone(again, [again, other], (session) => (session === 'X' ? 200 : 100)), true);
+  assert.equal(codex.worksAlone(again, [again, other], pidOf), false);
+});
+
+test("a turn another thread ended before the clock was put back does not keep a request from being told by its programs", () => {
+  const RUNNING = 1500;
+  const pidOf = () => 100;
+  const other = { thread: 'X', session: 'X', f: codex.follower('X') };
+  codex.take(other.f, start(T, 'x1'));
+  codex.take(other.f, end(T + 10 * MIN, { turn: 'x1' }));
+  // the clock is put back an hour, and a request comes in another thread
+  const BACK = T + 15 * MIN - 60 * MIN;
+  const p = player('b');
+  p.take(meta({ id: 'b', session: 'b' }));
+  p.take(start(BACK));
+  p.take(call(BACK + SEC, 'a', 'Shell', 'npm publish'));
+  const waiting = { thread: 'b', session: 'b', f: p.f };
+  const threads = [waiting, other];
+  // as main.js takes the hook and then looks
+  const look = (now, children) => {
+    const w = p.f.awaited;
+    if (codex.worksAlone(waiting, threads, pidOf, now)) return codex.runsSince(w, children, now, RUNNING);
+    Object.assign(w, { before: null, since: null });
+    return false;
+  };
+  const came = BACK + 2 * SEC;
+  codex.asked(p.f, bash('npm publish'), came, codex.worksAlone(waiting, threads, pidOf, came) ? [7] : null);
+  assert.deepEqual([...p.f.awaited.before], [7]);
+  // allowed in Codex's own window, the command is told once it has run a moment
+  assert.equal(look(came + 700, [7, 13]), false);
+  assert.equal(look(came + 1400, [7, 13]), false);
+  assert.equal(look(came + 2300, [7, 13]), true);
+  // (a turn that ended by the clock as it now stands is weighed as ever)
+  codex.take(other.f, start(came + 3 * SEC, 'x2'));
+  codex.take(other.f, end(came + 4 * SEC, { turn: 'x2' }));
+  assert.equal(codex.worksAlone(waiting, threads, pidOf, came + 4 * SEC + 500), false);
+});
+
+test('a call that comes back as still running says whether it is the one that was asked about', () => {
+  const p = asking([['a', 'Shell', 'npm publish'], ['b', 'Shell', 'npm run build']], bash('npm publish'));
+  // another, made alongside: Codex is still waiting for the answer, and it can still be given from the panel
+  assert.deepEqual(p.take(Object.assign(result(T + 32 * SEC, 'b'), { running: true, cell: '2' })), { running: true });
+  assert.equal(p.f.awaited.yielded, false);
+  assert.equal(p.view().wait.ask, 'q1');
+  // the one asked about: Codex has stopped waiting for it
+  assert.deepEqual(p.take(Object.assign(result(T + 33 * SEC, 'a'), { running: true, cell: '1' })), { running: true, yielded: true });
+  assert.equal(p.f.awaited.yielded, true);
+  // and where it is not known which was asked about, any of them may be it
+  const q = asking([['a', 'Shell', null, { full: 'tools.exec_command({cmd:`npm ${what}`})' }], ['b', 'Shell', 'git status']], bash('npm publish'));
+  assert.deepEqual(q.take(Object.assign(result(T + 32 * SEC, 'b'), { running: true, cell: '2' })), { running: true, yielded: true });
+});
+
+test('a command allowed before the first look at the programs is still one that was not there when it was asked', () => {
+  const RUNNING = 1500;
+  const ask = (before) => {
+    const p = player();
+    p.take(meta());
+    p.take(start(T));
+    p.take(call(T + SEC, 'a', 'Shell', 'npm run build'));
+    codex.asked(p.f, bash('npm run build'), T + 2 * SEC, before);
+    return p.f.awaited;
+  };
+  // The hook's caller saw what was running as the request came: its own shell
+  // (11) and a server (7). Allowed at once, the command (12) is there at the
+  // first look, and is new.
+  const w = ask([7, 11]);
+  assert.equal(codex.runsSince(w, [7, 12], T + 2700, RUNNING), false);
+  assert.equal(codex.runsSince(w, [7, 12], T + 3400, RUNNING), false);
+  assert.equal(codex.runsSince(w, [7, 12], T + 4200, RUNNING), true);
+  // one that comes and goes within the moment is no answer (a hook's shell, say)
+  const brief = ask([7]);
+  assert.equal(codex.runsSince(brief, [7, 13], T + 2700, RUNNING), false);
+  assert.equal(codex.runsSince(brief, [7], T + 3400, RUNNING), false);
+  assert.equal(codex.runsSince(brief, [7, 14], T + 4900, RUNNING), false);
+  assert.equal(codex.runsSince(brief, [7, 14], T + 6400, RUNNING), true);
+  // With nothing seen as it came, what is there at the first look is taken
+  // for what was there then, and only what comes after is new.
+  const late = ask(null);
+  assert.equal(codex.runsSince(late, [7, 12], T + 2700, RUNNING), false);
+  assert.equal(codex.runsSince(late, [7, 12], T + 9000, RUNNING), false);
+  assert.equal(codex.runsSince(late, [7, 12, 15], T + 9700, RUNNING), false);
+  assert.equal(codex.runsSince(late, [7, 12, 15], T + 11200, RUNNING), true);
+});
+
+test('what its process started while a request was held for the panel is no answer to it once it is let go of', () => {
+  const RUNNING = 1500;
+  const ask = () => {
+    const p = player();
+    p.take(meta());
+    p.take(start(T));
+    p.take(call(T + SEC, 'a', 'Shell', 'npm publish'));
+    p.take(call(T + SEC, 'b', 'Shell', 'npm test'));
+    // as the hook came: a server (7) and the hook's own shell (11)
+    codex.asked(p.f, bash('npm publish'), T + 2 * SEC, [7, 11]);
+    return p.f.awaited;
+  };
+  // Held for the panel, nobody looks for twenty seconds, and the call made
+  // alongside, which needs no leave, starts its program (12) meanwhile. Let go
+  // of, Codex asks in its own window, having asked nobody until then: what is
+  // running as it is let go of is what was there.
+  const w = ask();
+  codex.askedThere(w, [7, 12], T + 22 * SEC);
+  assert.equal(codex.runsSince(w, [7, 12], T + 22700, RUNNING), false);
+  assert.equal(codex.runsSince(w, [7, 12], T + 24800, RUNNING), false);
+  assert.equal(codex.runsSince(w, [7, 12], T + 10 * MIN, RUNNING), false);
+  // and what it starts after that is the answer, as for one that was never held
+  assert.equal(codex.runsSince(w, [7, 12, 13], T + 10 * MIN + 700, RUNNING), false);
+  assert.equal(codex.runsSince(w, [7, 12, 13], T + 10 * MIN + 2800, RUNNING), true);
+  // Where there is no telling what is running as it is let go of (another
+  // thread is at work in the process, or it has none on record), what was
+  // seen as the hook came is not gone by either: the first look says.
+  const blind = ask();
+  codex.askedThere(blind, null, T + 22 * SEC);
+  assert.equal(blind.before, null);
+  assert.equal(codex.runsSince(blind, [7, 12], T + 22700, RUNNING), false);
+  assert.equal(codex.runsSince(blind, [7, 12], T + 24800, RUNNING), false);
+  // (and a program seen new before it was let go of is forgotten with the rest)
+  const seen = ask();
+  codex.runsSince(seen, [7, 11, 12], T + 2700, RUNNING);
+  codex.askedThere(seen, [7, 12], T + 22 * SEC);
+  assert.equal(seen.since, null);
+  assert.equal(codex.runsSince(seen, [7, 12], T + 30 * SEC, RUNNING), false);
+});
+
+test('a request that has stood a while is looked at less often, until there is something to see', () => {
+  const MIN = 60 * SEC;
+  const p = player();
+  p.take(meta());
+  p.take(start(T));
+  p.take(call(T + SEC, 'a', 'Shell', 'npm run build'));
+  codex.asked(p.f, bash('npm run build'), T, [7]);
+  const w = p.f.awaited;
+  assert.equal(codex.lookAgainIn([w], T + SEC), codex.LOOK_MS);
+  assert.equal(codex.lookAgainIn([w], T + 2 * MIN - 1), codex.LOOK_MS);
+  assert.equal(codex.lookAgainIn([w], T + 2 * MIN), codex.LOOK_LATER_MS);
+  assert.equal(codex.lookAgainIn([w], T + 9 * 60 * MIN), codex.LOOK_LATER_MS);
+  // another that has only just been asked about sets the pace for both
+  assert.equal(codex.lookAgainIn([w, { at: T + 5 * MIN, before: new Set([7]), since: null }], T + 5 * MIN), codex.LOOK_MS);
+  // a program that has just turned up is looked at again at once: it may be the answer
+  codex.runsSince(w, [7, 12], T + 10 * MIN, 1500);
+  assert.equal(codex.lookAgainIn([w], T + 10 * MIN), codex.LOOK_MS);
+  codex.runsSince(w, [7], T + 10 * MIN + 700, 1500);
+  assert.equal(codex.lookAgainIn([w], T + 10 * MIN + 700), codex.LOOK_LATER_MS);
+  // and while what was there when it came is not known, the sooner that is the better
+  w.before = null;
+  assert.equal(codex.lookAgainIn([w], T + 11 * MIN), codex.LOOK_MS);
+});
+
+test('a request that cannot be judged by its process is not what the others are looked at often for', () => {
+  // A subagent's, say: the thread that launched it has its turn open for as
+  // long as the subagent works, so nothing seen of the programs is ever kept
+  // for it. Beside it, one of another session, alone in another process.
+  const blind = { at: T, before: null, since: null };
+  const other = { at: T, before: new Set([7]), since: null };
+  const judged = (w) => w !== blind;
+  // lately asked, it is looked at often like any other: it may be alone in a moment
+  assert.equal(codex.lookAgainIn([blind, other], T + MIN, judged), codex.LOOK_MS);
+  // after that it does not set the pace, all night, with every process listed each time for the other
+  assert.equal(codex.lookAgainIn([blind, other], T + 10 * MIN, judged), codex.LOOK_LATER_MS);
+  assert.equal(codex.lookAgainIn([blind], T + 10 * MIN, judged), codex.LOOK_LATER_MS);
+  // nor does a program seen to be new before it could no longer be judged (its session taken off the widget, say)
+  const hidden = { at: T, before: new Set([7]), since: new Map([[12, T + 9 * MIN]]) };
+  assert.equal(codex.lookAgainIn([hidden, other], T + 10 * MIN, (w) => w === other), codex.LOOK_LATER_MS);
+  // once it can be judged again, what is running is looked at soon
+  assert.equal(codex.lookAgainIn([blind, other], T + 10 * MIN, () => true), codex.LOOK_MS);
+  assert.equal(codex.lookAgainIn([blind, other], T + 10 * MIN), codex.LOOK_MS);
+});
+
+test("a subagent whose work was over before its thread was found says nothing that is news", () => {
+  const sub = { id: 'thread-9', session: 'thread-1', source: 'subagent', sub: { parent: 'thread-1', kind: 'spawn', role: 'explorer', name: 'Ada' } };
+  const history = (...recs) => {
+    const f = codex.follower('thread-9');
+    const events = [meta(sub), ...recs].flatMap((rec) => (codex.take(f, rec) || {}).events || []);
+    return { f, events };
+  };
+  // The session's own history: a turn that ended five minutes in, and was looked at.
+  const parent = player();
+  for (const rec of [meta(), start(T), end(T + 300 * SEC)]) parent.take(rec);
+  parent.s.unreadAt = null;
+  const known = { left: T + 300 * SEC, lastEvent: T + 300 * SEC };
+  // Its subagent began and ended within that turn. Taken as news, that would
+  // put the session back to work, and then mark its old result as new.
+  const child = history(start(T + 200 * SEC, 's1'), end(T + 210 * SEC, { turn: 's1' }));
+  assert.equal(codex.agentTells(child.f, parent.f, known), false);
+  const replayed = sessions.restore(JSON.parse(JSON.stringify(sessions.serialize(parent.s))), T + 400 * SEC);
+  for (const [name, payload] of child.events) sessions.onEvent(replayed, name, payload, T + 210 * SEC);
+  sessions.onTime(replayed, T + 400 * SEC, null);
+  assert.equal(Boolean(replayed.unreadAt), true);
+
+  // one still at work is the session's subagent, as ever
+  assert.equal(codex.agentTells(history(start(T + 200 * SEC, 's1')).f, parent.f, known), true);
+  // One that ended after all that was known of the session, whose own turn
+  // was over by then: that turn, which waited for it, ended while nobody was looking.
+  const late = history(start(T + 200 * SEC, 's1'), end(T + 500 * SEC, { turn: 's1' }));
+  assert.equal(codex.agentTells(late.f, parent.f, known), true);
+  // unless the widget knew of it (it was followed to its end, and its thread is only found again),
+  assert.equal(codex.agentTells(late.f, parent.f, { left: T + 300 * SEC, lastEvent: T + 500 * SEC }), false);
+  // or the session was first met in its history, where nothing is news,
+  assert.equal(codex.agentTells(late.f, parent.f, { left: 0, lastEvent: T + 300 * SEC }), false);
+  // or has a turn of its own running now, or is not followed itself
+  parent.take(start(T + 600 * SEC, 't2'));
+  assert.equal(codex.agentTells(late.f, parent.f, known), false);
+  assert.equal(codex.agentTells(late.f, null, known), false);
+});
+
+test('a line written before a session was taken off the widget is no use of it, whenever it is read', () => {
+  const dismiss = require('../lib/dismiss');
+  const removedAt = T + 10400;
+  // (as main.js asks of every line of a hidden session's, read over or read as it is written)
+  const comes = (event, at) => dismiss.hidden(event, {}, sessions.BLOCKED, { replay: true, at: codex.writtenBy(event, at), removedAt });
+  // a call written a moment before the row was removed, and read a moment after
+  assert.equal(comes('PreToolUse', T + 10300), 'keep');
+  assert.equal(comes('PreToolUse', T + 10500), 'wake');
+  assert.equal(comes('PermissionRequest', T + 10500), 'wake');
+  // when a turn began is written in whole seconds: one begun in the second it was removed in may be new
+  assert.equal(comes('UserPromptSubmit', T + 10000), 'wake');
+  assert.equal(comes('UserPromptSubmit', T + 9000), 'keep');
+  assert.equal(comes('UserPromptSubmit', T + 11000), 'wake');
+});
+
+test('a call written down when it is already over is what the session last did, and not what it is doing', () => {
+  const p = player();
+  p.take(meta());
+  p.take(start(T));
+  // (a web search by the provider's own tool has no id, and no result follows it)
+  p.take(call(T + SEC, null, 'Web', 'weather in Oslo', { full: 'weather in Oslo' }));
+  assert.deepEqual([p.s.state, p.view().tool, p.view().subject, p.view().toolSince, p.view().full], ['working', 'Web', 'weather in Oslo', null, null]);
+  assert.equal(p.f.calls.size, 0);
+  // one with an id is timed until its result, as ever
+  p.take(call(T + 2 * SEC, 'c1', 'Shell', 'npm test'));
+  assert.equal(p.view().toolSince, T + 2 * SEC);
 });

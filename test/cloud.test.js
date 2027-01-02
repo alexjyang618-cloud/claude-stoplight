@@ -162,6 +162,29 @@ test('a renewed sign-in ends no wait but one for the sign-in itself', () => {
   assert.equal(K.decide(forbidden, { now: NOW + 20 * MIN, reason: 'open', token: 'tok-two', expired: false }).fetch, true);
 });
 
+test('signed in as another, the rows held are the other\'s and go, and nothing is asked the sooner for it', () => {
+  const s = answered([rowOf({ state: 'waiting' })]);
+  // (with none on record there is no telling whose they are: they stay)
+  assert.equal(K.claim(s, 'account-a'), false);
+  assert.equal(s.rows.length, 1);
+  assert.match(s.ownerTag, /^[0-9a-f]{12}$/);
+  assert.equal(JSON.stringify(K.serialize(s)).includes('account-a'), false);
+  // the same account, and a sign-in that does not say whose it is, change nothing
+  for (const who of ['account-a', ' account-a ', null, undefined, '', 7]) assert.equal(K.claim(s, who), false);
+  assert.equal(s.rows.length, 1);
+  const due = K.nextLook(s, NOW + MIN);
+  assert.equal(K.claim(s, 'account-b'), true);
+  assert.deepEqual(s.rows, []);
+  // when it was last answered stands, so it is asked no sooner than with none listed
+  assert.equal(s.lastOkAt, NOW);
+  assert.ok(K.nextLook(s, NOW + MIN) >= due);
+  assert.equal(ask(s, NOW + MIN + 1000, 'timer').fetch, false);
+  // and whose they are survives a restart
+  const back = K.restore(JSON.parse(JSON.stringify(K.serialize(s))), NOW + MIN);
+  assert.equal(K.claim(back, 'account-b'), false);
+  assert.equal(K.restore({ ownerTag: 'not a tag' }, NOW).ownerTag, null);
+});
+
 test('books that are there and cannot be read are no way round a wait', () => {
   const s = K.restore(K.unread(NOW), NOW);
   assert.equal(ask(s, NOW + 2 * MIN, 'startup').why, 'backing off');
@@ -266,6 +289,95 @@ test('how things stand at a start is not news: nothing is new, and nobody is not
   assert.equal(wanted(took(waiting, { state: 'waiting', at: NOW - 2 * HOUR, since: NOW - 2 * HOUR, subject: 'Which branch?' }).session).length, 0);
 });
 
+// A session as the widget has it, from the row its books give for it now.
+const met = (books, known, now, news) => K.take(known, K.rowsNow(books, now).find((r) => r.id === 'cse_a'), { provider: 'claude', now, news }).session;
+const flagged = (more) => rowOf(Object.assign({ state: 'finished', at: NOW - HOUR, unread: true, said: 'All green.' }, more));
+
+test('a finished turn looked at here stays looked at, whatever its service goes on saying of it, and through a restart', () => {
+  const books = answered([flagged()]);
+  // as it stands at a start: not looked at, its service says
+  const s = met(books, null, NOW, false);
+  assert.equal(s.unreadAt, NOW - HOUR);
+  // looked at on the widget
+  assert.equal(K.see(books, 'cse_a'), true);
+  s.unreadAt = null;
+  // (once is enough to write down)
+  assert.equal(K.see(books, 'cse_a'), false);
+  // the next answer says the same of it, and is kept as it was given; what the widget goes by is that it was looked at
+  K.onSuccess(books, NOW + 10 * MIN, [flagged()]);
+  assert.equal(books.rows[0].unread, true);
+  assert.equal(K.rowsNow(books, NOW + 10 * MIN)[0].unread, false);
+  assert.equal(met(books, s, NOW + 10 * MIN, true).unreadAt, null);
+  // started again, the books come back from the disk and the session is met as if for the first time
+  const back = K.restore(JSON.parse(JSON.stringify(K.serialize(books))), NOW + 20 * MIN);
+  const again = met(back, null, NOW + 20 * MIN, false);
+  assert.equal(again.state, 'ready');
+  assert.equal(again.unreadAt, null);
+  assert.equal(sessionLib.view('x', again, 'x').unread, false);
+  // and so it is after the first answer of that start, which is no news either
+  K.onSuccess(back, NOW + 21 * MIN, [flagged()]);
+  assert.equal(met(back, again, NOW + 21 * MIN, false).unreadAt, null);
+});
+
+test('one that stopped and was looked at here is not red again after a restart', () => {
+  const books = answered([flagged({ state: 'failed', failure: 'stopped' })]);
+  assert.equal(sessionLib.lamp([met(books, null, NOW, false)]), 'failed');
+  K.see(books, 'cse_a');
+  const again = met(K.restore(JSON.parse(JSON.stringify(K.serialize(books))), NOW + MIN), null, NOW + MIN, false);
+  assert.equal(again.failure, 'stopped');
+  assert.equal(sessionLib.lamp([again]), 'ready');
+});
+
+test('a session looked at here is new again once it has finished something since', () => {
+  // seen to end, between two answers close together: it is news
+  const books = answered([flagged()]);
+  const s = met(books, null, NOW, false);
+  K.see(books, 'cse_a');
+  s.unreadAt = null;
+  K.onSuccess(books, NOW + 10 * MIN, [flagged({ at: NOW + 8 * MIN })]);
+  assert.equal(met(books, s, NOW + 10 * MIN, true).unreadAt, NOW + 10 * MIN);
+  // found to have ended while nobody was asking (a start, or hours without an answer): as its service says it stands
+  const late = answered([flagged()]);
+  const known = met(late, null, NOW, false);
+  K.see(late, 'cse_a');
+  known.unreadAt = null;
+  K.onSuccess(late, NOW + 5 * HOUR, [flagged({ at: NOW + 4 * HOUR })]);
+  assert.equal(met(late, known, NOW + 5 * HOUR, false).unreadAt, NOW + 4 * HOUR);
+  // and met for the first time with that later turn, after a restart, the same
+  const back = K.restore(JSON.parse(JSON.stringify(K.serialize(late))), NOW + 5 * HOUR);
+  assert.equal(met(back, null, NOW + 5 * HOUR, false).unreadAt, NOW + 4 * HOUR);
+  // looked at in its turn, that one stays looked at too
+  K.see(back, 'cse_a');
+  assert.equal(met(back, null, NOW + 5 * HOUR, false).unreadAt, null);
+});
+
+test('nothing is remembered of a session its service no longer lists, or of another account\'s', () => {
+  const kept = (books) => K.serialize(books).seen;
+  const books = answered([flagged(), flagged({ id: 'cse_b' })]);
+  K.see(books, 'cse_a');
+  K.see(books, 'cse_b');
+  assert.deepEqual(kept(books), [['cse_a', NOW - HOUR], ['cse_b', NOW - HOUR]]);
+  // one that is not listed was never on the widget to be looked at
+  assert.equal(K.see(books, 'cse_c'), false);
+  assert.equal(K.see(books, '__proto__'), false);
+  K.onSuccess(books, NOW + 10 * MIN, [flagged({ id: 'cse_b' })]);
+  assert.deepEqual(kept(books), [['cse_b', NOW - HOUR]]);
+  // (listed again, it is as its service says: what was known of it went with it)
+  K.onSuccess(books, NOW + 20 * MIN, [flagged(), flagged({ id: 'cse_b' })]);
+  assert.equal(K.rowsNow(books, NOW + 20 * MIN).find((r) => r.id === 'cse_a').unread, true);
+  assert.equal(K.rowsNow(books, NOW + 20 * MIN).find((r) => r.id === 'cse_b').unread, false);
+  // signed in as another, the rows go, and so does what was looked at among them
+  K.claim(books, 'org-one');
+  K.see(books, 'cse_a');
+  assert.equal(K.claim(books, 'org-two'), true);
+  assert.deepEqual(kept(books), []);
+  // what is read back is only what could have been written: a time, of a row that is held
+  const saved = Object.assign(K.serialize(answered([flagged()])), { seen: [['cse_a', NOW - HOUR], ['cse_gone', NOW], ['cse_a'], 'cse_a', null, [7, 7]] });
+  assert.deepEqual(kept(K.restore(JSON.parse(JSON.stringify(saved)), NOW)), [['cse_a', NOW - HOUR]]);
+  assert.deepEqual(kept(K.restore(Object.assign({}, saved, { seen: { cse_a: NOW } }), NOW)), []);
+  assert.deepEqual(kept(K.restore({ seen: [['cse_a', NOW]] }, NOW)), []);
+});
+
 test('one seen to start waiting is the user\'s to answer, and they are told', () => {
   const { session: s } = took(null, {}, { now: NOW - 5 * MIN });
   took(s, { state: 'waiting', at: NOW - MIN, since: NOW - MIN, subject: 'Which branch?' });
@@ -356,6 +468,30 @@ test('a session taken off the widget comes back only for work begun or a questio
   assert.equal(K.wakes(row({ state: 'working', at: NOW }), null), false);
   assert.equal(K.isCloud(K.idOf('claude', 'cse_a')), true);
   assert.equal(K.isCloud('0b1f6e52-aaaa-bbbb-cccc-000000000000'), false);
+});
+
+test('a hidden session still at work is not back after a start for the hour its service could not be asked in', () => {
+  // hidden while it worked; the computer is shut down for the night, and the
+  // copy kept of the session out of sight is gone with it
+  const saved = K.serialize(answered([rowOf({ state: 'working', at: NOW - 10 * HOUR })], NOW - 9 * HOUR));
+  const books = K.restore(saved, NOW);
+  const [old] = K.rowsNow(books, NOW);
+  assert.equal(old.stale, true);
+  // what is shown at the start is not how it stands, and nothing is made of it
+  assert.equal(K.hidden(old, undefined), 'pass');
+  // (made a copy of, it would be back for going on with what it never left off)
+  assert.equal(K.wakes(K.row(rowOf({ state: 'working', at: NOW }), NOW), K.take(null, old, { provider: 'claude', now: NOW, news: false }).session), true);
+  // the service answers: it is at work, as it was, and that is the copy
+  const [r] = K.onSuccess(books, NOW + MIN, [rowOf({ state: 'working', at: NOW })]);
+  assert.equal(K.hidden(r, undefined), 'keep');
+  const kept = K.take(null, r, { provider: 'claude', now: NOW + MIN, news: false }).session;
+  assert.equal(K.hidden(K.row(rowOf({ state: 'working', at: NOW + 3 * MIN }), NOW + 4 * MIN), kept), 'keep');
+  // nor is a copy there already brought to a row like that
+  assert.equal(K.hidden(old, kept), 'pass');
+  // and it is back when it asks something, or begins again after it is seen to end
+  assert.equal(K.hidden(K.row(rowOf({ state: 'waiting', at: NOW + 5 * MIN, since: NOW + 5 * MIN }), NOW + 6 * MIN), kept), 'wake');
+  const done = K.take(kept, K.row(rowOf({ state: 'finished', at: NOW + 5 * MIN }), NOW + 6 * MIN), { provider: 'claude', now: NOW + 6 * MIN, news: false }).session;
+  assert.equal(K.hidden(K.row(rowOf({ state: 'working', at: NOW + 9 * MIN }), NOW + 9 * MIN), done), 'wake');
 });
 
 test('where the service has no word for finished, one seen at work and then idle has finished', () => {
@@ -466,6 +602,32 @@ test('a waiting one says what it wants, and since when it has asked', () => {
   assert.equal(r.said, null);
 });
 
+test('one held for leave, which says no time of asking, is one wait whatever else happens in it', () => {
+  const held = (at) => C.rows({ data: [claudeRow({ worker_status: 'requires_action', status_bucket: 'blocked', last_event_at: iso(at), external_metadata: {} })] });
+  const [first] = held(NOW - 9 * MIN);
+  assert.equal(first.wants, 'permission');
+  // (no time is made up for it: lib/cloud.js counts from when it was first seen to wait)
+  assert.equal(first.since, null);
+  const books = K.createState();
+  const config = { notify: true, notifyAfterSec: 30, notifyDone: true };
+  const key = (s) => alerts.wanted([['c', s]], { names: new Map(), config, up: new Map(), now: NOW }).list.map((a) => a.key).join();
+  let s = K.take(null, K.onSuccess(books, NOW - 12 * MIN, C.rows({ data: [claudeRow({ worker_status: 'running', status_bucket: 'working' })] }))[0], { provider: 'claude', now: NOW - 12 * MIN, news: false }).session;
+  s = K.take(s, K.onSuccess(books, NOW - 8 * MIN, held(NOW - 9 * MIN))[0], { provider: 'claude', now: NOW - 8 * MIN, news: true }).session;
+  const wait = s.wait;
+  const told = key(s);
+  assert.equal(s.since, NOW - 9 * MIN);
+  // something else happens in it, twice, while it is still held
+  for (const at of [NOW - 5 * MIN, NOW - 2 * MIN]) {
+    const [r] = K.onSuccess(books, at + MIN, held(at));
+    // (hidden while it waited, it is not back for that)
+    assert.equal(K.wakes(r, s), false);
+    s = K.take(s, r, { provider: 'claude', now: at + MIN, news: true }).session;
+    assert.equal(s.wait, wait);
+    assert.equal(s.since, NOW - 9 * MIN);
+    assert.equal(key(s), told);
+  }
+});
+
 test('sessions on a computer of the user\'s, archived ones and scheduled runs are left out', () => {
   const data = [
     claudeRow({ id: 'cse_bridge', environment_kind: 'bridge' }),
@@ -481,6 +643,18 @@ test('sessions on a computer of the user\'s, archived ones and scheduled runs ar
   assert.equal(C.rows(null), null);
   assert.equal(C.rows({ data: 'none' }), null);
   assert.equal(C.rows({ error: 'gone' }), null);
+});
+
+test('one the service lists as failed is a row that stopped, and is not left out with the archived', () => {
+  const [r] = C.rows({ data: [claudeRow({ status: 'failed', status_bucket: undefined, status_line: 'The container could not be started' })] });
+  assert.equal(r.state, 'failed');
+  assert.equal(r.failure, 'stopped');
+  assert.equal(r.said, 'The test passes now.');
+  // seen at work and then listed so, it has stopped, and the lamp flinches
+  const { session: s } = took(null, {}, { now: NOW - 5 * MIN });
+  const out = K.take(s, K.row(r, NOW), { provider: 'claude', now: NOW, news: true });
+  assert.equal(out.react, 'flinch');
+  assert.equal(s.failure, 'stopped');
 });
 
 test('where it works is found however the answer says it', () => {

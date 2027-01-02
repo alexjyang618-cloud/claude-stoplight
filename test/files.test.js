@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { readJson, writeJson, bringOver, backup, changeJson } = require('../lib/files');
+const { readJson, readKept, setAside, writeJson, writeChanged, bringOver, backup, changeJson } = require('../lib/files');
 
 const scratch = () => fs.mkdtempSync(path.join(os.tmpdir(), 'telltale-files-'));
 
@@ -46,6 +46,77 @@ test('what cannot be read is null: missing, damaged; a byte-order mark is not da
   assert.equal(readJson(path.join(dir, 'bad.json')), null);
   fs.writeFileSync(path.join(dir, 'bom.json'), '\uFEFF{"a":1}');
   assert.deepEqual(readJson(path.join(dir, 'bom.json')), { a: 1 });
+});
+
+test('a script that already says what it should is not written again, and one that does not is replaced whole', () => {
+  const dir = scratch();
+  const file = path.join(dir, 'deep', 'line.ps1');
+  const first = Buffer.from('\uFEFFone\r\n');
+  assert.equal(writeChanged(file, first), true);
+  assert.ok(fs.readFileSync(file).equals(first));
+  // whoever is running it has the file open: what is not written is not disturbed
+  const fd = fs.openSync(file, 'r');
+  const was = fs.fstatSync(fd).ino;
+  assert.equal(held(Infinity, () => assert.equal(writeChanged(file, first), false)), 0);
+  assert.equal(writeChanged(file, '\uFEFFone\r\n'), false);
+  assert.equal(fs.statSync(file).ino, was);
+  fs.closeSync(fd);
+  assert.equal(writeChanged(file, 'two\n'), true);
+  assert.equal(fs.readFileSync(file, 'utf8'), 'two\n');
+  // one that cannot be replaced is left as it was, and the caller is told
+  held(Infinity, () => assert.throws(() => writeChanged(file, 'three\n'), { code: 'EPERM' }));
+  assert.equal(fs.readFileSync(file, 'utf8'), 'two\n');
+  assert.deepEqual(fs.readdirSync(path.dirname(file)), ['line.ps1']);
+});
+
+test('settings that are there and cannot be read are not taken for a first start', () => {
+  const dir = scratch();
+  const file = path.join(dir, 'config.json');
+  assert.deepEqual(readKept(file), { there: false, value: null });
+  writeJson(file, { port: 5000 });
+  assert.deepEqual(readKept(file), { there: true, value: { port: 5000 } });
+  // damaged, or nothing that settings could be
+  for (const text of ['{"port":5000,}', '', 'null', '[]', '5']) {
+    fs.writeFileSync(file, text);
+    assert.deepEqual(readKept(file), { there: true, value: null }, text);
+  }
+});
+
+test('settings another program is holding for a moment are read once it lets go', () => {
+  const file = path.join(scratch(), 'config.json');
+  writeJson(file, { port: 5000 });
+  const read = fs.readFileSync;
+  let tries = 0;
+  const holding = (times) => {
+    tries = 0;
+    fs.readFileSync = (...args) => {
+      tries += 1;
+      if (tries <= times) throw Object.assign(new Error('held'), { code: 'EBUSY' });
+      return read(...args);
+    };
+  };
+  try {
+    holding(2);
+    assert.deepEqual(readKept(file, { tries: 5, wait: 1 }), { there: true, value: { port: 5000 } });
+    assert.equal(tries, 3);
+    holding(Infinity);
+    assert.deepEqual(readKept(file, { tries: 5, wait: 1 }), { there: true, value: null });
+    assert.equal(tries, 5);
+  } finally {
+    fs.readFileSync = read;
+  }
+});
+
+test('what could not be read is kept beside the file, as it is', () => {
+  const dir = scratch();
+  const file = path.join(dir, 'config.json');
+  fs.writeFileSync(file, '{"port":5000,}');
+  const copy = setAside(file, 100);
+  assert.equal(copy, `${file}.unreadable-100`);
+  assert.equal(fs.readFileSync(copy, 'utf8'), '{"port":5000,}');
+  // one that is gone by now has nothing to keep
+  fs.unlinkSync(file);
+  assert.equal(setAside(file, 200), null);
 });
 
 // fs.renameSync standing in for a file another program is holding

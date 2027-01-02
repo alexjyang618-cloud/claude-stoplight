@@ -34,6 +34,13 @@ test('Claude Code is looked for where its installer puts it, then along PATH', (
   assert.deepEqual(renew.candidates({}, 'win32'), []);
 });
 
+test('the folders on PATH are those that say where they are, out of their quotes', () => {
+  assert.deepEqual(renew.pathDirs({ Path: ' C:\\a ;"C:\\b c";;.;rel\\bin;C:\\a' }, 'win32'), ['C:\\a', 'C:\\b c', 'C:\\a']);
+  assert.deepEqual(renew.pathDirs({ PATH: '/usr/bin::bin:/opt/x' }, 'linux'), ['/usr/bin', '/opt/x']);
+  // (only Windows reads the name of a variable in any case)
+  assert.deepEqual(renew.pathDirs({ Path: '/usr/bin' }, 'linux'), []);
+});
+
 test('the first one that exists is the one that is run', () => {
   const env = { USERPROFILE: 'C:\\Users\\Al', PATH: 'C:\\Users\\Al\\AppData\\Roaming\\npm', ComSpec: 'C:\\Windows\\System32\\cmd.exe' };
   const exe = renew.find(env, 'win32', (f) => f.endsWith('.local\\bin\\claude.exe') || f.endsWith('npm\\claude.cmd'));
@@ -160,5 +167,26 @@ test('a run that does not finish is ended with everything it started', { skip: p
         await new Promise((resolve) => setTimeout(resolve, 50));
       }
     }
+  }
+});
+
+// Windows gives the number of a process that has ended to the next one that
+// asks, and ending by number is all taskkill can do.
+test('a run that has already ended is not ended again by its number, which may be another program\'s by then', { skip: process.platform !== 'win32' && 'Windows only' }, async () => {
+  const { spawn } = require('child_process');
+  // (ends by itself in the end, so that a failure here leaves nothing behind)
+  const bystander = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 30000)'], { stdio: 'ignore', windowsHide: true });
+  try {
+    await new Promise((resolve, reject) => bystander.once('spawn', resolve).once('error', reject));
+    let asked = 0;
+    const ended = (how) => Object.assign({ pid: bystander.pid, exitCode: null, signalCode: null, kill: () => (asked += 1) }, how);
+    await renew.endTree(ended({ exitCode: 0 }));
+    await renew.endTree(ended({ signalCode: 'SIGTERM' }));
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    assert.equal(bystander.exitCode, null, 'the program that has the number now was ended');
+    assert.equal(bystander.signalCode, null);
+    assert.equal(asked, 0);
+  } finally {
+    bystander.kill();
   }
 });
