@@ -81,7 +81,9 @@ test('the keyboard is given back by a panel that is shut from it, and not by one
   const hovered = { open: true, pinned: false };
   // held open for the keyboard, and shut: Esc, or the shortcut again
   assert.equal(W.keyboardAfter(pinned, shut, false), 'give');
-  assert.equal(W.keyboardAfter(hovered, shut), null);
+  // opened by the pointer, and clicked: shut with Esc, or by the pointer leaving
+  assert.equal(W.keyboardAfter(hovered, shut, true), 'give');
+  assert.equal(W.keyboardAfter(hovered, shut, false), null);
   // the keyboard has gone to another window, and the pointer keeps the panel
   // open: what it was opened over is no longer where the user was last
   assert.equal(W.keyboardAfter(pinned, hovered, false), 'forget');

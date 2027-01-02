@@ -2672,6 +2672,10 @@ function createWindow() {
     event.preventDefault();
     popUp(buildMenu());
   });
+  // (the page shuts the panel at it, and says only that it is shut)
+  win.webContents.on('before-input-event', (_e, input) => {
+    if (input.type === 'keyDown' && input.key === 'Escape') escapedAt = Date.now();
+  });
   // Alt+F4 with the keyboard on the panel would close the widget's one window
   // for good: it shuts the panel instead, and only quitting closes the window.
   win.on('close', (event) => {
@@ -4391,6 +4395,7 @@ function buildMenu() {
 }
 
 let openedOver = 0; // the window that had the keyboard when the panel took it
+let escapedAt = 0; // when Esc was last pressed on the page, until something has come of it
 
 // Opens the panel and leaves it open, with the keyboard on it, until the user
 // presses Esc or goes elsewhere; asked again, it closes. The way in for the
@@ -4442,11 +4447,12 @@ ipcMain.on('widget:live', (_e, region) => {
     bridge: r.open && Array.isArray(r.bridge) && r.bridge.length === 3 && r.bridge.every((q) => q && Number.isFinite(q.x) && Number.isFinite(q.y)) ? r.bridge.map((q) => ({ x: q.x, y: q.y })) : null,
   };
   if (live.open !== wasOpen) letClicksPass();
-  // A panel opened for the keyboard has been shut from it (Esc, or the shortcut
-  // again): what is typed next is for the window it was opened over.
-  const keyboard = windowsLib.keyboardAfter(was, live);
+  // A panel has been shut from the keyboard (Esc, or the shortcut again): what is
+  // typed next is for the window it was opened over, or the one behind it.
+  const keyboard = windowsLib.keyboardAfter(was, live, Date.now() - escapedAt < 500);
   if (keyboard === 'give') giveKeyboardBack();
   else if (keyboard === 'forget') openedOver = 0;
+  if (!live.open) escapedAt = 0;
   // The panel has opened, however it was opened: what it shows is worth
   // bringing up to date. (Both are spaced out by those who do them.)
   if (live.open && !wasOpen) {
