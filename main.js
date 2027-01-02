@@ -4432,8 +4432,8 @@ ipcMain.on('widget:live', (_e, region) => {
   const r = region && typeof region === 'object' ? region : {};
   // (the plate with the activity figures on it: the usage, or the day's work)
   const usage = Boolean(r.open && r.usage);
-  const wasOpen = live.open;
-  const wasPinned = live.pinned;
+  const was = live;
+  const wasOpen = was.open;
   live = {
     open: Boolean(r.open),
     pinned: Boolean(r.open && r.pinned),
@@ -4444,7 +4444,9 @@ ipcMain.on('widget:live', (_e, region) => {
   if (live.open !== wasOpen) letClicksPass();
   // A panel opened for the keyboard has been shut from it (Esc, or the shortcut
   // again): what is typed next is for the window it was opened over.
-  if (wasPinned && !live.open) giveKeyboardBack();
+  const keyboard = windowsLib.keyboardAfter(was, live);
+  if (keyboard === 'give') giveKeyboardBack();
+  else if (keyboard === 'forget') openedOver = 0;
   // The panel has opened, however it was opened: what it shows is worth
   // bringing up to date. (Both are spaced out by those who do them.)
   if (live.open && !wasOpen) {
