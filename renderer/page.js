@@ -136,21 +136,27 @@
   // A finished turn is seen once its row has been in view for this long.
   const SEEN_MS = 800;
 
-  // Looks again at which unread rows are in view: `shown`, a Set of ids.
-  // `inView` (a Map, kept between looks) says since when each has been. Returns
-  // the ids that are to be said to have been seen, each of them once: those
-  // that have now been in view long enough, among them one that has just left
-  // it. One that left sooner counts from the beginning should it come back.
+  // Looks again at which unread rows are in view: `shown`, a Map of each one's
+  // session id -> which turn of it the row shows, by when it ended (a
+  // session's `unreadAt`). `inView` (a Map, kept between looks) says since
+  // when each has been. Returns the turns that are to be said to have been
+  // seen, [{ id, at }], each of them once: those that have now been in view
+  // long enough, among them one that has just left it. One that left sooner
+  // counts from the beginning should it come back.
+  //
+  // It is a turn that is in view, and not a session: a row that comes to show
+  // another turn (a cloud session's that has finished again, or stopped, with
+  // nothing seen of it at work in between) has shown that one from then.
   function look(inView, shown, now) {
     const seen = [];
     for (const [id, row] of inView) {
       if (!row.told && now - row.since >= SEEN_MS) {
         row.told = true;
-        seen.push(id);
+        seen.push({ id, at: row.at });
       }
-      if (!shown.has(id)) inView.delete(id);
+      if (!shown.has(id) || shown.get(id) !== row.at) inView.delete(id);
     }
-    for (const id of shown) if (!inView.has(id)) inView.set(id, { since: now, told: false });
+    for (const [id, at] of shown) if (!inView.has(id)) inView.set(id, { since: now, told: false, at });
     return seen;
   }
 
@@ -162,8 +168,12 @@
   // if that is what the word was about (`about`, as restAbout has it) when the
   // panel opened. A turn that stopped on an error is not one of them: its word
   // is "Stopped", and it stays until its row has been looked at.
+  //
+  // Each is said with which turn it is, [{ id, at }] as look has them: main
+  // hears of it a moment later, and the session may have finished another by
+  // then, which the word did not count.
   function seenOnOpening(about, sessions) {
-    return about === 'finished' ? sessions.filter((s) => s.unread && !s.failure).map((s) => s.id) : [];
+    return about === 'finished' ? sessions.filter((s) => s.unread && !s.failure).map((s) => ({ id: s.id, at: s.unreadAt })) : [];
   }
 
   // The sessions as the open panel shows them: as main has them, except that

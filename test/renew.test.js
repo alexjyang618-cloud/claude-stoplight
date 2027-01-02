@@ -170,6 +170,89 @@ test('a run that does not finish is ended with everything it started', { skip: p
   }
 });
 
+// Between finding a run still going and ending it by its number, nothing else
+// may happen here: were its end heard in that time, the number would be free
+// for Windows to give to another program. So the ending is done in the one
+// breath, and is over before anything else is.
+test('a run is ended, with what it started, before anything else is done here', { skip: process.platform !== 'win32' && 'Windows only' }, async () => {
+  const { spawn } = require('child_process');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'telltale-renew-'));
+  const alive = (pid) => {
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  let pid = 0;
+  let child = null;
+  try {
+    const script = path.join(dir, 'worker.js');
+    const out = path.join(dir, 'pid');
+    // (ends by itself in the end, so that a failure here leaves nothing behind)
+    fs.writeFileSync(script, `require('fs').writeFileSync(${JSON.stringify(out)}, String(process.pid)); setTimeout(() => {}, 30000);`);
+    const shim = path.join(dir, 'claude.cmd');
+    fs.writeFileSync(shim, `@echo off\r\n"${process.execPath}" "${script}" %*\r\n`);
+    const l = renew.launcher(shim, 'win32', process.env);
+    child = spawn(l.file, l.args, { cwd: dir, windowsHide: true, windowsVerbatimArguments: true, stdio: 'ignore' });
+    for (let tries = 0; tries < 100 && !fs.existsSync(out); tries += 1) await new Promise((resolve) => setTimeout(resolve, 50));
+    pid = Number(fs.readFileSync(out, 'utf8'));
+    assert.equal(alive(pid), true);
+    let heard = false;
+    child.once('exit', () => (heard = true));
+    const ending = renew.endTree(child);
+    // not a moment later: now, with its own end not yet heard of here
+    assert.equal(heard, false);
+    assert.equal(alive(pid), false, 'the program under the shim was still running when the ending of it returned');
+    await ending;
+  } finally {
+    if (pid && alive(pid)) process.kill(pid);
+    if (child && child.exitCode === null) child.kill();
+    for (let tries = 0; ; tries += 1) {
+      try {
+        fs.rmSync(dir, { recursive: true, force: true });
+        break;
+      } catch (err) {
+        if (tries >= 40) break;
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+    }
+  }
+});
+
+test('where taskkill cannot end a run in the time it is given, the run itself is ended and that is the end of it', async () => {
+  let kills = 0;
+  // (a number no program has or can have: nothing here is to reach a real one)
+  const NOBODY = 4294967292;
+  const child = { pid: NOBODY, exitCode: null, signalCode: null, kill: () => (kills += 1) };
+  const asked = [];
+  // (as Node says it of a program it had to stop for running too long)
+  const stalled = (file, args, options) => {
+    asked.push({ file, args, options });
+    return { status: null, signal: 'SIGTERM', error: Object.assign(new Error('spawnSync taskkill.exe ETIMEDOUT'), { code: 'ETIMEDOUT' }) };
+  };
+  await renew.endTree(child, { platform: 'win32', run: stalled });
+  assert.equal(kills, 1);
+  assert.equal(asked.length, 1);
+  assert.match(asked[0].file, /System32[\\/]taskkill\.exe$/);
+  assert.deepEqual(asked[0].args, ['/pid', String(NOBODY), '/t', '/f']);
+  // it is given a time, and no longer
+  assert.equal(asked[0].options.timeout, renew.END_MS);
+  assert.ok(renew.END_MS > 0 && renew.END_MS <= 10000);
+  // one that could not be started at all, or that threw: the same
+  await renew.endTree(child, { platform: 'win32', run: () => ({ error: new Error('ENOENT') }) });
+  await renew.endTree(child, { platform: 'win32', run: () => { throw new Error('no'); } });
+  assert.equal(kills, 3);
+  // and where it did end it, there is nothing left to end
+  await renew.endTree(child, { platform: 'win32', run: () => ({ status: 0 }) });
+  assert.equal(kills, 3);
+  // anywhere but on Windows the run is all there is
+  let ran = 0;
+  await renew.endTree(child, { platform: 'linux', run: () => (ran += 1) });
+  assert.deepEqual([kills, ran], [4, 0]);
+});
+
 // Windows gives the number of a process that has ended to the next one that
 // asks, and ending by number is all taskkill can do.
 test('a run that has already ended is not ended again by its number, which may be another program\'s by then', { skip: process.platform !== 'win32' && 'Windows only' }, async () => {

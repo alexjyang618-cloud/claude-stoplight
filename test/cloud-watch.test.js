@@ -464,6 +464,22 @@ test('a finished turn looked at on the widget is written down at once, and is no
   assert.deepEqual(next.saves.at(-1).seen, []);
 });
 
+test('a turn said to have been looked at is written down as the turn it was', async (t) => {
+  const h = harness();
+  t.after(() => h.watch.stop());
+  h.answer.body = { data: [{ id: 'a', state: 'finished', unread: true }, { id: 'b', state: 'finished', unread: true }] };
+  await h.watch.start();
+  const written = h.saves.length;
+  // an earlier turn than the one the row shows now: that one is written down, and the row's is still new
+  h.watch.seen([['b', START - 60 * MIN]]);
+  assert.deepEqual(h.saves.at(-1).seen, [['b', START - 60 * MIN]]);
+  h.watch.seen([['b', START - MIN], 'a']);
+  assert.deepEqual(h.saves.at(-1).seen, [['b', START - MIN], ['a', START - MIN]]);
+  // (nothing new to write, nothing written)
+  h.watch.seen([['a', START - MIN], ['b', START - 60 * MIN]]);
+  assert.equal(h.saves.length, written + 2);
+});
+
 test('stopped, it asks nothing more; and what is saved is what it starts from', async (t) => {
   const h = harness();
   h.answer.body = { data: [{ id: 'a', state: 'waiting' }] };

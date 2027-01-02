@@ -607,10 +607,68 @@ test('a request asked before its call was written is kept anew once the call is,
   const q = again();
   q.apply([codex.askedStill(q.f, kept)], since);
   assert.deepEqual([q.s.state, q.view().wait.subject], ['permission', 'npm publish']);
-  // (by what was written down as the hook came, it was not found)
-  assert.equal(codex.askedStill(again().f, first), null);
   // a call with nothing to know it by changes nothing that is kept
   assert.equal(p.take(call(T + 5 * SEC, undefined, 'Search', 'node releases')), null);
+});
+
+test('a request whose call was written after the widget was shut is still waited for, and named only where one call can be the one', () => {
+  const since = T + 3 * SEC;
+  const replay = (recs) => {
+    const q = player();
+    for (const rec of [meta(), start(T), ...recs]) q.take(rec);
+    return q;
+  };
+  const gitStatus = call(T + SEC, 'a', 'Shell', 'git status');
+  const publish = call(T + 4 * SEC, 'b', 'Shell', 'npm publish', { full: 'npm publish --tag next' });
+  const notes = call(T + 5 * SEC, 'c', 'Edit', 'release-notes.md');
+  const keptOf = (calls) => codex.waitsKept([['thread-1', codex.waitKept(asking(calls, bash('npm publish'), null).f, since)]]).get('thread-1');
+  const wait = (q) => [q.s.state, q.view().wait.tool, q.view().wait.subject, q.view().wait.full];
+
+  // Nothing was open as the hook came, and the widget was shut before the call
+  // was written. It is the one call open now: if Codex is still asking, it is
+  // asking about that.
+  const none = keptOf([]);
+  assert.deepEqual([none.calls, none.open], [[], []]);
+  let q = replay([publish]);
+  q.apply([codex.askedStill(q.f, none)], since);
+  assert.deepEqual(wait(q), ['permission', 'Shell', 'npm publish', 'npm publish --tag next']);
+  q.take(result(T + MIN, 'b'));
+  assert.equal(q.s.state, 'working');
+
+  // git status was running as the hook came, and has finished since; the
+  // request's own call, written after, has not
+  const one = keptOf([['a', 'Shell', 'git status']]);
+  assert.deepEqual([one.calls, one.open], [[], ['a']]);
+  q = replay([gitStatus, publish, result(T + 6 * SEC, 'a')]);
+  q.apply([codex.askedStill(q.f, one)], since);
+  assert.deepEqual(wait(q), ['permission', 'Shell', 'npm publish', 'npm publish --tag next']);
+
+  // More than one is open, and nothing kept says which: it is waited for, and
+  // said to be for none of them. Not for the one the session made last.
+  for (const recs of [[gitStatus, publish, notes], [publish, notes], [gitStatus, publish, notes, result(T + 6 * SEC, 'a')]]) {
+    q = replay(recs);
+    q.apply([codex.askedStill(q.f, recs[0] === gitStatus ? one : none)], since);
+    assert.deepEqual(wait(q), ['permission', 'Shell', null, null]);
+    assert.deepEqual([q.view().tool, q.view().subject], ['Edit', 'release-notes.md']);
+    // it is over once none of them is open, as it would have been
+    for (const id of ['a', 'b']) q.take(result(T + MIN, id));
+    assert.equal(q.s.state, 'permission');
+    q.take(result(T + 2 * MIN, 'c'));
+    assert.equal(q.s.state, 'working');
+  }
+
+  // Answered while the widget was shut: its call has run, and for a moment since
+  // the hook nothing was open. What the turn has gone on to is not asked about.
+  q = replay([publish, result(T + 30 * SEC, 'b'), notes]);
+  assert.equal(codex.askedStill(q.f, none), null);
+  q = replay([gitStatus, publish, result(T + 6 * SEC, 'a'), result(T + 30 * SEC, 'b'), notes]);
+  assert.equal(codex.askedStill(q.f, one), null);
+  // (a moment with nothing open before the hook came says nothing of it)
+  q = replay([gitStatus, result(T + 2 * SEC, 'a'), publish]);
+  q.apply([codex.askedStill(q.f, none)], since);
+  assert.equal(q.view().wait.subject, 'npm publish');
+  // and with nothing open now, there is nothing it can be asking about
+  assert.equal(codex.askedStill(replay([]).f, none), null);
 });
 
 test('a request put back is not said to be for a call that was open before it, where its own has been made since', () => {
@@ -623,10 +681,10 @@ test('a request put back is not said to be for a call that was open before it, w
   const q = player();
   for (const rec of [meta(), start(T), call(T + SEC, 'a', 'Shell', 'git status'), call(T + 4 * SEC, 'b', 'Shell', 'npm publish')]) q.take(rec);
   q.apply([codex.askedStill(q.f, kept)], since);
-  // it is up again, and no call is taken for it: it is said with the one the
-  // session is on now (lib/sessions.js), the last that was made
+  // it is up again, and no call is taken for it: nothing kept says which of
+  // the two it is, and it is not said to be for either
   assert.equal(q.f.awaited.subject, null);
-  assert.deepEqual([q.s.state, q.view().wait.tool, q.view().wait.subject], ['permission', 'Shell', 'npm publish']);
+  assert.deepEqual([q.s.state, q.view().wait.tool, q.view().wait.subject], ['permission', 'Shell', null]);
   // with nothing made since, the one that was open then is still taken for it
   const r = player();
   for (const rec of [meta(), start(T), call(T + SEC, 'a', 'Shell', 'git status')]) r.take(rec);
@@ -702,7 +760,7 @@ test("another thread's turn that began and ended between two looks at the progra
   assert.equal(look(T + 20 * MIN + 5 * SEC, [7, 12, 13]), false);
   assert.equal(look(T + 20 * MIN + 5 * SEC + 700, [7, 12, 13]), false);
   assert.equal(look(T + 20 * MIN + 5 * SEC + 2100, [7, 12, 13]), true);
-  // (a turn's end is written in whole seconds: one that reads as just before the last look may have been after it)
+  // (it is when an end is read that counts: one dated just before the last look, and read after it)
   const q = codex.follower('b');
   for (const rec of [meta({ id: 'b', session: 'b' }), start(T), call(T + SEC, 'a', 'Shell', 'npm publish')]) codex.take(q, rec);
   codex.asked(q, bash('npm publish'), T + 2 * SEC, [7]);
@@ -737,21 +795,74 @@ test("a turn another thread ended before the clock was put back does not keep a 
   // as main.js takes the hook and then looks
   const look = (now, children) => {
     const w = p.f.awaited;
-    if (codex.worksAlone(waiting, threads, pidOf, now)) return codex.runsSince(w, children, now, RUNNING);
+    if (codex.worksAlone(waiting, threads, pidOf)) return codex.runsSince(w, children, now, RUNNING);
     Object.assign(w, { before: null, since: null });
     return false;
   };
   const came = BACK + 2 * SEC;
-  codex.asked(p.f, bash('npm publish'), came, codex.worksAlone(waiting, threads, pidOf, came) ? [7] : null);
+  codex.asked(p.f, bash('npm publish'), came, codex.worksAlone(waiting, threads, pidOf) ? [7] : null);
   assert.deepEqual([...p.f.awaited.before], [7]);
   // allowed in Codex's own window, the command is told once it has run a moment
   assert.equal(look(came + 700, [7, 13]), false);
   assert.equal(look(came + 1400, [7, 13]), false);
   assert.equal(look(came + 2300, [7, 13]), true);
-  // (a turn that ended by the clock as it now stands is weighed as ever)
+  // (a turn that ends after that is weighed as ever)
   codex.take(other.f, start(came + 3 * SEC, 'x2'));
   codex.take(other.f, end(came + 4 * SEC, { turn: 'x2' }));
-  assert.equal(codex.worksAlone(waiting, threads, pidOf, came + 4 * SEC + 500), false);
+  assert.equal(codex.worksAlone(waiting, threads, pidOf), false);
+  // And one whose end is read while the hook is being taken, after the
+  // programs were looked at for it and before the request is made of it: what
+  // it started is not among them.
+  const q = player('c');
+  for (const rec of [meta({ id: 'c', session: 'c' }), start(BACK), call(BACK + SEC, 'a', 'Shell', 'npm publish')]) q.take(rec);
+  const asking = { thread: 'c', session: 'c', f: q.f };
+  const seen = codex.endsSeen();
+  codex.take(other.f, start(came + 5 * SEC, 'x3'));
+  codex.take(other.f, end(came + 6 * SEC, { turn: 'x3' }));
+  codex.asked(q.f, bash('npm publish'), came + 6 * SEC, [7], seen);
+  assert.equal(codex.worksAlone(asking, [asking, other], pidOf), false);
+});
+
+test("another thread's turn between two looks is not missed when the clock is put back, before it or after", () => {
+  const RUNNING = 1500;
+  const HOUR = 60 * MIN;
+  const pidOf = () => 100;
+  // `back`: how far the clock is put back; `first`: whether that is before the other thread's turn
+  for (const [back, first] of [[HOUR, false], [HOUR, true], [3 * SEC, false], [3 * SEC, true]]) {
+    const p = player('b');
+    p.take(meta({ id: 'b', session: 'b' }));
+    p.take(start(T));
+    p.take(call(T + SEC, 'a', 'Shell', 'npm publish'));
+    const waiting = { thread: 'b', session: 'b', f: p.f };
+    const other = { thread: 'X', session: 'X', f: codex.follower('X') };
+    const threads = [waiting, other];
+    // as main.js looks: what was seen is let go of while the thread is not alone
+    const look = (now, children) => {
+      const w = p.f.awaited;
+      if (codex.worksAlone(waiting, threads, pidOf)) return codex.runsSince(w, children, now, RUNNING);
+      Object.assign(w, { before: null, since: null });
+      return false;
+    };
+    codex.asked(p.f, bash('npm publish'), T + 2 * SEC, [7]);
+    assert.equal(look(T + 10 * MIN, [7]), false);
+    // Between two looks the other thread has a whole turn, and leaves a
+    // program (12) running; the clock is put back before the next look.
+    const by = first ? back : 0;
+    codex.take(other.f, start(T + 10 * MIN + SEC - by, 'x1'));
+    codex.take(other.f, end(T + 10 * MIN + 2 * SEC - by, { turn: 'x1' }));
+    const NOW = T + 10 * MIN + 5 * SEC - back;
+    // its program is not taken for the command allowed, at this look or any after
+    assert.equal(look(NOW, [7, 12]), false);
+    assert.equal(p.f.awaited.before, null, `${back} ${first}`);
+    assert.equal(look(NOW + 700, [7, 12]), false);
+    assert.equal(look(NOW + 1400, [7, 12]), false);
+    assert.equal(look(NOW + 2800, [7, 12]), false);
+    assert.equal(look(NOW + MIN, [7, 12]), false);
+    // and the request is still there to be told by the command that is allowed
+    assert.equal(look(NOW + MIN + 700, [7, 12, 13]), false);
+    assert.equal(look(NOW + MIN + 1400, [7, 12, 13]), false);
+    assert.equal(look(NOW + MIN + 2300, [7, 12, 13]), true);
+  }
 });
 
 test('a call that comes back as still running says whether it is the one that was asked about', () => {
@@ -817,7 +928,7 @@ test('what its process started while a request was held for the panel is no answ
   // of, Codex asks in its own window, having asked nobody until then: what is
   // running as it is let go of is what was there.
   const w = ask();
-  codex.askedThere(w, [7, 12], T + 22 * SEC);
+  codex.askedThere(w, [7, 12]);
   assert.equal(codex.runsSince(w, [7, 12], T + 22700, RUNNING), false);
   assert.equal(codex.runsSince(w, [7, 12], T + 24800, RUNNING), false);
   assert.equal(codex.runsSince(w, [7, 12], T + 10 * MIN, RUNNING), false);
@@ -828,14 +939,14 @@ test('what its process started while a request was held for the panel is no answ
   // thread is at work in the process, or it has none on record), what was
   // seen as the hook came is not gone by either: the first look says.
   const blind = ask();
-  codex.askedThere(blind, null, T + 22 * SEC);
+  codex.askedThere(blind, null);
   assert.equal(blind.before, null);
   assert.equal(codex.runsSince(blind, [7, 12], T + 22700, RUNNING), false);
   assert.equal(codex.runsSince(blind, [7, 12], T + 24800, RUNNING), false);
   // (and a program seen new before it was let go of is forgotten with the rest)
   const seen = ask();
   codex.runsSince(seen, [7, 11, 12], T + 2700, RUNNING);
-  codex.askedThere(seen, [7, 12], T + 22 * SEC);
+  codex.askedThere(seen, [7, 12]);
   assert.equal(seen.since, null);
   assert.equal(codex.runsSince(seen, [7, 12], T + 30 * SEC, RUNNING), false);
 });
