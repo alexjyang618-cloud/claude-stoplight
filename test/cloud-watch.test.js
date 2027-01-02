@@ -400,6 +400,44 @@ test('signed in as another, the sessions held are no longer shown, and the list 
   assert.deepEqual(h.told.at(-1), { ids: ['b:working'], news: false });
 });
 
+test('started again just after signing in as another, what the next answer lists is how things stand, and no news', async (t) => {
+  const first = harness();
+  first.creds = { token: 'tok-one', expired: false, who: 'account-a' };
+  first.answer.body = { data: [{ id: 'a', state: 'waiting' }] };
+  await first.watch.start();
+  first.watch.stop();
+  const again = harness({ saved: first.saves.at(-1) });
+  t.after(() => again.watch.stop());
+  again.t = first.t + 2 * MIN;
+  again.creds = { token: 'tok-two', expired: false, who: 'account-b' };
+  again.answer.body = { data: [{ id: 'b', state: 'waiting' }] };
+  await again.watch.start();
+  // the list is not old, so it is not asked for yet
+  assert.equal(again.calls.length, 0);
+  assert.deepEqual(again.told.at(-1), { ids: [], news: false });
+  // nor is it news where the widget was started once more before that answer
+  again.watch.stop();
+  const once = harness({ saved: again.saves.at(-1) });
+  t.after(() => once.watch.stop());
+  once.t = again.t + MIN / 2;
+  once.creds = again.creds;
+  once.answer = again.answer;
+  await once.watch.start();
+  assert.equal(once.calls.length, 0);
+  for (const h of [again, once]) {
+    if (h === again) await h.watch.start();
+    h.t = first.t + 3 * MIN;
+    await h.watch.look('open');
+    assert.equal(h.calls.length, 1);
+    assert.deepEqual(h.told.at(-1), { ids: ['b:waiting'], news: false });
+  }
+  // from then on what changes is
+  once.t += 3 * MIN;
+  once.answer = { status: 200, body: { data: [{ id: 'b', state: 'finished' }] } };
+  await once.watch.look('open');
+  assert.deepEqual(once.told.at(-1), { ids: ['b:finished'], news: true });
+});
+
 test('stopped, it asks nothing more; and what is saved is what it starts from', async (t) => {
   const h = harness();
   h.answer.body = { data: [{ id: 'a', state: 'waiting' }] };
