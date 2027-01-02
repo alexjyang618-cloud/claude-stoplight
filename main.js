@@ -903,8 +903,10 @@ function applyCodex(id, event, payload, now, ask, replay) {
     // something written after it was taken off. That is asked of a line read
     // as it is written as much as of one read over: the file is looked at
     // every second or so, and a call written a moment before the row was
-    // removed is read a moment after.
-    if (dismissLib.hidden(event, payload, sessionLib.BLOCKED, { replay: true, at: codexLib.writtenBy(event, now), removedAt: dismissed.get(id) }) !== 'wake') {
+    // removed is read a moment after. (Unless the clock has been put back
+    // since it was taken off, and no line can be weighed: lib/dismiss.js.)
+    const removedAt = dismissed.get(id);
+    if (dismissLib.hidden(event, payload, sessionLib.BLOCKED, { replay: dismissLib.weighed(removedAt, Date.now(), replay), at: codexLib.writtenBy(event, now), removedAt }) !== 'wake') {
       keepHidden(id, event, payload, now, ask);
       return null;
     }
