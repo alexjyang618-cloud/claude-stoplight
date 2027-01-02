@@ -40,6 +40,7 @@
 - **A session resumed from the tray menu and then closed could drop out of Resume a session**, if Telltale had been restarted in between.
 - **Turning Claude Code off in Settings while two of its requests were held for the panel stopped half way**: its cloud sessions went on being asked about, and the sessions were not saved.
 - **A clock put forward after a session began dropped that session as dead**, and a clock put back left one reading Working for as long as it was put back by.
+- **A session started under a process id that another program had used not long before could drop off the panel a moment after it appeared**, and come back as one Telltale no longer knew the window of. It happened most after a while with no session open.
 - **A session was marked as seen when its window had been found but Windows had not brought it to the front.**
 
 **Fixed: cloud sessions**
