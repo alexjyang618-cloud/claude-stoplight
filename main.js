@@ -3819,66 +3819,30 @@ function removeWrapperFiles() {
   }
 }
 
+// Try the wrapper that has been written (lib/statusline.js: trial, which says
+// what it has to do, and sees that the trying always ends). Resolves to
+// whether it is one to use.
 function tryWrapper() {
-  return new Promise((resolve) => {
-    const nonce = crypto.randomBytes(8).toString('hex');
-    let heard = false;
-    let printed = 0;
-    let done = false;
-    let timer = null;
-    let child = null;
-    const finish = (ok, why, after) => {
-      if (done) return;
-      done = true;
-      clearTimeout(timer);
-      wrapperTrials.delete(nonce);
-      livenessLog(ok ? 'status line: the wrapper works' : `status line: the wrapper was not used (${why})`);
-      resolve(after ? after.then(() => ok) : ok);
-    };
-    wrapperTrials.set(nonce, () => {
-      heard = true;
-    });
-    try {
-      child = spawn(
+  const nonce = crypto.randomBytes(8).toString('hex');
+  const trial = statusline.trial({
+    start: () => {
+      const child = spawn(
         'powershell.exe',
         ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(DATA_DIR, statusline.FILES.wrapper)],
         { windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'], cwd: os.homedir() }
       );
-    } catch (err) {
-      finish(false, err.message);
-      return;
-    }
-    // (the user's own command is what hangs, two processes further down, and
-    // ending the wrapper alone would leave it there: lib/renew.js)
-    timer = setTimeout(() => finish(false, 'it did not finish in 20 s', renewal.endTree(child)), 20000);
-    child.stdout.on('data', (chunk) => {
-      printed += chunk.length;
-    });
-    child.stdin.on('error', () => {});
-    child.on('error', (err) => finish(false, err.message));
-    child.on('close', (code) => {
-      // (the 20 s were for the wrapper to run in: it has, and what is waited
-      // for below has its own three)
-      clearTimeout(timer);
-      if (code !== 0) {
-        finish(false, `exit code ${code}`);
-        return;
-      }
-      // a status line that shows nothing through the wrapper is not one to risk
-      if (!printed) {
-        finish(false, 'the status line printed nothing through it');
-        return;
-      }
-      // the wrapper does not wait for its forward: give that a moment to land
-      const until = Date.now() + 3000;
-      const check = () => {
-        if (heard) finish(true);
-        else if (Date.now() > until) finish(false, 'its forward never arrived');
-        else setTimeout(check, 100);
-      };
-      check();
-    });
-    child.stdin.end(JSON.stringify(statusline.samplePayload(nonce, os.homedir())));
+      child.stdin.on('error', () => {});
+      child.stdin.end(JSON.stringify(statusline.samplePayload(nonce, os.homedir())));
+      return child;
+    },
+    end: renewal.endTree,
+  });
+  // (its forward comes in on the port, carrying this: handleStatusLine)
+  wrapperTrials.set(nonce, trial.heard);
+  return trial.done.then(({ ok, why }) => {
+    wrapperTrials.delete(nonce);
+    livenessLog(ok ? 'status line: the wrapper works' : `status line: the wrapper was not used (${why})`);
+    return ok;
   });
 }
 
