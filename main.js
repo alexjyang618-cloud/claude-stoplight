@@ -4147,6 +4147,7 @@ function theUpdater() {
 }
 
 function lookForUpdates() {
+  if (quitting) return; // (a look that falls due on the way out is not begun)
   const u = theUpdater();
   if (u) u.checkForUpdates().catch(() => {});
 }
@@ -4984,6 +4985,8 @@ if (!app.requestSingleInstanceLock()) {
 
   app.on('before-quit', () => {
     quitting = true;
+    // (a port that is still being tried for is not taken on the way out)
+    stopTrying();
   });
   app.on('will-quit', () => {
     globalShortcut.unregisterAll();
