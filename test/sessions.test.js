@@ -938,6 +938,37 @@ test("what a subagent in the background was asking is still that subagent's afte
   assert.deepEqual([lost.state, lost.wait.kind], ['permission', 'permission']);
 });
 
+test('what a subagent was asking before a restart is over at the next prompt that is typed, if nothing has been heard from it', () => {
+  const p = play();
+  p.at(0, 'UserPromptSubmit', { prompt: 'go' });
+  p.at(1, 'SubagentStart', agent('a1'));
+  p.at(2, 'Stop', running('a1'));
+  p.at(60, 'PermissionRequest', agent('a1', bash('npm publish')));
+  const saved = JSON.parse(JSON.stringify(S.serialize(p.s)));
+  const again = (sec) => S.restore(JSON.parse(JSON.stringify(saved)), T0 + sec * SEC);
+  // It was answered, and the subagent ended, while the widget was shut, and
+  // Claude Code's record of the session has no status to say so. A result
+  // handed to the conversation is nobody typing, and no sign of it.
+  p.s = again(120);
+  p.at(125, 'UserPromptSubmit', NOTICE);
+  assert.equal(p.lamp(), 'permission');
+  // A prompt that is typed is: it ends what the main conversation was asking
+  // too, and the lamp is not red through the whole of the turn it begins.
+  p.at(130, 'UserPromptSubmit', { prompt: 'and then' });
+  assert.deepEqual([p.lamp(), p.view().agents.map((a) => a.waiting)], ['working', [false]]);
+  // (the subagent is as any brought back and not heard from: let go of after its silence)
+  assert.ok(S.onTime(p.s, T0 + 60 * SEC + S.AGENT_QUIET_MS, null));
+  assert.equal(p.s.agents.size, 0);
+  // One that has asked again since the restart is there to say when it is
+  // answered, as any subagent is: that is not over at a prompt.
+  p.s = again(120);
+  p.at(125, 'PermissionRequest', agent('a1', bash('npm publish')));
+  p.at(130, 'UserPromptSubmit', { prompt: 'and then' });
+  assert.equal(p.lamp(), 'permission');
+  p.at(140, 'PostToolUse', agent('a1', bash('npm publish')));
+  assert.equal(p.lamp(), 'working');
+});
+
 test('only subagents that outlive a turn are kept, and only those that make sense are brought back', () => {
   const p = play();
   p.at(0, 'UserPromptSubmit');
