@@ -517,7 +517,7 @@ test('a request that can only be answered in its own window stays up when anothe
     // the first is too long to be read here, so it has no buttons; the second has them
     p.s = asked(p.s, 1, by(bash('y'.repeat(5000))), 'q1');
     p.s = asked(p.s, 1.1, by(bash('npm test')), 'q2');
-    assert.deepEqual([p.view().wait.ask, p.view().wait.more, S.openAsks(p.s)], [null, true, ['q2']]);
+    assert.deepEqual([S.allWaits(p.s).length, S.openAsks(p.s)], [2, ['q2']]);
     // the second is answered, and Claude is still waiting for the first
     S.answered(p.s, 'q2', T0 + 5 * SEC);
     assert.deepEqual([p.lamp(), p.view().wait.more, S.openAsks(p.s)], ['permission', true, []]);
@@ -535,6 +535,44 @@ test('a request that can only be answered in its own window stays up when anothe
     p.at(35, 'PostToolUse', by(bash('one')));
     assert.deepEqual([p.lamp(), p.view().wait.subject], ['permission', 'two']);
     p.at(36, 'PermissionDenied', by(bash('two')));
+    assert.equal(p.lamp(), 'working');
+  }
+});
+
+test('of the requests that are up, one that can be answered here is shown before one that cannot', () => {
+  const long = bash('y'.repeat(5000));
+  const fetch = { tool_name: 'WebFetch', tool_input: { url: 'https://two.example/' } };
+  for (const who of [{}, agent('a1')]) {
+    const by = (payload) => Object.assign({}, payload, who);
+    const p = play();
+    p.at(0, 'UserPromptSubmit');
+    // The first is too long to be read here, and has no buttons. The second
+    // has them, and is the one shown: the first is allowed in Claude Code's
+    // own window and may run for minutes, and all that while the prompt that
+    // is up is the second.
+    p.s = asked(p.s, 1, by(long), 'q1');
+    p.s = asked(p.s, 1.1, by(bash('npm test')), 'q2');
+    assert.deepEqual([p.view().wait.ask, p.view().wait.subject, S.allWaits(p.s).length], ['q2', 'npm test', 2]);
+    // the first has run: it is no longer asked about, and the second still is
+    p.at(9 * 60, 'PostToolUse', by(long));
+    assert.deepEqual([p.lamp(), p.view().wait.ask, S.allWaits(p.s).length], ['permission', 'q2', 1]);
+    S.answered(p.s, 'q2', T0 + 10 * MIN);
+    assert.equal(p.lamp(), 'working');
+    // Answered first, the one with buttons leaves the other up, as it is:
+    // Claude Code is still waiting for it, since when it was asked.
+    p.s = asked(p.s, 20 * 60, by(long), 'q3');
+    p.s = asked(p.s, 20 * 60 + 1, by(bash('npm test')), 'q4');
+    S.answered(p.s, 'q4', T0 + 21 * MIN);
+    assert.deepEqual([p.lamp(), p.view().wait.ask, p.view().wait.more, p.s.since], ['permission', null, true, T0 + 20 * MIN]);
+    // a third, asked while the second is up, is shown before the first as well
+    p.s = asked(p.s, 21 * 60 + 1, by(bash('npm test')), 'q5');
+    p.s = asked(p.s, 21 * 60 + 2, by(fetch), 'q6');
+    assert.deepEqual([p.view().wait.ask, S.openAsks(p.s)], ['q5', ['q5', 'q6']]);
+    S.answered(p.s, 'q5', T0 + 22 * MIN);
+    assert.deepEqual([p.view().wait.ask, S.allWaits(p.s).length], ['q6', 2]);
+    S.answered(p.s, 'q6', T0 + 23 * MIN);
+    assert.deepEqual([p.lamp(), p.view().wait.more], ['permission', true]);
+    p.at(24 * 60, 'PermissionDenied', by(long));
     assert.equal(p.lamp(), 'working');
   }
 });
