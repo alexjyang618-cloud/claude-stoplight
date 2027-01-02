@@ -585,6 +585,34 @@ test('where it was not known which call was asked about, it is waited for while 
   assert.equal(codex.askedStill(done.q.f, done.kept), null);
 });
 
+test('a request asked before its call was written is kept anew once the call is, and found by it after a restart', () => {
+  const since = T + 2 * SEC;
+  const p = asking([], bash('npm publish'), null);
+  // as it is written down when the hook comes: no call to know it by
+  const first = codex.waitKept(p.f, since);
+  assert.deepEqual(first, { turn: 't1', calls: [], open: [], tool: 'Shell', since });
+  // A call made with it, and then its own, are written after the hook. Neither
+  // is news of the session, but each changes what is to be kept of the request.
+  assert.deepEqual(p.take(call(T + 3 * SEC, 'b', 'Shell', 'git status')), { kept: true });
+  assert.deepEqual(p.take(call(T + 3 * SEC, 'a', 'Shell', 'npm publish')), { kept: true });
+  assert.equal(p.s.state, 'permission');
+  const kept = codex.waitsKept([['thread-1', codex.waitKept(p.f, since)]]).get('thread-1');
+  assert.deepEqual([kept.calls, kept.open], [['a'], ['b', 'a']]);
+  // the widget is shut and started again, and the file read over
+  const again = () => {
+    const q = player();
+    for (const rec of [meta(), start(T), call(T + 3 * SEC, 'b', 'Shell', 'git status'), call(T + 3 * SEC, 'a', 'Shell', 'npm publish'), result(T + 4 * SEC, 'b')]) q.take(rec);
+    return q;
+  };
+  const q = again();
+  q.apply([codex.askedStill(q.f, kept)], since);
+  assert.deepEqual([q.s.state, q.view().wait.subject], ['permission', 'npm publish']);
+  // (by what was written down as the hook came, it was not found)
+  assert.equal(codex.askedStill(again().f, first), null);
+  // a call with nothing to know it by changes nothing that is kept
+  assert.equal(p.take(call(T + 5 * SEC, undefined, 'Search', 'node releases')), null);
+});
+
 test("a subagent's request is put back as its own, and one that has yielded lets the turn's other calls be told", () => {
   const f = codex.follower('thread-9');
   const child = meta({ id: 'thread-9', session: 'thread-1', source: 'subagent', sub: { parent: 'thread-1', kind: 'spawn', role: 'explorer', name: 'Ada' } });

@@ -954,6 +954,9 @@ function codexMoved(t, out) {
 function codexTook(t, out, rec, { replay }) {
   if (!agentOn('codex')) return;
   codexMoved(t, out);
+  // (a call written after the hook that asked about it: the request is
+  // written down again with it, or a restart would not find it by anything)
+  if (out.kept) persistSessions();
   const now = Date.now();
   const at = Math.min(rec.at || now, now);
   if (out.limits) takeCodexLimits(out.limits, at);
