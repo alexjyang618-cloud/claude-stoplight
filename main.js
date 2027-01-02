@@ -1908,7 +1908,13 @@ function startServer() {
     had: (next) => {
       listeningOn(next);
       heardAgain();
-      if (late) livenessLog(`port ${port} is free now, and listened on`);
+      if (!late) return;
+      livenessLog(`port ${port} is free now, and listened on`);
+      // The wrapper of the user's own status line was tried at the start, when
+      // its forward could not be heard, and their status line was kept as it
+      // was for that: it is tried again now that it can be. (One that is in
+      // already is found so, and left.)
+      if (statusLineWanted()) installStatusLine();
     },
     failed: (err) => {
       late = true;
