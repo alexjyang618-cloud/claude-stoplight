@@ -291,6 +291,41 @@ test('a newer window read before the old one has passed is not one that was look
   assert.strictEqual(limits.looked(memory, 'weekly', NOW + 170 * HOUR), false);
 });
 
+test('a limit already used up when its figure was first read, and read long ago, can be looked at too', () => {
+  const memory = limits.createMemory();
+  const old = reading('weekly', 100, 50 * HOUR, { asOf: NOW - HOUR });
+  // nothing is said of it: it is too old a figure to be news
+  const first = limits.check(by(old), memory, NOW);
+  assert.deepStrictEqual([first.list, first.next, first.changed], [[], null, true]);
+  assert.strictEqual(limits.look(memory, 'weekly', NOW + 50 * HOUR), true);
+  // nor is there anything more to write down at the next look
+  assert.strictEqual(limits.check(by(old), memory, NOW + MIN).changed, false);
+  const back = limits.restore(JSON.parse(JSON.stringify(memory)));
+  limits.check(by(old), back, NOW + 2 * MIN);
+  assert.strictEqual(limits.looked(back, 'weekly', NOW + 50 * HOUR), true);
+  // read again lately, it is news as it would have been, and still looked at
+  const again = limits.check(by(reading('weekly', 100, 50 * HOUR, { asOf: NOW + 3 * MIN })), back, NOW + 3 * MIN);
+  assert.deepStrictEqual(again.list.map((n) => n.kind), ['near']);
+  assert.strictEqual(limits.looked(back, 'weekly', NOW + 50 * HOUR), true);
+  // one never read again says nothing when its window ends, and is forgotten
+  const over = limits.check({}, memory, NOW + 50 * HOUR + 1000);
+  assert.deepStrictEqual(over.list, []);
+  assert.deepStrictEqual(memory, {});
+  // an old figure that is not full, or whose window is over, or that has none, is as it was
+  const none = limits.createMemory();
+  limits.check([reading('session', 97, HOUR, { asOf: NOW - HOUR }), reading('weekly', 100, -HOUR, { asOf: NOW - 2 * HOUR }), reading('spend', 100, 0, { resetsAt: null, asOf: NOW - HOUR })], none, NOW);
+  assert.deepStrictEqual(none, {});
+});
+
+test('an old figure that is full takes nothing from what is known of its window', () => {
+  const memory = limits.createMemory();
+  limits.check(by(reading('weekly', 100, 50 * HOUR)), memory, NOW);
+  limits.look(memory, 'weekly', NOW + 50 * HOUR);
+  const was = JSON.parse(JSON.stringify(memory));
+  limits.check(by(reading('weekly', 100, 50 * HOUR)), memory, NOW + 2 * HOUR);
+  assert.deepStrictEqual(memory, was);
+});
+
 test('a look is kept only with a window that is remembered, and each agent\'s apart', () => {
   const memory = limits.createMemory();
   assert.strictEqual(limits.look(memory, 'session', NOW + HOUR), false);
