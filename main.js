@@ -662,7 +662,7 @@ function canAsk(payload) {
 }
 
 // Keep a hook's request open until there is an answer to give it. `codex`: the
-// thread it is of, when it is Codex's: { t, hwnd, until }.
+// thread it is of, when it is Codex's, and the request: { t, w, hwnd, until }.
 function holdAsk(res, payload, codex = null) {
   const ask = `q${(askCount += 1)}`;
   const timer = setTimeout(() => letGo(ask), codex ? Math.max(0, codex.until - Date.now()) : payload.agent_id ? ASK_HOLD_AGENT_MS : ASK_HOLD_MS);
@@ -676,6 +676,7 @@ function holdAsk(res, payload, codex = null) {
     // was stopped, or it ran out of time): what comes of the request is in its
     // file, as for one that was never held.
     if (codex) {
+      codexAsksThere(codex);
       livenessLog(`codex: ${ask} was given up on from Codex's end`);
       for (const s of sessions.values()) sessionLib.unask(s, ask);
       pushState();
@@ -690,6 +691,8 @@ function endAsk(ask, decision) {
   if (!held) return false;
   clearTimeout(held.timer);
   asks.delete(ask);
+  // (given no answer, Codex asks in its own window: looked at before it is told)
+  if (held.codex && !decision) codexAsksThere(held.codex);
   held.res.statusCode = decision ? 200 : 204;
   held.res.setHeader('Content-Type', 'application/json');
   held.res.end(decision ? JSON.stringify({ hookSpecificOutput: { hookEventName: 'PermissionRequest', decision } }) : undefined);
@@ -864,6 +867,12 @@ function codexWaitsNow() {
   return list;
 }
 
+// Is a request kept from before the widget was last shut still to be found,
+// as far as is known? Only until the locks have been looked at once, which
+// is a second or two; and never for longer than a session is given to be
+// found in, should that look not come about.
+const codexOwed = () => agentOn('codex') && !looked.codex && codexWaits.size > 0 && process.uptime() * 1000 < CODEX_GRACE_MS;
+
 // A thread has been found whose request was up when the widget was last shut.
 // Codex's hook does not say so again: if its history shows the request still
 // unanswered, it is waited for as it was, to be answered in Codex's own window.
@@ -900,8 +909,10 @@ function applyCodex(id, event, payload, now, ask, replay) {
     // something written after it was taken off. That is asked of a line read
     // as it is written as much as of one read over: the file is looked at
     // every second or so, and a call written a moment before the row was
-    // removed is read a moment after.
-    if (dismissLib.hidden(event, payload, sessionLib.BLOCKED, { replay: true, at: codexLib.writtenBy(event, now), removedAt: dismissed.get(id) }) !== 'wake') {
+    // removed is read a moment after. (Unless the clock has been put back
+    // since it was taken off, and no line can be weighed: lib/dismiss.js.)
+    const removedAt = dismissed.get(id);
+    if (dismissLib.hidden(event, payload, sessionLib.BLOCKED, { replay: dismissLib.weighed(removedAt, Date.now(), replay), at: codexLib.writtenBy(event, now), removedAt }) !== 'wake') {
       keepHidden(id, event, payload, now, ask);
       return null;
     }
@@ -951,6 +962,9 @@ function codexMoved(t, out) {
 function codexTook(t, out, rec, { replay }) {
   if (!agentOn('codex')) return;
   codexMoved(t, out);
+  // (a call written after the hook that asked about it: the request is
+  // written down again with it, or a restart would not find it by anything)
+  if (out.kept) persistSessions();
   const now = Date.now();
   const at = Math.min(rec.at || now, now);
   if (out.limits) takeCodexLimits(out.limits, at);
@@ -1157,8 +1171,11 @@ function reconcileCodex() {
   if ([...sessions.values(), ...removed.values()].some(hereCodex)) refreshCodexNames();
   // (every thread that is open has had its file read by now)
   if (!looked.codex) {
+    // (a notification left up for a request that was not found again comes down: updateToasts)
+    const owed = codexOwed();
     looked.codex = true;
     putAwayIdle();
+    if (owed) pushState();
   }
 }
 
@@ -1257,7 +1274,7 @@ async function codexHook(event, payload, res) {
       return;
     }
     const hwnd = res.writableEnded || res.destroyed ? 0 : codexOffer(t, payload);
-    const ask = hwnd ? holdAsk(res, payload, { t, hwnd, until: came + CODEX_HOLD_MS }) : null;
+    const ask = hwnd ? holdAsk(res, payload, { t, w: t.f.awaited, hwnd, until: came + CODEX_HOLD_MS }) : null;
     livenessLog(`codex: ${session.slice(0, 8)} asks leave for ${got.event[1].tool_name}${ask ? `, held for the panel as ${ask}` : ', answered in its own window'}`);
     applyCodex(session, got.event[0], got.event[1], now, ask, false);
     // (let go of at once if nothing came of it, or it is too long to be read on the panel)
@@ -1346,13 +1363,32 @@ function codexWaiting() {
   return codexWatch.threads().filter((t) => t.f.awaited && ![...asks.values()].some((a) => a.codex && a.codex.t === t));
 }
 
+// A request that was held for the panel is held no longer, however that came
+// about (its time is up, its window is in front, its call has come back as
+// still running, its session was taken off the widget, Codex gave the hook
+// up), and is still unanswered. Nobody looked at the process while it was
+// held, and what was seen as its hook came is up to twenty seconds old: a
+// program begun since would pass for the command allowed. So the programs are
+// looked at again now, before Codex is told to ask in its own window
+// (lib/codex-sessions.js: askedThere). `held`: the thread, and the request.
+function codexAsksThere({ t, w }) {
+  if (!w || t.f.awaited !== w) return;
+  const alone = codexLib.worksAlone(t, codexWatch.threads(), (session) => (sessions.get(session) || {}).pid);
+  codexLib.askedThere(w, alone ? codexPrograms(t.session) : null, Date.now());
+}
+
 let codexWaitDue = 0; // when the next look is
 function watchCodexWaits() {
   const waiting = desk.available ? codexWaiting() : [];
   if (!waiting.length) return;
-  // (one that has just been asked about does not wait for a look put off for the others)
+  // (one that has just been asked about does not wait for a look put off for
+  // the others; and one that cannot be told by its process as things stand,
+  // with no process on record or another thread at work there, is not what
+  // the rest are looked at often for: see lookAtCodexWaits)
   const now = Date.now();
-  const due = now + codexLib.lookAgainIn(waiting.map((t) => t.f.awaited), now);
+  const pidOf = (session) => (sessions.get(session) || {}).pid;
+  const judged = new Set(waiting.filter((t) => pidOf(t.session) && codexLib.worksAlone(t, codexWatch.threads(), pidOf)).map((t) => t.f.awaited));
+  const due = now + codexLib.lookAgainIn(waiting.map((t) => t.f.awaited), now, (w) => judged.has(w));
   if (codexWaitTimer && codexWaitDue <= due) return;
   clearTimeout(codexWaitTimer);
   codexWaitDue = due;
@@ -1936,7 +1972,7 @@ function readSessionRegistry() {
 function attachProcess(id, s, rec) {
   s.pid = rec.pid;
   s.pstart = rec.pstart;
-  s.pname = names.get(rec.pid) || null;
+  s.pname = nameOf(rec.pid, rec.pstart);
   s.script = registry.isScript(rec);
   if (!s.cwd && rec.cwd) s.cwd = rec.cwd;
   applyRegistryName(s, rec);
@@ -1988,15 +2024,21 @@ function running(pid) {
 let names = new Map(); // pid -> the program's name, when last listed
 let namesAt = 0;
 
+// What the list says a process is: its program's name, or null when it is not
+// on it, or began after the list was made, when its id was another program's
+// or nobody's (lib/registry.js: onList). It is asked again once the list has
+// been made anew, which refreshNames sees to.
+const nameOf = (pid, pstart) => (registry.onList(pstart, namesAt, Date.now()) && names.get(pid)) || null;
+
 // The names are listed when the list has grown old, or a session's process is
-// not on it (see NAMES_AGE_MS).
+// not on it, or began after it was made (see NAMES_AGE_MS).
 function refreshNames() {
   const age = Math.abs(Date.now() - namesAt); // (either way: the clock may have been put back)
   // (only Claude Code's are told by them: a Codex session's program is the
   // holder of its lock, and named when that is found)
-  const pids = [...sessions.values()].filter((s) => s.provider !== 'codex').map((s) => s.pid).filter(Boolean);
-  if (!desk.available || !pids.length || age < NAMES_SPACING_MS) return false;
-  if (age < NAMES_AGE_MS && pids.every((pid) => names.has(pid))) return false;
+  const theirs = [...sessions.values()].filter((s) => s.provider !== 'codex' && s.pid);
+  if (!desk.available || !theirs.length || age < NAMES_SPACING_MS) return false;
+  if (age < NAMES_AGE_MS && theirs.every((s) => names.has(s.pid) && registry.onList(s.pstart, namesAt, Date.now()))) return false;
   namesAt = Date.now();
   names = new Map([...desk.processes()].map(([pid, p]) => [pid, p.name]));
   return true;
@@ -2061,8 +2103,8 @@ function reconcileSessions(reg) {
       changed = true;
     }
     if (s.pid) {
-      if (!s.pname && names.has(s.pid)) {
-        s.pname = names.get(s.pid);
+      if (!s.pname && nameOf(s.pid, s.pstart)) {
+        s.pname = nameOf(s.pid, s.pstart);
         changed = true;
       }
       const other = reg.byPid.get(s.pid);
@@ -2138,7 +2180,7 @@ function reconcileSessions(reg) {
         name: rec.name,
         nameSource: rec.nameSource,
         pid: rec.pid,
-        pname: names.get(rec.pid) || null,
+        pname: nameOf(rec.pid, rec.pstart),
         pstart: rec.pstart,
         script: registry.isScript(rec),
       })
@@ -3107,8 +3149,14 @@ function updateToasts() {
     snoozeUntil: config.snoozeUntil,
   });
   const keys = new Set(list.map((a) => a.key));
+  // At a start, a request of Codex's that was up before is put back as its
+  // thread is found, and a subagent's thread is found after its session's,
+  // whose history has said meanwhile that the session is at work. Until every
+  // open thread has been read, a notification of a wait is left up: withdrawn
+  // in between, it would be sent a second time, to the phone as well.
+  const owed = codexOwed();
   for (const [key, toast] of toasts) {
-    if (keys.has(key)) continue;
+    if (keys.has(key) || (owed && alertsLib.isWait(key))) continue;
     toasts.delete(key);
     try {
       if (toast) toast.close();

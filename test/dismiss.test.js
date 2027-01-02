@@ -115,3 +115,21 @@ test('an event of a hidden session ends it, brings it back, or is only taken int
   // one read as it is written is news, whatever the line says of when
   assert.equal(at('PreToolUse', { replay: false, at: NOW - 1, removedAt: NOW }), 'wake');
 });
+
+test('a session hidden before the clock was put back is still put to use by what is written after', () => {
+  const HOUR = 60 * 60 * 1000;
+  // (as main.js asks of a line of a hidden Codex session: `history`, it is read over; else it is read as it is written)
+  const comes = (event, at, removedAt, now, history) => dismiss.hidden(event, {}, BLOCKED, { replay: dismiss.weighed(removedAt, now, history), at, removedAt });
+  // Hidden at noon, and the clock then put back an hour: a prompt typed ten
+  // minutes on is dated 11:10, and so is every line of the next hour.
+  const now = NOW - HOUR + 10 * 60 * 1000;
+  assert.equal(comes('UserPromptSubmit', now - 500, NOW, now, false), 'wake');
+  assert.equal(comes('PermissionRequest', now, NOW, now, false), 'wake');
+  assert.equal(comes('PostToolUse', now, NOW, now, false), 'keep');
+  // what is read over as history is not known to be later, and the session stays as it was left
+  assert.equal(comes('UserPromptSubmit', now - 500, NOW, now, true), 'keep');
+  // with the clock as it was, a line is weighed by when it was written, however it is read
+  assert.equal(comes('PreToolUse', NOW + 900, NOW + 1000, NOW + 2000, false), 'keep');
+  assert.equal(comes('PreToolUse', NOW + 1100, NOW + 1000, NOW + 2000, false), 'wake');
+  assert.equal(comes('PreToolUse', NOW + 1100, NOW + 1000, NOW + 2000, true), 'wake');
+});

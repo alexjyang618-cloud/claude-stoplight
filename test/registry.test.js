@@ -110,6 +110,25 @@ test('a process begun before the clock was put forward is not taken for one from
   assert.equal(registry.beforeBoot(null, boot), false);
 });
 
+test('a list of the programs running says nothing of a process begun after it was made', () => {
+  const HOUR = 60 * MIN;
+  // Listed hours ago (only Codex has been in use since), when the process id
+  // a Claude session has just been started under was another program's.
+  const listedAt = T0 - 5 * HOUR;
+  assert.equal(registry.onList(T0 - 2 * SEC, listedAt, T0), false);
+  // one that was running when the list was made is what the list says it is
+  assert.equal(registry.onList(T0 - 6 * HOUR, listedAt, T0), true);
+  // and so is every one, once the list has been made again
+  assert.equal(registry.onList(T0 - 2 * SEC, T0, T0 + SEC), true);
+  // (begun in the instant the list was being made, it may not be on it)
+  assert.equal(registry.onList(T0, T0, T0 + SEC), false);
+  // Where it is not known when the process began, the list is gone by, as it
+  // always was; and so where it began later than the clock, which has been put
+  // back since: no list would be gone by until the clock had caught up.
+  assert.equal(registry.onList(null, listedAt, T0), true);
+  assert.equal(registry.onList(T0 + HOUR, listedAt, T0), true);
+});
+
 test('a record with no status is discovered as ready, with no turn running', () => {
   const s = found(record(), T0);
   assert.deepEqual([...state(s), s.turnStart, s.lastEvent], ['ready', T0 - 10 * MIN, null, T0]); // since it started
