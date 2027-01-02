@@ -647,6 +647,58 @@ test('a request is judged by what its process starts only while no other thread 
   assert.equal(codex.worksAlone(waiting, [thread('A', 'A', 't1'), waiting], pidOf), false);
 });
 
+test("another thread's turn that began and ended between two looks at the programs is not missed", () => {
+  const RUNNING = 1500;
+  const pidOf = () => 100; // (all in one process, as the threads of the desktop app are)
+  const p = player('b');
+  p.take(meta({ id: 'b', session: 'b' }));
+  p.take(start(T));
+  p.take(call(T + SEC, 'a', 'Shell', 'npm publish'));
+  const waiting = { thread: 'b', session: 'b', f: p.f };
+  const other = { thread: 'X', session: 'X', f: codex.follower('X') };
+  const threads = [waiting, other];
+  // as main.js looks: what was seen is let go of while the thread is not alone
+  const look = (now, children) => {
+    const w = p.f.awaited;
+    if (codex.worksAlone(waiting, threads, pidOf)) return codex.runsSince(w, children, now, RUNNING);
+    Object.assign(w, { before: null, since: null });
+    return false;
+  };
+  codex.asked(p.f, bash('npm publish'), T + 2 * SEC, [7]);
+  // Long unanswered, it is looked at every five seconds. Between two looks the
+  // other thread has a whole turn, and leaves a program (12) running.
+  assert.equal(look(T + 10 * MIN, [7]), false);
+  codex.take(other.f, start(T + 10 * MIN + SEC, 'x1'));
+  codex.take(other.f, end(T + 10 * MIN + 3 * SEC, { turn: 'x1' }));
+  assert.equal(other.f.turn, null);
+  assert.equal(look(T + 10 * MIN + 5 * SEC, [7, 12]), false);
+  assert.equal(p.f.awaited.before, null);
+  // so its program is among what was there, and never passes for the command allowed
+  assert.equal(look(T + 10 * MIN + 10 * SEC, [7, 12]), false);
+  assert.equal(look(T + 10 * MIN + 15 * SEC, [7, 12]), false);
+  assert.equal(look(T + 20 * MIN, [7, 12]), false);
+  // and the command that is allowed after that still does
+  assert.equal(look(T + 20 * MIN + 5 * SEC, [7, 12, 13]), false);
+  assert.equal(look(T + 20 * MIN + 5 * SEC + 700, [7, 12, 13]), false);
+  assert.equal(look(T + 20 * MIN + 5 * SEC + 2100, [7, 12, 13]), true);
+  // (a turn's end is written in whole seconds: one that reads as just before the last look may have been after it)
+  const q = codex.follower('b');
+  for (const rec of [meta({ id: 'b', session: 'b' }), start(T), call(T + SEC, 'a', 'Shell', 'npm publish')]) codex.take(q, rec);
+  codex.asked(q, bash('npm publish'), T + 2 * SEC, [7]);
+  const again = { thread: 'b', session: 'b', f: q };
+  codex.runsSince(q.awaited, [7], T + 30 * MIN + 500, RUNNING);
+  codex.take(other.f, start(T + 30 * MIN, 'x2'));
+  codex.take(other.f, end(T + 30 * MIN, { turn: 'x2' }));
+  assert.equal(codex.worksAlone(again, [again, other], pidOf), false);
+  // one that ended well before the last look is no matter, nor one in another process
+  codex.runsSince(q.awaited, [7], T + 40 * MIN, RUNNING);
+  assert.equal(codex.worksAlone(again, [again, other], pidOf), true);
+  codex.take(other.f, start(T + 40 * MIN + SEC, 'x3'));
+  codex.take(other.f, end(T + 40 * MIN + 2 * SEC, { turn: 'x3' }));
+  assert.equal(codex.worksAlone(again, [again, other], (session) => (session === 'X' ? 200 : 100)), true);
+  assert.equal(codex.worksAlone(again, [again, other], pidOf), false);
+});
+
 test('a call that comes back as still running says whether it is the one that was asked about', () => {
   const p = asking([['a', 'Shell', 'npm publish'], ['b', 'Shell', 'npm run build']], bash('npm publish'));
   // another, made alongside: Codex is still waiting for the answer, and it can still be given from the panel
@@ -710,7 +762,7 @@ test('what its process started while a request was held for the panel is no answ
   // of, Codex asks in its own window, having asked nobody until then: what is
   // running as it is let go of is what was there.
   const w = ask();
-  codex.askedThere(w, [7, 12]);
+  codex.askedThere(w, [7, 12], T + 22 * SEC);
   assert.equal(codex.runsSince(w, [7, 12], T + 22700, RUNNING), false);
   assert.equal(codex.runsSince(w, [7, 12], T + 24800, RUNNING), false);
   assert.equal(codex.runsSince(w, [7, 12], T + 10 * MIN, RUNNING), false);
@@ -721,14 +773,14 @@ test('what its process started while a request was held for the panel is no answ
   // thread is at work in the process, or it has none on record), what was
   // seen as the hook came is not gone by either: the first look says.
   const blind = ask();
-  codex.askedThere(blind, null);
+  codex.askedThere(blind, null, T + 22 * SEC);
   assert.equal(blind.before, null);
   assert.equal(codex.runsSince(blind, [7, 12], T + 22700, RUNNING), false);
   assert.equal(codex.runsSince(blind, [7, 12], T + 24800, RUNNING), false);
   // (and a program seen new before it was let go of is forgotten with the rest)
   const seen = ask();
   codex.runsSince(seen, [7, 11, 12], T + 2700, RUNNING);
-  codex.askedThere(seen, [7, 12]);
+  codex.askedThere(seen, [7, 12], T + 22 * SEC);
   assert.equal(seen.since, null);
   assert.equal(codex.runsSince(seen, [7, 12], T + 30 * SEC, RUNNING), false);
 });

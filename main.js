@@ -1374,7 +1374,7 @@ function codexWaiting() {
 function codexAsksThere({ t, w }) {
   if (!w || t.f.awaited !== w) return;
   const alone = codexLib.worksAlone(t, codexWatch.threads(), (session) => (sessions.get(session) || {}).pid);
-  codexLib.askedThere(w, alone ? codexPrograms(t.session) : null);
+  codexLib.askedThere(w, alone ? codexPrograms(t.session) : null, Date.now());
 }
 
 let codexWaitDue = 0; // when the next look is
