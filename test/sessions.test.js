@@ -595,6 +595,15 @@ test('the same call asked about again is one request, and so is the one that fol
   assert.equal(p.view().wait.tool, 'WebFetch');
   p.at(30, 'PostToolUse', { tool_name: 'WebFetch', tool_input: { url: 'https://two.example/' } });
   assert.equal(p.lamp(), 'working');
+  // one asked about again while it waits behind another is still the one request, over at its one result
+  p.at(31, 'PermissionRequest', bash('one'));
+  p.at(31.1, 'PermissionRequest', bash('two'));
+  p.at(31.2, 'PermissionRequest', bash('two'));
+  assert.equal(S.allWaits(p.s).length, 2);
+  p.at(33, 'PostToolUse', bash('two'));
+  assert.deepEqual([p.lamp(), p.view().wait.subject], ['permission', 'one']);
+  p.at(34, 'PostToolUse', bash('one'));
+  assert.equal(p.lamp(), 'working');
   // Codex's are followed one at a time for each thread: there the last asked is the one
   const shell = (tool_subject) => ({ tool_name: 'Shell', tool_subject, tool_input: { command: tool_subject } });
   p.s = Object.assign(S.blank(T0), { provider: 'codex' });
