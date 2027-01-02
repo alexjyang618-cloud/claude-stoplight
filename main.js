@@ -680,6 +680,9 @@ function holdAsk(res, payload, codex = null) {
       livenessLog(`codex: ${ask} was given up on from Codex's end`);
       for (const s of sessions.values()) sessionLib.unask(s, ask);
       pushState();
+      // (if Codex asks in its own window after all, what is answered there is
+      // not seen here: watched for, as for one that is let go of)
+      watchCodexWaits();
     } else settleAsk(ask);
   });
   if (codex) watchCodexFront();
@@ -747,7 +750,10 @@ function answerAsk(ask, allow, always) {
 function sweepAsks() {
   if (!asks.size) return;
   const open = new Set([...sessions.values()].flatMap(sessionLib.openAsks));
-  for (const ask of [...asks.keys()]) if (!open.has(ask)) endAsk(ask, null);
+  let ended = false;
+  for (const ask of [...asks.keys()]) if (!open.has(ask)) ended = endAsk(ask, null) || ended;
+  // (one of Codex's may still be up in its own window: watched for, as for one that is let go of)
+  if (ended) watchCodexWaits();
 }
 
 function handleEvent(event, payload, ask) {
@@ -1254,7 +1260,7 @@ async function codexHook(event, payload, res) {
     // (a subagent's is shown with its session, which may not have been come to yet)
     if (!codexWatch.thread(t.session)) await codexWatch.find(t.session);
     // (with another thread at work there, what was running says nothing of this one)
-    const alone = codexLib.worksAlone(t, codexWatch.threads(), (session) => (sessions.get(session) || {}).pid);
+    const alone = codexLib.worksAlone(t, codexWatch.threads(), (session) => (sessions.get(session) || {}).pid, Date.now());
     const got = codexLib.asked(t.f, payload, came, alone ? before : null);
     if (got.skip || got.over) return nothing();
     const session = t.session;
@@ -1373,7 +1379,7 @@ function codexWaiting() {
 // (lib/codex-sessions.js: askedThere). `held`: the thread, and the request.
 function codexAsksThere({ t, w }) {
   if (!w || t.f.awaited !== w) return;
-  const alone = codexLib.worksAlone(t, codexWatch.threads(), (session) => (sessions.get(session) || {}).pid);
+  const alone = codexLib.worksAlone(t, codexWatch.threads(), (session) => (sessions.get(session) || {}).pid, Date.now());
   codexLib.askedThere(w, alone ? codexPrograms(t.session) : null, Date.now());
 }
 
@@ -1387,7 +1393,7 @@ function watchCodexWaits() {
   // the rest are looked at often for: see lookAtCodexWaits)
   const now = Date.now();
   const pidOf = (session) => (sessions.get(session) || {}).pid;
-  const judged = new Set(waiting.filter((t) => pidOf(t.session) && codexLib.worksAlone(t, codexWatch.threads(), pidOf)).map((t) => t.f.awaited));
+  const judged = new Set(waiting.filter((t) => pidOf(t.session) && codexLib.worksAlone(t, codexWatch.threads(), pidOf, now)).map((t) => t.f.awaited));
   const due = now + codexLib.lookAgainIn(waiting.map((t) => t.f.awaited), now, (w) => judged.has(w));
   if (codexWaitTimer && codexWaitDue <= due) return;
   clearTimeout(codexWaitTimer);
@@ -1409,7 +1415,7 @@ function lookAtCodexWaits() {
     const s = sessions.get(id);
     const w = t.f.awaited;
     if (!s || !s.pid) continue;
-    if (!codexLib.worksAlone(t, codexWatch.threads(), (session) => (sessions.get(session) || {}).pid)) {
+    if (!codexLib.worksAlone(t, codexWatch.threads(), (session) => (sessions.get(session) || {}).pid, Date.now())) {
       // (what was seen of its programs is let go of: one another thread
       // started meanwhile would pass for its own once that thread is done)
       w.before = null;
@@ -1643,13 +1649,26 @@ function goToCloud(id, s) {
     if (win && !win.isDestroyed()) win.webContents.send('note', { id, text: 'It has no page to open' });
     return;
   }
+  // Gone to, it has been looked at, and is looked at sooner for a while. Not
+  // where its page could not be opened (there is no browser to open it, say):
+  // nothing of it was seen, and that it was would be written in its service's
+  // books for good.
+  const went = () => {
+    livenessLog(`cloud: ${String(id).slice(0, 24)} opened in the browser`);
+    markSeen([id]);
+    const watch = cloudWatches.get(s.provider);
+    if (watch) watch.visit();
+  };
   // (a scripted run opens nothing: it notes what would have been)
-  if (SMOKE) smokeCloud.opened.push(url);
-  else shell.openExternal(url).catch((err) => livenessLog(`cloud: its page could not be opened (${err && err.message})`));
-  livenessLog(`cloud: ${String(id).slice(0, 24)} opened in the browser`);
-  markSeen([id]);
-  const watch = cloudWatches.get(s.provider);
-  if (watch) watch.visit();
+  if (SMOKE) {
+    smokeCloud.opened.push(url);
+    went();
+    return;
+  }
+  shell.openExternal(url).then(went, (err) => {
+    livenessLog(`cloud: its page could not be opened (${err && err.message})`);
+    if (win && !win.isDestroyed()) win.webContents.send('note', { id, text: 'Its page could not be opened' });
+  });
 }
 
 // ------------------------------------------------------------------- context
@@ -1879,9 +1898,7 @@ function heardAgain() {
   unheard = '';
   if (unheardToast) unheardToast.close();
   unheardToast = null;
-  if (!was || portNote !== was) return;
-  portNote = '';
-  refreshSettingsPage();
+  if (was) refreshSettingsPage();
 }
 
 function listeningOn(next) {
@@ -1908,7 +1925,13 @@ function startServer() {
     had: (next) => {
       listeningOn(next);
       heardAgain();
-      if (late) livenessLog(`port ${port} is free now, and listened on`);
+      if (!late) return;
+      livenessLog(`port ${port} is free now, and listened on`);
+      // The wrapper of the user's own status line was tried at the start, when
+      // its forward could not be heard, and their status line was kept as it
+      // was for that: it is tried again now that it can be. (One that is in
+      // already is found so, and left.)
+      if (statusLineWanted()) installStatusLine();
     },
     failed: (err) => {
       late = true;
@@ -2778,7 +2801,7 @@ function openSettings() {
     settingsWin.focus();
     return;
   }
-  portNote = unheard;
+  portNote = '';
   saveNote = '';
   settingsWin = new BrowserWindow({
     parent: ownerWin,
@@ -2967,7 +2990,9 @@ function settingsForPage() {
     codexCloud: config.codexCloud === true,
     codexSignedIn: here.signedIn,
     port: config.port,
-    portNote,
+    // (and, whatever came of the last one asked for, that the one it is set to
+    // cannot be had, for as long as that is so)
+    portNote: [portNote, unheard].filter(Boolean).join(' '),
     saveNote,
     sizePct: config.sizePct,
     pruneHours: config.pruneHours,
@@ -3825,6 +3850,9 @@ function tryWrapper() {
     child.stdin.on('error', () => {});
     child.on('error', (err) => finish(false, err.message));
     child.on('close', (code) => {
+      // (the 20 s were for the wrapper to run in: it has, and what is waited
+      // for below has its own three)
+      clearTimeout(timer);
       if (code !== 0) {
         finish(false, `exit code ${code}`);
         return;
@@ -4132,6 +4160,7 @@ function theUpdater() {
 }
 
 function lookForUpdates() {
+  if (quitting) return; // (a look that falls due on the way out is not begun)
   const u = theUpdater();
   if (u) u.checkForUpdates().catch(() => {});
 }
@@ -4168,6 +4197,12 @@ function installUpdate(interactive) {
   // (nothing is said here of quitting. The updater quits by app.quit(), which
   // says so, in before-quit, ahead of closing any window; and one that cannot
   // run the installer does not quit at all)
+  // What was waiting a moment to be written is written first. The installer is
+  // started before the app is asked to quit, and ends one that is slow to go:
+  // the writing at will-quit may then never come about.
+  try {
+    flushAll();
+  } catch {}
   const why = updateLib.install(updater);
   if (!why) return '';
   livenessLog(`update: ${updateReady} was not installed (${why})`);
@@ -4493,7 +4528,8 @@ ipcMain.on('widget:live', (_e, region) => {
     pinned: Boolean(r.open && r.pinned),
     usage,
     rects: (Array.isArray(r.rects) ? r.rects : []).filter((q) => q && [q.x, q.y, q.w, q.h].every(Number.isFinite)),
-    bridge: r.open && Array.isArray(r.bridge) && r.bridge.length === 3 && r.bridge.every((q) => q && Number.isFinite(q.x) && Number.isFinite(q.y)) ? r.bridge.map((q) => ({ x: q.x, y: q.y })) : null,
+    // (every corner of it there: a gap in the list is passed over by `every`)
+    bridge: r.open && Array.isArray(r.bridge) && r.bridge.length === 3 && Array.from(r.bridge).every((q) => q && Number.isFinite(q.x) && Number.isFinite(q.y)) ? r.bridge.map((q) => ({ x: q.x, y: q.y })) : null,
   };
   if (live.open !== wasOpen) letClicksPass();
   // A panel has been shut from the keyboard (Esc, or the shortcut again): what is
@@ -4522,13 +4558,14 @@ function giveKeyboardBack() {
 // finished turns the user has looked at: those the panel was opened on, said
 // as it opens, and those that have since been in front of them for a moment
 // (renderer/page.js: seenOnOpening, look)
-ipcMain.on('widget:seen', (_e, ids) => markSeen(Array.isArray(ids) ? ids : []));
-function markSeen(ids) {
+// (`opened`: it is the opening that saw them, which sees no turn that stopped)
+ipcMain.on('widget:seen', (_e, ids, opened) => markSeen(Array.isArray(ids) ? ids : [], opened === true));
+function markSeen(ids, opened = false) {
   let changed = false;
   const inCloud = new Map(); // agent -> those of them that run in its cloud, by its service's ids
   for (const id of ids) {
     const s = sessions.get(String(id));
-    if (!s || !s.unreadAt || s.state !== 'ready') continue;
+    if (!s || !sessionLib.seeable(s, opened)) continue;
     s.unreadAt = null;
     if (s.cloud) inCloud.set(s.provider, (inCloud.get(s.provider) || []).concat(cloudLib.ownId(s.provider, id)));
     changed = true;
@@ -4544,6 +4581,8 @@ function markSeen(ids) {
 // the line that says for how long a limit is used up has been looked at
 ipcMain.on('widget:looked', (_e, limit) => {
   const l = limit && typeof limit === 'object' ? limit : {};
+  // (as the page sends it, or not at all: not everything can be made a string of)
+  if (typeof l.agent !== 'string' || typeof l.key !== 'string' || typeof l.resetsAt !== 'number') return;
   if (limitsLib.look(limitsMemory, limitId(String(l.agent), String(l.key)), Number(l.resetsAt))) saveUsage();
 });
 ipcMain.on('widget:session-menu', (_e, id) => {
@@ -4960,6 +4999,8 @@ if (!app.requestSingleInstanceLock()) {
 
   app.on('before-quit', () => {
     quitting = true;
+    // (a port that is still being tried for is not taken on the way out)
+    stopTrying();
   });
   app.on('will-quit', () => {
     globalShortcut.unregisterAll();

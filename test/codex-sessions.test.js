@@ -613,6 +613,27 @@ test('a request asked before its call was written is kept anew once the call is,
   assert.equal(p.take(call(T + 5 * SEC, undefined, 'Search', 'node releases')), null);
 });
 
+test('a request put back is not said to be for a call that was open before it, where its own has been made since', () => {
+  const since = T + 3 * SEC;
+  // git status is running as the hook asks about npm publish, whose call is not written yet
+  const p = asking([['a', 'Shell', 'git status']], bash('npm publish'), null);
+  const kept = codex.waitsKept([['thread-1', codex.waitKept(p.f, since)]]).get('thread-1');
+  assert.deepEqual([kept.calls, kept.open], [[], ['a']]);
+  // the widget is shut there, and the file read over at the next start: both are open
+  const q = player();
+  for (const rec of [meta(), start(T), call(T + SEC, 'a', 'Shell', 'git status'), call(T + 4 * SEC, 'b', 'Shell', 'npm publish')]) q.take(rec);
+  q.apply([codex.askedStill(q.f, kept)], since);
+  // it is up again, and no call is taken for it: it is said with the one the
+  // session is on now (lib/sessions.js), the last that was made
+  assert.equal(q.f.awaited.subject, null);
+  assert.deepEqual([q.s.state, q.view().wait.tool, q.view().wait.subject], ['permission', 'Shell', 'npm publish']);
+  // with nothing made since, the one that was open then is still taken for it
+  const r = player();
+  for (const rec of [meta(), start(T), call(T + SEC, 'a', 'Shell', 'git status')]) r.take(rec);
+  r.apply([codex.askedStill(r.f, kept)], since);
+  assert.equal(r.view().wait.subject, 'git status');
+});
+
 test("a subagent's request is put back as its own, and one that has yielded lets the turn's other calls be told", () => {
   const f = codex.follower('thread-9');
   const child = meta({ id: 'thread-9', session: 'thread-1', source: 'subagent', sub: { parent: 'thread-1', kind: 'spawn', role: 'explorer', name: 'Ada' } });
@@ -697,6 +718,40 @@ test("another thread's turn that began and ended between two looks at the progra
   codex.take(other.f, end(T + 40 * MIN + 2 * SEC, { turn: 'x3' }));
   assert.equal(codex.worksAlone(again, [again, other], (session) => (session === 'X' ? 200 : 100)), true);
   assert.equal(codex.worksAlone(again, [again, other], pidOf), false);
+});
+
+test("a turn another thread ended before the clock was put back does not keep a request from being told by its programs", () => {
+  const RUNNING = 1500;
+  const pidOf = () => 100;
+  const other = { thread: 'X', session: 'X', f: codex.follower('X') };
+  codex.take(other.f, start(T, 'x1'));
+  codex.take(other.f, end(T + 10 * MIN, { turn: 'x1' }));
+  // the clock is put back an hour, and a request comes in another thread
+  const BACK = T + 15 * MIN - 60 * MIN;
+  const p = player('b');
+  p.take(meta({ id: 'b', session: 'b' }));
+  p.take(start(BACK));
+  p.take(call(BACK + SEC, 'a', 'Shell', 'npm publish'));
+  const waiting = { thread: 'b', session: 'b', f: p.f };
+  const threads = [waiting, other];
+  // as main.js takes the hook and then looks
+  const look = (now, children) => {
+    const w = p.f.awaited;
+    if (codex.worksAlone(waiting, threads, pidOf, now)) return codex.runsSince(w, children, now, RUNNING);
+    Object.assign(w, { before: null, since: null });
+    return false;
+  };
+  const came = BACK + 2 * SEC;
+  codex.asked(p.f, bash('npm publish'), came, codex.worksAlone(waiting, threads, pidOf, came) ? [7] : null);
+  assert.deepEqual([...p.f.awaited.before], [7]);
+  // allowed in Codex's own window, the command is told once it has run a moment
+  assert.equal(look(came + 700, [7, 13]), false);
+  assert.equal(look(came + 1400, [7, 13]), false);
+  assert.equal(look(came + 2300, [7, 13]), true);
+  // (a turn that ended by the clock as it now stands is weighed as ever)
+  codex.take(other.f, start(came + 3 * SEC, 'x2'));
+  codex.take(other.f, end(came + 4 * SEC, { turn: 'x2' }));
+  assert.equal(codex.worksAlone(waiting, threads, pidOf, came + 4 * SEC + 500), false);
 });
 
 test('a call that comes back as still running says whether it is the one that was asked about', () => {

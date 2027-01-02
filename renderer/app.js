@@ -896,7 +896,7 @@ function sayseen(ids, opened = false) {
     const said = seenHere.get(s.id);
     if (ids.includes(s.id) && !(said && said.since === s.since)) seenHere.set(s.id, { rank: s.rank, since: s.since, opened });
   }
-  window.telltale.seen(ids);
+  window.telltale.seen(ids, opened);
 }
 
 // "Finished" beside the resting lamp is said until it has been looked at:

@@ -595,6 +595,15 @@ test('the same call asked about again is one request, and so is the one that fol
   assert.equal(p.view().wait.tool, 'WebFetch');
   p.at(30, 'PostToolUse', { tool_name: 'WebFetch', tool_input: { url: 'https://two.example/' } });
   assert.equal(p.lamp(), 'working');
+  // one asked about again while it waits behind another is still the one request, over at its one result
+  p.at(31, 'PermissionRequest', bash('one'));
+  p.at(31.1, 'PermissionRequest', bash('two'));
+  p.at(31.2, 'PermissionRequest', bash('two'));
+  assert.equal(S.allWaits(p.s).length, 2);
+  p.at(33, 'PostToolUse', bash('two'));
+  assert.deepEqual([p.lamp(), p.view().wait.subject], ['permission', 'one']);
+  p.at(34, 'PostToolUse', bash('one'));
+  assert.equal(p.lamp(), 'working');
   // Codex's are followed one at a time for each thread: there the last asked is the one
   const shell = (tool_subject) => ({ tool_name: 'Shell', tool_subject, tool_input: { command: tool_subject } });
   p.s = Object.assign(S.blank(T0), { provider: 'codex' });
@@ -779,6 +788,25 @@ test("the permission mode is the main conversation's, as last heard", () => {
   p.at(9, 'UserPromptSubmit', { permission_mode: 'acceptEdits' });
   assert.equal(p.view().mode, 'acceptEdits');
   assert.ok(!('mode' in S.serialize(p.s)));
+});
+
+test('the opening of the panel sees a turn that finished, and never one that stopped on an error', () => {
+  const p = play();
+  p.at(0, 'UserPromptSubmit');
+  p.at(9, 'Stop', { last_assistant_message: 'Done.' });
+  assert.deepEqual([S.seeable(p.s, false), S.seeable(p.s, true)], [true, true]);
+  // The page was opened on Finished, and says so by the session alone: by the
+  // time it is heard the turn may be another, and have stopped on an error.
+  p.at(20, 'UserPromptSubmit');
+  p.at(29, 'StopFailure', { error: 'rate_limit' });
+  assert.equal(S.seeable(p.s, true), false);
+  // its row in view for a moment sees it, as ever
+  assert.equal(S.seeable(p.s, false), true);
+  // and there is nothing to see of one looked at already, or at work
+  p.s.unreadAt = null;
+  assert.equal(S.seeable(p.s, false), false);
+  p.at(40, 'UserPromptSubmit');
+  assert.equal(S.seeable(p.s, true), false);
 });
 
 test('a turn that ends in an error says so, and the lamp is red until it is seen', () => {
