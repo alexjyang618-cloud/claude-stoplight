@@ -6,26 +6,26 @@
 
 **The light divides**
 
-- **Opening the panel, the one light becomes the many as a cell divides**: it stretches, narrows to a waist and parts, and each light then takes its own colour and shape. Before, the one light was cut to the many, the only step of the opening that was not drawn. Two lights part like an hourglass, three to six like a clover, more as a cluster budding, for any number of sessions up to the eighteen the lamp has room for.
+- **Opening the panel, the one light becomes the many as a cell divides**: it stretches, narrows to a waist and parts, and the lights take their own shapes as they part and their own colours once they have. (One session alone has the same light in the same place, and nothing moves.) Before, the one light was cut to the many, the only step of the opening that was not drawn. Two lights part like an hourglass, three to six like a clover, more as a cluster budding, for any number of sessions; past eighteen, the eighteen the lamp has room for.
 - **It takes as long as the lamp's own movement**, 0.38 s, and leaves nothing running behind it. A light that is at work breathes through it. Shutting the panel is as quick as it was, and where Windows asks for less motion nothing moves.
 
 **The wait for a limit's reset is a timer once you have seen it**
 
-- **That a limit is used up is still said in full first**, beside the lamp: *Codex 5-hour limit used up for 2h 14m*. Open the panel on that line, and from when it shuts the lamp has a small timer beside it and no line: a ring as long as the share of the limit's window that is still to wait, with a hand to its end, which winds back to nothing as the reset comes. It is amber beside the dial's red: the dial says the limit is used up, the timer how long there is to wait.
+- **That a limit is used up is still said in full first**, beside the lamp: *Codex 5-hour limit used up for 2h 14m*. Open the panel on that line, and from when it shuts the lamp has a small timer beside it and no line (for a limit whose window has a known length, which all but a spending cap have): a ring as long as the share of the limit's window that is still to wait, with a hand to its end, which winds back to nothing as the reset comes. It is amber beside the dial's red: the dial says the limit is used up, the timer how long there is to wait.
 - **When the panel opens the timer slides in behind the lamp**, as a lesser gauge is put away behind the main one, and comes out again when the panel shuts.
-- **The next window that is used up is said in full again.** That a line has been looked at is kept with the window it was said of, so a restart does not say it twice. With two limits used up, the one you have not seen yet is said, and once you have seen both, the timer is for the agent you can use again first. Only the wait for a reset gives way to the timer: *Needs you*, *Stopped*, *Finished*, *full in 42m* and a limit with no reset time are said as they were (though, as before, a limit that is only nearly full is not said while another is used up). To a screen reader the lamp still says the line.
+- **The next window that is used up is said in full again.** That a line has been looked at is kept with the window it was said of, so a restart does not say it twice. With two limits used up, the one you have not seen yet is said, and once you have seen both, the timer is for the one that resets first. Only the wait for a reset gives way to the timer: *Needs you*, *Stopped*, *Finished*, *full in 42m* and a limit with no reset time are said as they were (though, as before, a limit that is only nearly full is not said while another is used up). To a screen reader the lamp still says the line.
 
 **Finished goes once you have seen it**
 
-- **Opening the panel on *Finished* is having seen it.** With *Finished* or *2 finished* beside the lamp, open the panel, by the pointer or from the tray icon, and every turn the word counted has been seen: when the panel shuts the word has gone, however briefly it was open, and so has the notification of a long turn. Before, a turn was seen only once its own row had been in view for most of a second, so a glance at the panel left the word standing, and a row that was out of sight kept it there until it had been scrolled to.
-- **While the panel is open the rows are as they stood.** The turns that had finished stay in bold and in their places until it shuts, so that you can still tell which they were. The next time they are plain.
+- **Opening the panel on *Finished* is having seen it.** With *Finished* or *2 finished* beside the lamp, open the panel, by the pointer, from the tray icon or with the shortcut, and every turn the word counted has been seen: when the panel shuts the word has gone, however briefly it was open, and so has the notification of a long turn. Before, a turn was seen only once its own row had been in view for most of a second, so a glance at the panel left the word standing, and a row that was out of sight kept it there until it had been scrolled to.
+- **While the panel is open the rows are as they stood.** The turns that had finished stay in bold and in their places until it shuts, so that you can still tell which they were, unless the session does something more meanwhile. The next time they are plain.
 - **A turn that finishes while the panel is open** was not what you opened it on. It is marked until its row has been in view for a moment, as before, and one that never was is still *Finished* when the panel has shut.
 - ***Needs you* and *Stopped* stay until they are dealt with**, as before. With a limit used up behind *Finished*, that limit's line is what stands beside the lamp next, in full: it has not been looked at yet.
 - **A cloud session you have seen here stays seen.** Claude's service goes on calling a finished turn unread until the session is opened on its page, and Telltale took its word each time it met the session afresh: at every start the turn was new again, and the only way to be rid of *Finished* for good was to open the session in a browser. What you have seen on the widget is now kept with what is known of the session. The service's word is gone by only for something the session has finished since, which is new as it is for any session. Nothing is kept of a session the service no longer lists, the service is told nothing, and it is asked no more often.
 
 **Fixed: what Codex asks you to allow**
 
-- **Restarting Telltale while Codex waited for permission left the lamp on Working**, with Codex still waiting in its own window. The request is found again when Telltale starts.
+- **Restarting Telltale while Codex waited for permission left the lamp on Working**, with Codex still waiting in its own window. The request is found again when Telltale starts, where its call still has no result. It is answered in Codex: it has no buttons here by then. (A command you allowed while Telltale was shut reads as still asked until it has its result.)
 - **With several Codex subagents at work, a command one of them ran could take another's request off the lamp** while it was still unanswered.
 - **A Codex request on the panel lost its Allow and Deny** when a different command of the same session reported that it was still running.
 - **A Codex command allowed within a moment of being asked about could leave the lamp on Needs you** for as long as the command ran.
@@ -33,7 +33,7 @@
 
 **Fixed: Codex sessions**
 
-- **Restarting could mark a Codex result you had already looked at as new again**, when the session had used subagents.
+- **Restarting could mark a Codex result you had already looked at as new again**, and count it twice in the day's work, when the session had used subagents.
 - **A thread closed in the desktop app and taken up again in a terminal while Telltale was shut** could open the desktop app's window when you went to it.
 - **A session could stay off the panel after being taken up again**, when its earlier file had been archived. One that opened, and asked for permission, while Telltale was still reading the others at its start could vanish.
 - **Removing a Codex session's row could be undone a second later** by something the session had done just before you removed it.
@@ -42,18 +42,18 @@
 
 **Fixed: Claude Code's sessions**
 
-- **When two tool calls of one reply both asked for leave, answering one could put the lamp back to Working** while Claude Code still waited for the other. Each request stays up until it is itself answered.
+- **When two tool calls of one reply both asked for leave, answering one could put the lamp back to Working** while Claude Code still waited for the other. Each request stays up until it is itself answered, and one that can be answered on the panel is shown before one that cannot.
 - **A background subagent's prompt that was up when Telltale was restarted stayed as Needs you** after it was answered, and after the subagent had finished.
 - **A session taken off the list while it worked came back by itself** when its turn ended with a command left running; and an idle one did when /config was opened in it.
 - **A session resumed from the tray menu and then closed could drop out of Resume a session**, if Telltale had been restarted in between.
 - **Turning Claude Code off in Settings while two of its requests were held for the panel stopped half way**: its cloud sessions went on being asked about, and the sessions were not saved.
 - **A clock put forward after a session began dropped that session as dead**, and a clock put back left one reading Working for as long as it was put back by.
-- **A session started under a process id that another program had used not long before could drop off the panel a moment after it appeared**, and come back as one Telltale no longer knew the window of. It happened most after a while with no session open.
-- **A session was marked as seen when its window had been found but Windows had not brought it to the front.**
+- **A session started under a process id that another program had used not long before could drop off the panel a moment after it appeared**, and come back as one Telltale no longer knew the window of.
+- **A session was marked as seen when its window had been found but Windows had not brought it to the front.** The row now says so when the window would not come forward.
 
 **Fixed: cloud sessions**
 
-- **A cloud session went on reading Working while the network was down.** After an hour with no answer it is no longer said to be at work, and after twelve it leaves the list.
+- **A cloud session went on reading Working while the network was down.** After an hour with no answer from the service it is no longer said to be at work, and twelve hours after anything last happened in it, it leaves the list.
 - **A Claude cloud session waiting for your permission was announced again**, and counted as another wait, each time anything else happened in it; and one you had hidden while it waited came back.
 - **A cloud session you hid while it worked came back by itself** after the computer had been off for the night. One you hid and then gave new work, after twelve quiet hours, stayed hidden through the whole turn.
 - **Signing in to another account left the first account's cloud sessions on the widget.**
@@ -66,19 +66,19 @@
 
 - **An older terminal session could put a usage window that had ended back over the current one**, which showed as *0%, Has reset*.
 - **99.6% of a week read as used up**, turned the lamp red and showed the five hours as waiting for the week. A limit is used up only when all of it is.
-- **A wait the usage service had asked for ended when Claude Code renewed its sign-in**, often within the hour. Only a wait for a sign-in the service turned down ends with a new token.
+- **A wait the usage service had asked for ended when Claude Code renewed its sign-in**. Only a wait for a sign-in the service turned down ends with a new token.
 - **A Codex limit that is one model's own stayed at what it last read**, or stayed on the panel after the plan no longer had it, for as long as you went on working. A limit your plan no longer has was still announced as having reset.
 - **A spending cap at 100% with no reset time kept the lamp red for as long as it was remembered.** It grows old like any other figure.
 - **Codex's figures were not asked for again until a restart** after a failure to make the folder Codex is run in.
 - **After the computer's clock was put back, the usage services could be asked again before their five minutes were up.**
-- **The tray icon's tooltip and Claude Code's status line gave an old figure as if it were new.** Both say when it was read, once it is old.
+- **The tray icon's tooltip and Claude Code's status line gave an old figure as if it were new.** The tooltip says when the oldest of an agent's figures was read, once that is a quarter of an hour ago, and the status line how old its figure is, from half an hour.
 
 **Fixed: settings, the window and start-up**
 
 - **A change in Settings that could not be saved was shown as made**, and was gone at the next start. Settings says so, and leaves everything as it was.
-- **A settings file that could not be read cost you your settings without a trace**, and put back hooks you had removed. A copy is kept beside it, and it is not taken for a first start.
+- **A settings file that could not be read cost you your settings without a trace**, put back hooks you had removed and turned *Start with Windows* on again. A copy is kept beside it, and it is not taken for a first start.
 - **A port that was taken when Telltale started was never tried again**, and a dialog about it held the whole widget still until somebody closed it. It is tried every half minute, and a notification says so, as Settings does for as long as it lasts. A port that could not be opened for another reason is told of in the same way; before, only the log said so.
-- **After the panel was closed with Esc, what you typed went nowhere.** It goes to the window you were in.
+- **After the panel was closed with Esc, what you typed went nowhere.** The keyboard goes back to the window you were in, or to the one behind the widget.
 - **Your own status line could go blank for a moment when Telltale started**, and one that hung while the wrapper was being tried was left running.
 - **Changing the widget's size while a monitor was unplugged moved the lamp off that monitor for good.**
 - **The phone test said Sent when a redirect had lost the notification.**
@@ -95,13 +95,13 @@
 
 **Does less**
 
-- **While a Codex request waits unanswered**, the processes under it are looked at every 700 ms for two minutes and seldom after that: over eight hours, 48 seconds of processor time where it was 332.
-- **While your agents work**, `state.json` is written about a ninth as often; a status line that says what it said before no longer has the list sent and drawn again; a transcript that has not changed is not read again; and with only Codex in use, the processes of the whole computer are no longer listed every ten minutes.
-- **While the panel is open**, each second's redraw is a fifth to a third of the work it was, and an eighth with an agent's plate beside it: the page had been asking Windows how to write a time some twenty times a second. The light that is hidden while the panel is open no longer goes on breathing behind the others. Shut, the page no longer sets out the panel at each tick of the clock, nor draws anything when the activity figures arrive.
+- **While a Codex request waits unanswered**, the processes under it are looked at every 700 ms for two minutes and every five seconds after that. Counted over eight hours on the computer it was written on, that is some 48 seconds of processor time where it was 332.
+- **While your agents work**, `state.json` is written about a ninth as often (83 times where it was 706, in a trial of ten minutes' work by two agents); a status line that says what it said before no longer has the list sent and drawn again; a transcript that has not changed is not read again; and with only Codex in use, the processes of the whole computer are no longer listed every ten minutes.
+- **While the panel is open**, each second's redraw is a fifth to a third of the work it was, and a seventh with an agent's plate beside it (timed with made-up sessions: 0.14 to 0.21 ms where it was 0.6 to 0.77, and 0.28 where it was about 2): the page had been asking Windows how to write a time some twenty times a second. The light that is hidden while the panel is open no longer goes on breathing behind the others. Shut, the page no longer sets out the panel at each tick of the clock, nor draws anything when the activity figures arrive.
 - **While the screen is locked**, the pointer is looked for every two seconds and not eight times in one.
-- **At its start**, the lamp is there sooner: looking for updates waits until it is up.
+- **At its start**, looking for updates waits ten seconds, so that the lamp is not kept waiting for it. (Asked for from the menu, it is looked for at once.)
 - **What was waiting to be saved is saved when Windows shuts down or you sign out.** It was not.
-- **Less of it is in one file.** Where the window goes, what sessions are called and what a setting may be are now in modules of their own, with tests, as is the rest of what the program decides; the same thing written twice (the walk of PATH, the reading of a service's *Retry-After*, the clipping of a prompt) is written once; and what nothing used is gone.
+- **Less of it is in one file.** Where the window goes, what sessions are called and what a setting may be are now in modules of their own, with tests; the same thing written twice (the walk of PATH, the reading of a service's *Retry-After*, the clipping of a prompt) is written once; and what nothing used is gone.
 
 ## 3.3.0 (2026-12-31)
 
