@@ -917,9 +917,12 @@ function sayseen(turns, opened = false) {
 let restSeen = []; // the turns the word beside the resting lamp counts, when that is what it is about
 let wordHeld = null; // that word, while the panel that was opened on it is open
 
-function lookAtFinished() {
+// (`unasked`: the panel has opened of itself, to say that a session could not
+// be gone to (main.js: sayOnRow). Nobody opened it on the word, and the turns
+// it counts are seen as any others are, by their rows being in view.)
+function lookAtFinished(unasked) {
   wordHeld = null;
-  if (!restSeen.length) return;
+  if (unasked || !restSeen.length) return;
   wordHeld = wordEl.textContent;
   sayseen(restSeen, true);
 }
@@ -1444,7 +1447,7 @@ function armFoot(x, y) {
 window.telltale.onPointer(({ x, y }) => armFoot(x, y));
 window.addEventListener('pointermove', (e) => armFoot(e.clientX, e.clientY));
 
-function setExpanded(next, pin) {
+function setExpanded(next, pin, unasked = false) {
   clearTimeout(openTimer);
   clearTimeout(closeTimer);
   openTimer = closeTimer = null;
@@ -1462,7 +1465,7 @@ function setExpanded(next, pin) {
     expanded = next;
     if (expanded) openAt = ticks() + (stillness.matches ? 0 : G.OPEN_MS);
     if (expanded) lookAtWait();
-    if (expanded) lookAtFinished();
+    if (expanded) lookAtFinished(unasked);
     panel.inert = !expanded; // shut, its rows are out of the keyboard's reach too
     // (opened from the tray, the pointer is somewhere else: off the foot already)
     footArmed = expanded && !hovering;
@@ -1494,14 +1497,14 @@ window.telltale.onHold((on) => {
 // (Alt+F4 with the keyboard on the panel: main.js)
 if (window.telltale.onShut) window.telltale.onShut(() => setExpanded(false));
 
-window.telltale.onToggle(() => {
+window.telltale.onToggle((how) => {
   // A click on the tray icon takes the keyboard off an open panel first, which
   // shuts it: that click was to shut it, not to open it again.
   if (pinned || ticks() - blurredAt < TOGGLE_GUARD_MS) {
     setExpanded(false);
     return;
   }
-  setExpanded(true, true);
+  setExpanded(true, true, Boolean(how && how.unasked));
   const first = listEl.firstElementChild;
   if (first) first.focus();
 });

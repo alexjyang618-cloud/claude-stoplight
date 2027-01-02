@@ -1647,7 +1647,7 @@ function cloudRows(agent, rows, { news }) {
 function goToCloud(id, s) {
   const url = s.cloud.url;
   if (!url || !/^https:\/\//i.test(url)) {
-    if (win && !win.isDestroyed()) win.webContents.send('note', { id, text: 'It has no page to open' });
+    sayOnRow(id, 'It has no page to open');
     return;
   }
   // Gone to, it has been looked at, and is looked at sooner for a while. Not
@@ -1674,7 +1674,7 @@ function goToCloud(id, s) {
   }
   shell.openExternal(url).then(went, (err) => {
     livenessLog(`cloud: its page could not be opened (${err && err.message})`);
-    if (win && !win.isDestroyed()) win.webContents.send('note', { id, text: 'Its page could not be opened' });
+    sayOnRow(id, 'Its page could not be opened');
   });
 }
 
@@ -3099,6 +3099,18 @@ async function settingsAction(name) {
 // window to be found, or Windows would not bring it, rather than doing nothing.
 const whereabouts = (s) => ({ pid: s.pid, folder: folderName(s.cwd) });
 
+// Say on a session's row why it could not be gone to. Asked for by the
+// shortcut, the panel is shut and there is no row to say it on: it is opened
+// for that. Nobody asked for the panel, though, so its opening is not the user
+// having looked at what has finished (`unasked`: renderer/app.js,
+// lookAtFinished): the turn that could not be gone to, and every other the
+// shortcut would have come to next, stay to be seen.
+function sayOnRow(id, text) {
+  if (!win || win.isDestroyed()) return;
+  if (!live.open) openPanel('unasked');
+  win.webContents.send('note', { id, text });
+}
+
 function goToSession(id) {
   const s = sessions.get(id);
   if (!s) return;
@@ -3113,11 +3125,7 @@ function goToSession(id) {
     livenessLog(`window: ${err && err.message}`);
   }
   const log = (how) => livenessLog(`window: ${String(id).slice(0, 8)} pid=${s.pid || '?'} ${how}`);
-  const say = (text) => {
-    if (!win || win.isDestroyed()) return;
-    if (!live.open) openPanel();
-    win.webContents.send('note', { id, text });
-  };
+  const say = (text) => sayOnRow(id, text);
   if (!at) {
     log('not found');
     say('Its window could not be found');
@@ -4455,7 +4463,9 @@ let escapedAt = 0; // when Esc was last pressed on the page, until something has
 // Opens the panel and leaves it open, with the keyboard on it, until the user
 // presses Esc or goes elsewhere; asked again, it closes. The way in for the
 // keyboard, and for a widget set to let clicks through.
-function openPanel() {
+// (`how`: 'unasked' when it opens of itself, to say something: see sayOnRow.
+// Whatever else it is called with, a click's own account of itself, is not that.)
+function openPanel(how) {
   if (!win || win.isDestroyed()) return;
   try {
     if (!win.isFocused()) openedOver = desk.front();
@@ -4463,7 +4473,7 @@ function openPanel() {
   hiddenForFullscreen = false; // asked for, it is shown whatever is in front
   win.show();
   win.focus();
-  win.webContents.send('toggle');
+  win.webContents.send('toggle', { unasked: how === 'unasked' });
   // Clicked to shut a panel that was open, the tray icon has taken the keyboard
   // off it, and so shut it, by the time of the click: the page then has nothing
   // to report, and nothing to do with the keyboard it has just been given. (It
