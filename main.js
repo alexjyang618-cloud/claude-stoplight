@@ -1254,7 +1254,7 @@ async function codexHook(event, payload, res) {
     // (a subagent's is shown with its session, which may not have been come to yet)
     if (!codexWatch.thread(t.session)) await codexWatch.find(t.session);
     // (with another thread at work there, what was running says nothing of this one)
-    const alone = codexLib.worksAlone(t, codexWatch.threads(), (session) => (sessions.get(session) || {}).pid);
+    const alone = codexLib.worksAlone(t, codexWatch.threads(), (session) => (sessions.get(session) || {}).pid, Date.now());
     const got = codexLib.asked(t.f, payload, came, alone ? before : null);
     if (got.skip || got.over) return nothing();
     const session = t.session;
@@ -1373,7 +1373,7 @@ function codexWaiting() {
 // (lib/codex-sessions.js: askedThere). `held`: the thread, and the request.
 function codexAsksThere({ t, w }) {
   if (!w || t.f.awaited !== w) return;
-  const alone = codexLib.worksAlone(t, codexWatch.threads(), (session) => (sessions.get(session) || {}).pid);
+  const alone = codexLib.worksAlone(t, codexWatch.threads(), (session) => (sessions.get(session) || {}).pid, Date.now());
   codexLib.askedThere(w, alone ? codexPrograms(t.session) : null, Date.now());
 }
 
@@ -1387,7 +1387,7 @@ function watchCodexWaits() {
   // the rest are looked at often for: see lookAtCodexWaits)
   const now = Date.now();
   const pidOf = (session) => (sessions.get(session) || {}).pid;
-  const judged = new Set(waiting.filter((t) => pidOf(t.session) && codexLib.worksAlone(t, codexWatch.threads(), pidOf)).map((t) => t.f.awaited));
+  const judged = new Set(waiting.filter((t) => pidOf(t.session) && codexLib.worksAlone(t, codexWatch.threads(), pidOf, now)).map((t) => t.f.awaited));
   const due = now + codexLib.lookAgainIn(waiting.map((t) => t.f.awaited), now, (w) => judged.has(w));
   if (codexWaitTimer && codexWaitDue <= due) return;
   clearTimeout(codexWaitTimer);
@@ -1409,7 +1409,7 @@ function lookAtCodexWaits() {
     const s = sessions.get(id);
     const w = t.f.awaited;
     if (!s || !s.pid) continue;
-    if (!codexLib.worksAlone(t, codexWatch.threads(), (session) => (sessions.get(session) || {}).pid)) {
+    if (!codexLib.worksAlone(t, codexWatch.threads(), (session) => (sessions.get(session) || {}).pid, Date.now())) {
       // (what was seen of its programs is let go of: one another thread
       // started meanwhile would pass for its own once that thread is done)
       w.before = null;

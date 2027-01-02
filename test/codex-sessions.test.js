@@ -699,6 +699,40 @@ test("another thread's turn that began and ended between two looks at the progra
   assert.equal(codex.worksAlone(again, [again, other], pidOf), false);
 });
 
+test("a turn another thread ended before the clock was put back does not keep a request from being told by its programs", () => {
+  const RUNNING = 1500;
+  const pidOf = () => 100;
+  const other = { thread: 'X', session: 'X', f: codex.follower('X') };
+  codex.take(other.f, start(T, 'x1'));
+  codex.take(other.f, end(T + 10 * MIN, { turn: 'x1' }));
+  // the clock is put back an hour, and a request comes in another thread
+  const BACK = T + 15 * MIN - 60 * MIN;
+  const p = player('b');
+  p.take(meta({ id: 'b', session: 'b' }));
+  p.take(start(BACK));
+  p.take(call(BACK + SEC, 'a', 'Shell', 'npm publish'));
+  const waiting = { thread: 'b', session: 'b', f: p.f };
+  const threads = [waiting, other];
+  // as main.js takes the hook and then looks
+  const look = (now, children) => {
+    const w = p.f.awaited;
+    if (codex.worksAlone(waiting, threads, pidOf, now)) return codex.runsSince(w, children, now, RUNNING);
+    Object.assign(w, { before: null, since: null });
+    return false;
+  };
+  const came = BACK + 2 * SEC;
+  codex.asked(p.f, bash('npm publish'), came, codex.worksAlone(waiting, threads, pidOf, came) ? [7] : null);
+  assert.deepEqual([...p.f.awaited.before], [7]);
+  // allowed in Codex's own window, the command is told once it has run a moment
+  assert.equal(look(came + 700, [7, 13]), false);
+  assert.equal(look(came + 1400, [7, 13]), false);
+  assert.equal(look(came + 2300, [7, 13]), true);
+  // (a turn that ended by the clock as it now stands is weighed as ever)
+  codex.take(other.f, start(came + 3 * SEC, 'x2'));
+  codex.take(other.f, end(came + 4 * SEC, { turn: 'x2' }));
+  assert.equal(codex.worksAlone(waiting, threads, pidOf, came + 4 * SEC + 500), false);
+});
+
 test('a call that comes back as still running says whether it is the one that was asked about', () => {
   const p = asking([['a', 'Shell', 'npm publish'], ['b', 'Shell', 'npm run build']], bash('npm publish'));
   // another, made alongside: Codex is still waiting for the answer, and it can still be given from the panel
