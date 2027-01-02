@@ -680,6 +680,9 @@ function holdAsk(res, payload, codex = null) {
       livenessLog(`codex: ${ask} was given up on from Codex's end`);
       for (const s of sessions.values()) sessionLib.unask(s, ask);
       pushState();
+      // (if Codex asks in its own window after all, what is answered there is
+      // not seen here: watched for, as for one that is let go of)
+      watchCodexWaits();
     } else settleAsk(ask);
   });
   if (codex) watchCodexFront();
@@ -747,7 +750,10 @@ function answerAsk(ask, allow, always) {
 function sweepAsks() {
   if (!asks.size) return;
   const open = new Set([...sessions.values()].flatMap(sessionLib.openAsks));
-  for (const ask of [...asks.keys()]) if (!open.has(ask)) endAsk(ask, null);
+  let ended = false;
+  for (const ask of [...asks.keys()]) if (!open.has(ask)) ended = endAsk(ask, null) || ended;
+  // (one of Codex's may still be up in its own window: watched for, as for one that is let go of)
+  if (ended) watchCodexWaits();
 }
 
 function handleEvent(event, payload, ask) {
