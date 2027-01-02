@@ -1649,13 +1649,26 @@ function goToCloud(id, s) {
     if (win && !win.isDestroyed()) win.webContents.send('note', { id, text: 'It has no page to open' });
     return;
   }
+  // Gone to, it has been looked at, and is looked at sooner for a while. Not
+  // where its page could not be opened (there is no browser to open it, say):
+  // nothing of it was seen, and that it was would be written in its service's
+  // books for good.
+  const went = () => {
+    livenessLog(`cloud: ${String(id).slice(0, 24)} opened in the browser`);
+    markSeen([id]);
+    const watch = cloudWatches.get(s.provider);
+    if (watch) watch.visit();
+  };
   // (a scripted run opens nothing: it notes what would have been)
-  if (SMOKE) smokeCloud.opened.push(url);
-  else shell.openExternal(url).catch((err) => livenessLog(`cloud: its page could not be opened (${err && err.message})`));
-  livenessLog(`cloud: ${String(id).slice(0, 24)} opened in the browser`);
-  markSeen([id]);
-  const watch = cloudWatches.get(s.provider);
-  if (watch) watch.visit();
+  if (SMOKE) {
+    smokeCloud.opened.push(url);
+    went();
+    return;
+  }
+  shell.openExternal(url).then(went, (err) => {
+    livenessLog(`cloud: its page could not be opened (${err && err.message})`);
+    if (win && !win.isDestroyed()) win.webContents.send('note', { id, text: 'Its page could not be opened' });
+  });
 }
 
 // ------------------------------------------------------------------- context
