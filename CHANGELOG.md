@@ -13,7 +13,7 @@
 
 - **That a limit is used up is still said in full first**, beside the lamp: *Codex 5-hour limit used up for 2h 14m*. Open the panel on that line, and from when it shuts the lamp has a small timer beside it and no line: a ring as long as the share of the limit's window that is still to wait, with a hand to its end, which winds back to nothing as the reset comes.
 - **When the panel opens the timer slides in behind the lamp**, as a lesser gauge is put away behind the main one, and comes out again when the panel shuts.
-- **The next window that is used up is said in full again.** That a line has been looked at is kept with the window it was said of, so a restart does not say it twice. Only the wait for a reset gives way to the timer: *Needs you*, *Stopped*, *Finished*, *full in 42m* and a limit with no reset time are said as they were. To a screen reader the lamp still says the line.
+- **The next window that is used up is said in full again.** That a line has been looked at is kept with the window it was said of, so a restart does not say it twice. With two limits used up, the one you have not seen yet is said, and once you have seen both, the timer is for the agent you can use again first. Only the wait for a reset gives way to the timer: *Needs you*, *Stopped*, *Finished*, *full in 42m* and a limit with no reset time are said as they were. To a screen reader the lamp still says the line.
 
 **Fixed: what Codex asks you to allow**
 
@@ -50,6 +50,7 @@
 - **Signing in to another account left the first account's cloud sessions on the widget.**
 - **A Claude cloud session that its service reports as failed vanished.** It is shown as stopped.
 - **Turning cloud sessions off and on again while the list was being asked for brought back the answer that was on its way.** A cloud turn was counted twice in the day's work when Telltale was started again within a minute of its ending.
+- **After signing in to another account and restarting, sessions of the new account that had been waiting for hours could be announced as new.**
 - **Codex's cloud sessions could not be turned on in an open Settings window** until it was opened again, after you had signed in.
 
 **Fixed: usage**
@@ -60,13 +61,14 @@
 - **A Codex limit that is one model's own stayed at what it last read**, or stayed on the panel after the plan no longer had it, for as long as you went on working. A limit your plan no longer has was still announced as having reset.
 - **A spending cap at 100% with no reset time kept the lamp red for as long as it was remembered.** It grows old like any other figure.
 - **Codex's figures were not asked for again until a restart** after a failure to make the folder Codex is run in.
+- **After the computer's clock was put back, the usage services could be asked again before their five minutes were up.**
 - **The tray icon's tooltip and Claude Code's status line gave an old figure as if it were new.** Both say when it was read, once it is old.
 
 **Fixed: settings, the window and start-up**
 
 - **A change in Settings that could not be saved was shown as made**, and was gone at the next start. Settings says so, and leaves everything as it was.
 - **A settings file that could not be read cost you your settings without a trace**, and put back hooks you had removed. A copy is kept beside it, and it is not taken for a first start.
-- **A port that was taken when Telltale started was never tried again.** It is tried every half minute.
+- **A port that was taken when Telltale started was never tried again**, and a dialog about it held the whole widget still until somebody closed it. It is tried every half minute, and a notification says so, as Settings does for as long as it lasts. A port that could not be opened for another reason is told of in the same way; before, only the log said so.
 - **After the panel was closed with Esc, what you typed went nowhere.** It goes to the window you were in.
 - **Your own status line could go blank for a moment when Telltale started**, and one that hung while the wrapper was being tried was left running.
 - **Changing the widget's size while a monitor was unplugged moved the lamp off that monitor for good.**
