@@ -867,7 +867,7 @@ function drawThumb() {
 //
 // The turns that had finished before it was opened are seen by its opening,
 // when it was opened on the word that says so (lookAtFinished, below).
-const inView = new Map(); // session id -> since when, and whether it has been said
+const inView = new Map(); // session id -> since when, which turn, and whether it has been said
 const seenHere = new Map(); // said since the panel opened: id -> how it stood (page.js: rowOrder, asOpened)
 
 // The sessions as the panel shows them: as main has them, but for the turns
@@ -879,24 +879,26 @@ function watchSeen() {
   // (one that has left the list, hidden say, is not in view: should it come
   // back, it is seen from then, and not from before it went)
   for (const id of inView.keys()) if (!data.sessions.some((s) => s.id === id)) inView.delete(id);
-  const shown = new Set();
+  const shown = new Map(); // (each with the turn its row shows: page.js, look)
   for (const s of data.sessions) {
     const r = rows.get(s.id);
     const at = expanded && s.unread && r ? r.row.getBoundingClientRect() : null;
-    if (at && at.height > 0 && at.top >= box.top - 2 && at.bottom <= box.bottom + 2) shown.add(s.id);
+    if (at && at.height > 0 && at.top >= box.top - 2 && at.bottom <= box.bottom + 2) shown.set(s.id, s.unreadAt);
   }
   sayseen(Page.look(inView, shown, ticks()));
 }
 
+// `turns`: [{ id, at }], each session and which turn of it was seen.
 // (`opened`: it is the opening of the panel that saw them. One said already is
-// kept as it was first said.)
-function sayseen(ids, opened = false) {
-  if (!ids.length) return;
+// kept as it was first said. And only the turn the session still shows is
+// kept as seen here: main takes no other.)
+function sayseen(turns, opened = false) {
+  if (!turns.length) return;
   for (const s of data.sessions) {
     const said = seenHere.get(s.id);
-    if (ids.includes(s.id) && !(said && said.since === s.since)) seenHere.set(s.id, { rank: s.rank, since: s.since, opened });
+    if (turns.some((t) => t.id === s.id && t.at === s.unreadAt) && !(said && said.since === s.since)) seenHere.set(s.id, { rank: s.rank, since: s.since, opened });
   }
-  window.telltale.seen(ids, opened);
+  window.telltale.seen(turns, opened);
 }
 
 // "Finished" beside the resting lamp is said until it has been looked at:
@@ -933,7 +935,7 @@ listEl.addEventListener('scroll', () => {
 // The panel is shutting: nothing is in view any more, and what had been long
 // enough is said. Nothing is held as it stood from here on.
 function reportSeen() {
-  sayseen(Page.look(inView, new Set(), ticks()));
+  sayseen(Page.look(inView, new Map(), ticks()));
   seenHere.clear();
   wordHeld = null;
 }

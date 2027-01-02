@@ -872,6 +872,29 @@ test('the opening of the panel sees a turn that finished, and never one that sto
   assert.equal(S.seeable(p.s, true), false);
 });
 
+test('a turn is said to have been seen as the turn it is, and another the session has finished since is not seen for it', () => {
+  const p = play();
+  p.at(0, 'UserPromptSubmit');
+  p.at(9, 'Stop', { last_assistant_message: 'Done.' });
+  // the page is told which turn it is: when it ended
+  const first = p.view().unreadAt;
+  assert.equal(first, T0 + 9 * SEC);
+  assert.equal(S.seeable(p.s, false, first), true);
+  // By the time the page's word is heard the session has finished another,
+  // which nobody has seen: or stopped on an error, with the row in view.
+  p.at(20, 'UserPromptSubmit');
+  assert.equal(p.view().unreadAt, null);
+  p.at(29, 'Stop', { last_assistant_message: 'Done again.' });
+  assert.deepEqual([S.seeable(p.s, false, first), S.seeable(p.s, true, first)], [false, false]);
+  assert.equal(S.seeable(p.s, true, p.view().unreadAt), true);
+  p.at(40, 'UserPromptSubmit');
+  p.at(49, 'StopFailure', { error: 'rate_limit' });
+  assert.equal(S.seeable(p.s, false, T0 + 29 * SEC), false);
+  assert.deepEqual([S.seeable(p.s, false, p.view().unreadAt), S.seeable(p.s, true, p.view().unreadAt)], [true, false]);
+  // said by the session alone (no turn is named), it is whichever turn it has, as it was
+  assert.deepEqual([S.seeable(p.s, false), S.seeable(p.s, false, null), S.seeable(p.s, false, undefined)], [true, true, true]);
+});
+
 test('a turn that ends in an error says so, and the lamp is red until it is seen', () => {
   const p = play();
   p.at(0, 'UserPromptSubmit');

@@ -1654,9 +1654,15 @@ function goToCloud(id, s) {
   // where its page could not be opened (there is no browser to open it, say):
   // nothing of it was seen, and that it was would be written in its service's
   // books for good.
+  //
+  // What has been looked at is the turn it had to show as it was clicked, if
+  // it had one. Windows may take seconds to start the browser, and an answer
+  // from the service in that time may have the session finished anew, or
+  // stopped: that is not what was gone to.
+  const turn = sessionLib.seeable(s, false) ? s.unreadAt : null;
   const went = () => {
     livenessLog(`cloud: ${String(id).slice(0, 24)} opened in the browser`);
-    markSeen([id]);
+    if (turn !== null) markSeen([{ id, at: turn }]);
     const watch = cloudWatches.get(s.provider);
     if (watch) watch.visit();
   };
@@ -4560,15 +4566,26 @@ function giveKeyboardBack() {
 // as it opens, and those that have since been in front of them for a moment
 // (renderer/page.js: seenOnOpening, look)
 // (`opened`: it is the opening that saw them, which sees no turn that stopped)
-ipcMain.on('widget:seen', (_e, ids, opened) => markSeen(Array.isArray(ids) ? ids : [], opened === true));
-function markSeen(ids, opened = false) {
+//
+// `turns`: each { id, at }, a session and which turn of it was seen, by when
+// it ended as the page was told. Only that turn is marked: the session may
+// have finished another by the time this is heard (lib/sessions.js: seeable).
+// A bare id, or one with no time, is whichever turn the session has now.
+ipcMain.on('widget:seen', (_e, turns, opened) => markSeen(Array.isArray(turns) ? turns : [], opened === true));
+function markSeen(turns, opened = false) {
   let changed = false;
-  const inCloud = new Map(); // agent -> those of them that run in its cloud, by its service's ids
-  for (const id of ids) {
-    const s = sessions.get(String(id));
-    if (!s || !sessionLib.seeable(s, opened)) continue;
+  const inCloud = new Map(); // agent -> those of them that run in its cloud, by its service's ids, each with the turn
+  for (const one of turns) {
+    const said = one && typeof one === 'object' ? one : { id: one };
+    if (typeof said.id !== 'string') continue;
+    const id = said.id;
+    const at = typeof said.at === 'number' ? said.at : null;
+    const s = sessions.get(id);
+    if (!s || !sessionLib.seeable(s, opened, at)) continue;
     s.unreadAt = null;
-    if (s.cloud) inCloud.set(s.provider, (inCloud.get(s.provider) || []).concat(cloudLib.ownId(s.provider, id)));
+    // (which turn it is in its service's books: the row's time as the session
+    // has it, which is that turn's, since the session still shows it)
+    if (s.cloud) inCloud.set(s.provider, (inCloud.get(s.provider) || []).concat([at === null ? cloudLib.ownId(s.provider, id) : [cloudLib.ownId(s.provider, id), s.cloud.at]]));
     changed = true;
   }
   if (!changed) return;
