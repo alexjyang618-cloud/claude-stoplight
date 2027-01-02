@@ -614,6 +614,69 @@ test('the same call asked about again is one request, and so is the one that fol
   assert.equal(p.lamp(), 'working');
 });
 
+test('a second request that only begins as one that is waiting does is another request, and is not lost', () => {
+  const fetch = (prompt) => ({ tool_name: 'WebFetch', tool_input: { url: 'https://two.example/', prompt } });
+  const edit = (old_string) => ({ tool_name: 'Edit', tool_input: { file_path: 'C:\\dev\\a.js', old_string, new_string: 'x' } });
+  for (const who of [{}, agent('a1')]) {
+    const by = (payload) => Object.assign({}, payload, who);
+    const p = play();
+    p.at(0, 'UserPromptSubmit');
+    // behind one that can be answered here: the same address, to be asked two things
+    p.s = asked(p.s, 1, by(bash('one')), 'q1');
+    p.at(1.1, 'PermissionRequest', by(fetch('What does it cost?')));
+    p.at(1.2, 'PermissionRequest', by(fetch('Who wrote it?')));
+    assert.equal(S.allWaits(p.s).length, 3);
+    // the first of the two is allowed in its own window and has run: the second is still asked
+    p.at(5, 'PostToolUse', by(fetch('What does it cost?')));
+    assert.equal(S.allWaits(p.s).length, 2);
+    S.answered(p.s, 'q1', T0 + 6 * SEC);
+    assert.deepEqual([p.lamp(), p.view().wait.tool], ['permission', 'WebFetch']);
+    p.at(8, 'PostToolUse', by(fetch('Who wrote it?')));
+    assert.equal(p.lamp(), 'working');
+    // behind one that cannot: two changes to the one file
+    p.at(10, 'PermissionRequest', by(bash('one')));
+    p.at(10.1, 'PermissionRequest', by(edit('a')));
+    p.at(10.2, 'PermissionRequest', by(edit('b')));
+    assert.equal(S.allWaits(p.s).length, 3);
+    p.at(13, 'PostToolUse', by(edit('a')));
+    p.at(14, 'PostToolUse', by(bash('one')));
+    assert.deepEqual([p.lamp(), p.view().wait.tool, S.allWaits(p.s).length], ['permission', 'Edit', 1]);
+    p.at(15, 'PostToolUse', by(edit('b')));
+    assert.equal(p.lamp(), 'working');
+    // and with nothing in front: the second does not take the place of the first
+    p.at(20, 'PermissionRequest', by(edit('a')));
+    p.at(20.1, 'PermissionRequest', by(edit('b')));
+    assert.equal(S.allWaits(p.s).length, 2);
+    p.at(23, 'PostToolUse', by(edit('a')));
+    assert.deepEqual([p.lamp(), S.allWaits(p.s).length], ['permission', 1]);
+    p.at(24, 'PostToolUse', by(edit('b')));
+    assert.equal(p.lamp(), 'working');
+    // two calls of a server's tool say what they are about only in all they were given
+    p.at(30, 'PermissionRequest', by({ tool_name: 'mcp__github__merge', tool_input: { pr: 7 } }));
+    p.at(30.1, 'PermissionRequest', by({ tool_name: 'mcp__github__merge', tool_input: { pr: 8 } }));
+    assert.equal(S.allWaits(p.s).length, 2);
+    p.at(33, 'PostToolUse', by({ tool_name: 'mcp__github__merge', tool_input: { pr: 7 } }));
+    assert.equal(p.lamp(), 'permission');
+    p.at(34, 'PostToolUse', by({ tool_name: 'mcp__github__merge', tool_input: { pr: 8 } }));
+    assert.equal(p.lamp(), 'working');
+    // One that waits behind and does not say all it is for (it was too big to
+    // be taken whole) cannot be known to be the one asked again: it is kept.
+    p.at(40, 'PermissionRequest', by(bash('one')));
+    p.at(40.1, 'PermissionRequest', by({ tool_name: 'Write' }));
+    p.at(40.2, 'PermissionRequest', by({ tool_name: 'Write', tool_input: { file_path: 'b.txt', content: 'b' } }));
+    assert.equal(S.allWaits(p.s).length, 3);
+    p.at(43, 'PostToolUse', by({ tool_name: 'Write' }));
+    p.at(44, 'PostToolUse', by(bash('one')));
+    assert.deepEqual([p.lamp(), S.allWaits(p.s).length], ['permission', 1]);
+    p.at(45, 'PostToolUse', by({ tool_name: 'Write', tool_input: { file_path: 'b.txt', content: 'b' } }));
+    assert.equal(p.lamp(), 'working');
+    // nothing of what a request was given is kept but whether another's is the same
+    p.at(50, 'PermissionRequest', by(edit('a-secret-line')));
+    assert.ok(!JSON.stringify(S.allWaits(p.s).map((w) => w.call)).includes('a-secret-line'));
+    assert.ok(!JSON.stringify(S.serialize(p.s)).includes('a-secret-line'));
+  }
+});
+
 test("a subagent's request and the session's own are answered each on its own", () => {
   const p = play();
   p.at(0, 'UserPromptSubmit');
