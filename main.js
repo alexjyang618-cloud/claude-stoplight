@@ -867,6 +867,12 @@ function codexWaitsNow() {
   return list;
 }
 
+// Is a request kept from before the widget was last shut still to be found,
+// as far as is known? Only until the locks have been looked at once, which
+// is a second or two; and never for longer than a session is given to be
+// found in, should that look not come about.
+const codexOwed = () => agentOn('codex') && !looked.codex && codexWaits.size > 0 && process.uptime() * 1000 < CODEX_GRACE_MS;
+
 // A thread has been found whose request was up when the widget was last shut.
 // Codex's hook does not say so again: if its history shows the request still
 // unanswered, it is waited for as it was, to be answered in Codex's own window.
@@ -1165,8 +1171,11 @@ function reconcileCodex() {
   if ([...sessions.values(), ...removed.values()].some(hereCodex)) refreshCodexNames();
   // (every thread that is open has had its file read by now)
   if (!looked.codex) {
+    // (a notification left up for a request that was not found again comes down: updateToasts)
+    const owed = codexOwed();
     looked.codex = true;
     putAwayIdle();
+    if (owed) pushState();
   }
 }
 
@@ -3115,8 +3124,14 @@ function updateToasts() {
     snoozeUntil: config.snoozeUntil,
   });
   const keys = new Set(list.map((a) => a.key));
+  // At a start, a request of Codex's that was up before is put back as its
+  // thread is found, and a subagent's thread is found after its session's,
+  // whose history has said meanwhile that the session is at work. Until every
+  // open thread has been read, a notification of a wait is left up: withdrawn
+  // in between, it would be sent a second time, to the phone as well.
+  const owed = codexOwed();
   for (const [key, toast] of toasts) {
-    if (keys.has(key)) continue;
+    if (keys.has(key) || (owed && alertsLib.isWait(key))) continue;
     toasts.delete(key);
     try {
       if (toast) toast.close();
