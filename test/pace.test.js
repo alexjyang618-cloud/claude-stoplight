@@ -170,6 +170,41 @@ test('what is said aloud is the most pressing limit at red, whether or not it bi
   assert.equal(Pace.reddest(null), null);
 });
 
+test('of limits that are used up, one whose line has not been looked at is said before one that is only a timer', () => {
+  const up = (provider, name, leftMs, extra) => Object.assign({ provider, name, percent: 100, pace: null, resetsAt: leftMs && NOW + leftMs }, extra);
+  const week = up('claude', 'week', 4 * DAY, { looked: true });
+  const five = up('codex', 'five', 2 * HOUR);
+  // whichever of them comes first in the list
+  assert.equal(Pace.reddest([week, five]).name, 'five');
+  assert.equal(Pace.reddest([five, week]).name, 'five');
+  // it may be for the caller to say what has been looked at
+  assert.equal(Pace.reddest([week, five], (r) => r.name === 'five').name, 'week');
+  // with none looked at, the first, as it is for the dial
+  assert.equal(Pace.reddest([up('claude', 'week', 4 * DAY), five]).name, 'week');
+  // one with no reset to wait for can never be looked at and give way: one that
+  // can is said before it, and it is said before a timer
+  const spend = up('claude', 'spend', null);
+  assert.equal(Pace.reddest([spend, five]).name, 'five');
+  assert.equal(Pace.reddest([week, spend]).name, 'spend');
+  // one that is held by a longer one is at nothing, looked at or not
+  assert.equal(Pace.reddest([week, up('claude', 'five', HOUR, { held: 'week' })]).name, 'week');
+  // and one that is only nearly full is still after any that is used up
+  assert.equal(Pace.reddest([week, up('codex', 'five', 2 * HOUR, { percent: 95, pace: { state: 'over', runsOutAt: NOW + HOUR } })]).name, 'week');
+});
+
+test('with every line looked at, the timer is for the agent that can be used again first', () => {
+  const up = (provider, name, leftMs) => ({ provider, name, percent: 100, pace: null, resetsAt: NOW + leftMs, looked: true });
+  const week = up('claude', 'week', 4 * DAY);
+  const five = up('codex', 'five', 2 * HOUR);
+  assert.equal(Pace.reddest([week, five]).name, 'five');
+  assert.equal(Pace.reddest([five, week]).name, 'five');
+  // of one agent's own it is the first, as it is for the dial: with the plan's
+  // week used up, one model's limit brings nothing back by resetting before it
+  const model = up('claude', 'model', DAY);
+  assert.equal(Pace.reddest([week, model]).name, 'week');
+  assert.equal(Pace.reddest([week, model, up('codex', 'week', 2 * DAY)]).provider, 'codex');
+});
+
 test('a figure wants attention for where it is heading, not for how full it is', () => {
   const tone = (percent, leftMs, key = 'weekly') => Pace.tone(percent, week(percent, leftMs, key));
   // 95% with an hour of the week left lasts: no colour

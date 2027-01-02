@@ -544,14 +544,17 @@ test('times from a clock that has since been put back hold nothing up', () => {
   const s = fresh(ahead, { lastAttemptAt: ahead, retryAt: ahead + 100 * 60 * MIN, renewAt: ahead + 100 * 60 * MIN });
   assert.equal(usage.decide(s, { now: T0, reason: 'hover', token: 'tok', expired: false, active: true }).fetch, false);
   assert.equal(usage.settleClock(s, T0), true);
-  assert.equal(s.lastAttemptAt, 0);
+  // (the last request counts as just made: a clock is no way round the time between two)
+  assert.equal(s.lastAttemptAt, T0);
   assert.equal(s.lastOkAt, 0);
   assert.equal(s.readings.session.asOf, T0);
   assert.ok(s.retryAt <= T0 + 24 * 60 * MIN);
   assert.ok(s.renewAt <= T0 + 6 * 60 * MIN);
   // a wait that long is still a wait; with it over, the request goes out
   s.retryAt = 0;
-  assert.equal(usage.decide(s, { now: T0, reason: 'hover', token: 'tok', expired: false, active: true }).fetch, true);
+  const hover = (now) => usage.decide(s, { now, reason: 'hover', token: 'tok', expired: false, active: true });
+  assert.deepEqual(hover(T0 + 4 * MIN), { fetch: false, why: 'asked recently' });
+  assert.equal(hover(T0 + 5 * MIN).fetch, true);
   // nothing to do when the clock is as it was
   assert.equal(usage.settleClock(fresh(T0), T0 + MIN), false);
 });

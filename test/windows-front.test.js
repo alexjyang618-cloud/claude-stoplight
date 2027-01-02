@@ -66,6 +66,34 @@ test('opened from the tray icon, closed since, or put away: it goes to the first
   assert.equal(W.nextInFront(0, [panel, taskbar], SELF, panel.hwnd, away), 0);
 });
 
+test('opened from an icon among the hidden ones, the flyout they are in is not gone back to, still up or not', () => {
+  const panel = win(SELF, 'Telltale', { topmost: true });
+  const editor = win(30, 'main.js - app');
+  for (const cls of ['TopLevelWindowForOverflowXamlIsland', 'NotifyIconOverflowWindow']) {
+    const flyout = win(4, 'System tray overflow window.', { cls, topmost: true, tool: true });
+    assert.equal(W.nextInFront(flyout.hwnd, [panel, flyout, editor], SELF, panel.hwnd, () => false), editor.hwnd, cls);
+  }
+});
+
+test('the keyboard is given back by a panel that is shut from it, and not by one the pointer has left', () => {
+  const shut = { open: false, pinned: false };
+  const pinned = { open: true, pinned: true };
+  const hovered = { open: true, pinned: false };
+  // held open for the keyboard, and shut: Esc, or the shortcut again
+  assert.equal(W.keyboardAfter(pinned, shut, false), 'give');
+  // opened by the pointer, and clicked: shut with Esc, or by the pointer leaving
+  assert.equal(W.keyboardAfter(hovered, shut, true), 'give');
+  assert.equal(W.keyboardAfter(hovered, shut, false), null);
+  // the keyboard has gone to another window, and the pointer keeps the panel
+  // open: what it was opened over is no longer where the user was last
+  assert.equal(W.keyboardAfter(pinned, hovered, false), 'forget');
+  // nothing has come of it yet, or nothing was open
+  assert.equal(W.keyboardAfter(pinned, pinned, true), null);
+  assert.equal(W.keyboardAfter(hovered, pinned, false), null);
+  assert.equal(W.keyboardAfter(shut, pinned, false), null);
+  assert.equal(W.keyboardAfter(shut, shut, true), null);
+});
+
 test('the settings window is as tall as its page, or as its display allows, and then wholly on it', () => {
   const tall = { x: 0, y: 0, width: 2560, height: 1400 };
   const short = { x: 2560, y: 100, width: 1366, height: 560 };

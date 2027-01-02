@@ -167,8 +167,21 @@
   // and is what the dial shows, in amber; a week at 92% and over its pace is
   // the one at red. One that is held by another is at nothing. Returns null
   // when none is at red.
-  function reddest(list) {
-    return tightest((list || []).filter((r) => r && !r.held && tone(r.percent, r.pace) === 'red'));
+  //
+  // Of several that are used up, one whose line has not been looked at yet is
+  // news, and comes first (`looked` says of one whether it has). One with no
+  // reset to wait for cannot be looked at and give way, so any that can is said
+  // before it. With all of them looked at there is a timer and no line
+  // (page.js: timed), and it is for the agent that can be used again first:
+  // of one agent's own it is the one tightest has, as on the dial.
+  function reddest(list, looked = (r) => r.looked) {
+    const red = (list || []).filter((r) => r && !r.held && tone(r.percent, r.pace) === 'red');
+    const usedUp = red.filter((r) => r.percent >= 100);
+    if (!usedUp.length) return tightest(red);
+    const news = usedUp.filter((r) => !looked(r));
+    if (news.length) return tightest(news.filter((r) => r.resetsAt)) || tightest(news);
+    const each = usedUp.filter((r, i) => usedUp.findIndex((o) => o.provider === r.provider) === i);
+    return each.reduce((a, b) => (b.resetsAt < a.resetsAt ? b : a));
   }
 
   // What a limit is called: the length of its window, and whose it is when it

@@ -8,7 +8,7 @@ const os = require('os');
 const G = require('./renderer/geometry.js'); // the opened widget's shape, shared with the page
 const Pace = require('./renderer/pace.js'); // what a limit is called, and which one the lamp's ring may be set to
 const { readJson, readKept, setAside, writeFile, writeChanged, writeJson, changeJson, bringOver } = require('./lib/files');
-const { takeOver, insist } = require('./lib/listen');
+const { takeOver, insist, missing } = require('./lib/listen');
 const sessionLib = require('./lib/sessions');
 const registry = require('./lib/registry');
 const contextLib = require('./lib/context');
@@ -1819,6 +1819,33 @@ function hookServer() {
 // (a port that is had goes on being listened on; until then there is no server)
 const LISTEN_AGAIN_MS = 30 * 1000;
 let stopTrying = () => {};
+let unheard = ''; // that the port could not be had, and is being tried for: for the settings page
+let unheardToast = null;
+
+// Said once, as a notification, and on the settings page for as long as it is
+// so. A dialog would hold the whole program up until somebody pressed OK, the
+// next try with it, and at a start there may be nobody there to.
+function sayUnheard(err, port) {
+  const said = missing(err, port, { name: NAME, before: LEGACY.name });
+  unheard = `${said.title}. ${said.body}`;
+  if (!Notification.isSupported()) return;
+  const toast = new Notification({ title: said.title, body: said.body, icon: iconImage(), silent: true });
+  toast.on('click', openSettings);
+  toast.on('failed', (_e, why) => livenessLog(`notification failed: ${why}`));
+  toast.show();
+  unheardToast = toast; // (kept, so that a click on it is still heard, and it can be taken down)
+}
+
+// A port has been had: what was said of the one that was not is no longer so.
+function heardAgain() {
+  const was = unheard;
+  unheard = '';
+  if (unheardToast) unheardToast.close();
+  unheardToast = null;
+  if (!was || portNote !== was) return;
+  portNote = '';
+  refreshSettingsPage();
+}
 
 function listeningOn(next) {
   next.on('error', (err) => livenessLog(`server error: ${err && err.message}`));
@@ -1836,21 +1863,14 @@ function startServer() {
       return;
     }
     livenessLog(`port ${port} could not be opened (${err.code || err.message}): trying again every half minute`);
-    if (SMOKE) return;
-    dialog.showErrorBox(
-      NAME,
-      (err.code === 'EADDRINUSE'
-        ? `Port ${port} is already in use, so hook events can't be received.\n` +
-          `If ${LEGACY.name}, which ${NAME} replaces, is still running, quit it from its tray icon: ${NAME} tries the port again every half minute. `
-        : `Port ${port} could not be opened (${err.code || err.message}), so hook events can't be received.\n${NAME} tries it again every half minute. `) +
-        `Otherwise pick a different port in Settings (tray menu) and the hooks will be reinstalled automatically.`
-    );
+    if (!SMOKE) sayUnheard(err, port);
   };
   let late = false;
   stopTrying = insist(hookServer, port, {
     every: LISTEN_AGAIN_MS,
     had: (next) => {
       listeningOn(next);
+      heardAgain();
       if (late) livenessLog(`port ${port} is free now, and listened on`);
     },
     failed: (err) => {
@@ -1876,6 +1896,7 @@ async function takePort(port, keep) {
   stopTrying();
   if (server && server !== had) server.close();
   listeningOn(next);
+  heardAgain();
   return null;
 }
 
@@ -2651,6 +2672,10 @@ function createWindow() {
     event.preventDefault();
     popUp(buildMenu());
   });
+  // (the page shuts the panel at it, and says only that it is shut)
+  win.webContents.on('before-input-event', (_e, input) => {
+    if (input.type === 'keyDown' && input.key === 'Escape') escapedAt = Date.now();
+  });
   // Alt+F4 with the keyboard on the panel would close the widget's one window
   // for good: it shuts the panel instead, and only quitting closes the window.
   win.on('close', (event) => {
@@ -2710,7 +2735,7 @@ function openSettings() {
     settingsWin.focus();
     return;
   }
-  portNote = '';
+  portNote = unheard;
   saveNote = '';
   settingsWin = new BrowserWindow({
     parent: ownerWin,
@@ -4370,6 +4395,7 @@ function buildMenu() {
 }
 
 let openedOver = 0; // the window that had the keyboard when the panel took it
+let escapedAt = 0; // when Esc was last pressed on the page, until something has come of it
 
 // Opens the panel and leaves it open, with the keyboard on it, until the user
 // presses Esc or goes elsewhere; asked again, it closes. The way in for the
@@ -4411,8 +4437,8 @@ ipcMain.on('widget:live', (_e, region) => {
   const r = region && typeof region === 'object' ? region : {};
   // (the plate with the activity figures on it: the usage, or the day's work)
   const usage = Boolean(r.open && r.usage);
-  const wasOpen = live.open;
-  const wasPinned = live.pinned;
+  const was = live;
+  const wasOpen = was.open;
   live = {
     open: Boolean(r.open),
     pinned: Boolean(r.open && r.pinned),
@@ -4421,9 +4447,12 @@ ipcMain.on('widget:live', (_e, region) => {
     bridge: r.open && Array.isArray(r.bridge) && r.bridge.length === 3 && r.bridge.every((q) => q && Number.isFinite(q.x) && Number.isFinite(q.y)) ? r.bridge.map((q) => ({ x: q.x, y: q.y })) : null,
   };
   if (live.open !== wasOpen) letClicksPass();
-  // A panel opened for the keyboard has been shut from it (Esc, or the shortcut
-  // again): what is typed next is for the window it was opened over.
-  if (wasPinned && !live.open) giveKeyboardBack();
+  // A panel has been shut from the keyboard (Esc, or the shortcut again): what is
+  // typed next is for the window it was opened over, or the one behind it.
+  const keyboard = windowsLib.keyboardAfter(was, live, Date.now() - escapedAt < 500);
+  if (keyboard === 'give') giveKeyboardBack();
+  else if (keyboard === 'forget') openedOver = 0;
+  if (!live.open) escapedAt = 0;
   // The panel has opened, however it was opened: what it shows is worth
   // bringing up to date. (Both are spaced out by those who do them.)
   if (live.open && !wasOpen) {
