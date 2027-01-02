@@ -613,6 +613,27 @@ test('a request asked before its call was written is kept anew once the call is,
   assert.equal(p.take(call(T + 5 * SEC, undefined, 'Search', 'node releases')), null);
 });
 
+test('a request put back is not said to be for a call that was open before it, where its own has been made since', () => {
+  const since = T + 3 * SEC;
+  // git status is running as the hook asks about npm publish, whose call is not written yet
+  const p = asking([['a', 'Shell', 'git status']], bash('npm publish'), null);
+  const kept = codex.waitsKept([['thread-1', codex.waitKept(p.f, since)]]).get('thread-1');
+  assert.deepEqual([kept.calls, kept.open], [[], ['a']]);
+  // the widget is shut there, and the file read over at the next start: both are open
+  const q = player();
+  for (const rec of [meta(), start(T), call(T + SEC, 'a', 'Shell', 'git status'), call(T + 4 * SEC, 'b', 'Shell', 'npm publish')]) q.take(rec);
+  q.apply([codex.askedStill(q.f, kept)], since);
+  // it is up again, and no call is taken for it: it is said with the one the
+  // session is on now (lib/sessions.js), the last that was made
+  assert.equal(q.f.awaited.subject, null);
+  assert.deepEqual([q.s.state, q.view().wait.tool, q.view().wait.subject], ['permission', 'Shell', 'npm publish']);
+  // with nothing made since, the one that was open then is still taken for it
+  const r = player();
+  for (const rec of [meta(), start(T), call(T + SEC, 'a', 'Shell', 'git status')]) r.take(rec);
+  r.apply([codex.askedStill(r.f, kept)], since);
+  assert.equal(r.view().wait.subject, 'git status');
+});
+
 test("a subagent's request is put back as its own, and one that has yielded lets the turn's other calls be told", () => {
   const f = codex.follower('thread-9');
   const child = meta({ id: 'thread-9', session: 'thread-1', source: 'subagent', sub: { parent: 'thread-1', kind: 'spawn', role: 'explorer', name: 'Ada' } });
