@@ -11,9 +11,9 @@
 
 **The wait for a limit's reset is a timer once you have seen it**
 
-- **That a limit is used up is still said in full first**, beside the lamp: *Codex 5-hour limit used up for 2h 14m*. Open the panel on that line, and from when it shuts the lamp has a small timer beside it and no line: a ring as long as the share of the limit's window that is still to wait, with a hand to its end, which winds back to nothing as the reset comes.
+- **That a limit is used up is still said in full first**, beside the lamp: *Codex 5-hour limit used up for 2h 14m*. Open the panel on that line, and from when it shuts the lamp has a small timer beside it and no line: a ring as long as the share of the limit's window that is still to wait, with a hand to its end, which winds back to nothing as the reset comes. It is amber beside the dial's red: the dial says the limit is used up, the timer how long there is to wait.
 - **When the panel opens the timer slides in behind the lamp**, as a lesser gauge is put away behind the main one, and comes out again when the panel shuts.
-- **The next window that is used up is said in full again.** That a line has been looked at is kept with the window it was said of, so a restart does not say it twice. With two limits used up, the one you have not seen yet is said, and once you have seen both, the timer is for the agent you can use again first. Only the wait for a reset gives way to the timer: *Needs you*, *Stopped*, *Finished*, *full in 42m* and a limit with no reset time are said as they were. To a screen reader the lamp still says the line.
+- **The next window that is used up is said in full again.** That a line has been looked at is kept with the window it was said of, so a restart does not say it twice. With two limits used up, the one you have not seen yet is said, and once you have seen both, the timer is for the agent you can use again first. Only the wait for a reset gives way to the timer: *Needs you*, *Stopped*, *Finished*, *full in 42m* and a limit with no reset time are said as they were (though, as before, a limit that is only nearly full is not said while another is used up). To a screen reader the lamp still says the line.
 
 **Fixed: what Codex asks you to allow**
 

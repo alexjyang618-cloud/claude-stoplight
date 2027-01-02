@@ -685,9 +685,12 @@ td {
    smaller as it goes, as a lesser gauge is put away behind the main one; and
    comes out again when the panel shuts. */
 #timer {
-  /* What the ring and its hand are drawn in: the red the dial has for a limit
-     that is used up. (var(--ink) here would have it in ink.) */
-  --timer: var(--red);
+  /* What the ring and its hand are drawn in: amber, as the dial's arc is for a
+     limit that is not there yet. The dial beside it says that the limit is
+     used up, in red; this says how long is left to wait, which is no alarm,
+     and the two are told apart at a glance. (var(--red) here would have it
+     as red as the dial, and var(--ink) in ink.) */
+  --timer: var(--amber-fill);
   width: 40px;
   height: 40px;
   overflow: visible;
@@ -720,11 +723,14 @@ td {
 }
 .r #timer-gauge { transform: translate(-28px, 0) scale(1); }
 .l #timer-gauge { transform: translate(28px, 0) scale(1); }
-/* (to where the opened lamp's middle is, in the time the lamp takes to get
-   there: the dial grows out to meet it, so it is under the lamp's edge well
-   before it arrives, and any quicker it would be gone before it was seen to go) */
+/* (To where the opened lamp's middle is, at very nearly an even pace, and
+   not on the lamp's own curve: that one starts slowly, and the dial grows out
+   to meet the timer, so on it the timer stood still for a twentieth of a
+   second and was under the lamp's edge a tenth after that, gone before it was
+   seen to go. Like this it is moving from the first frame and is seen to for
+   a fifth of a second. Its last stretch is out of sight behind the lamp.) */
 .open #timer-gauge {
-  transition: transform 0.38s var(--iris);
+  transition: transform 0.46s cubic-bezier(0.3, 0.2, 0.7, 0.8);
 }
 .r.b.open #timer-gauge { transform: translate(-4px, -4px) scale(0.7); }
 .l.b.open #timer-gauge { transform: translate(4px, -4px) scale(0.7); }
@@ -749,7 +755,7 @@ td {
 /* (and once it is behind the lamp it is not drawn at all) */
 .open #timer {
   visibility: hidden;
-  transition: visibility 0s linear 0.38s;
+  transition: visibility 0s linear 0.46s;
 }
 
 /* ------------------------------------------------------------------ the lamp */

@@ -1729,13 +1729,16 @@ const limitId = (lim) => `${lim.provider}:${lim.key}`;
 // not be gone from it before it has.
 let restTimed = false;
 let openedOn = null; // the limit whose line the panel was last opened on, if it was on one
+let restLine = null; // the limit whose line stands beside the resting lamp, if one does
 
 // The panel has just opened. If what stood beside the lamp was the line that
-// a limit is used up, that line has been looked at.
+// a limit is used up, that line has been looked at: the line that was drawn
+// there, and not whichever would be said were it worked out afresh now (one
+// limit may have reset since, and the next in line has not been said yet).
 function lookAtWait() {
   openedOn = null;
-  const lim = reddestNow(Date.now());
-  if (Page.restAbout(data.lamp, unreadNow(), lim) !== 'wait' || restTimed) return;
+  const lim = restLine;
+  if (!lim) return;
   openedOn = limitId(lim);
   lookedAt.set(openedOn, lim.resetsAt);
   window.telltale.looked({ agent: lim.provider, key: lim.key, resetsAt: lim.resetsAt });
@@ -1803,7 +1806,10 @@ function render(tick) {
   // The wait for a limit's reset is a timer once its line has been looked at:
   // in the housing at rest, and behind the lamp while the panel is open.
   const timed = Page.timed(about, red, red && lookedAt.get(limitId(red)));
-  if (!expanded) restTimed = timed;
+  if (!expanded) {
+    restTimed = timed;
+    restLine = about === 'wait' && !timed ? red : null;
+  }
   const word = timed && restTimed ? '' : line;
   setText(wordEl, word);
   restEl.classList.toggle('said', Boolean(word));
