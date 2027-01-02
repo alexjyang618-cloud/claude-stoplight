@@ -4502,7 +4502,8 @@ ipcMain.on('widget:live', (_e, region) => {
     pinned: Boolean(r.open && r.pinned),
     usage,
     rects: (Array.isArray(r.rects) ? r.rects : []).filter((q) => q && [q.x, q.y, q.w, q.h].every(Number.isFinite)),
-    bridge: r.open && Array.isArray(r.bridge) && r.bridge.length === 3 && r.bridge.every((q) => q && Number.isFinite(q.x) && Number.isFinite(q.y)) ? r.bridge.map((q) => ({ x: q.x, y: q.y })) : null,
+    // (every corner of it there: a gap in the list is passed over by `every`)
+    bridge: r.open && Array.isArray(r.bridge) && r.bridge.length === 3 && Array.from(r.bridge).every((q) => q && Number.isFinite(q.x) && Number.isFinite(q.y)) ? r.bridge.map((q) => ({ x: q.x, y: q.y })) : null,
   };
   if (live.open !== wasOpen) letClicksPass();
   // A panel has been shut from the keyboard (Esc, or the shortcut again): what is
