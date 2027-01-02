@@ -326,13 +326,25 @@ test('a limit remembered with no reset time, and then read long ago as used up w
   // a start much later: its figure has a reset time now, and is too old to be news
   const back = limits.restore(JSON.parse(JSON.stringify(memory)));
   const old = spend({ resetsAt: NOW + 50 * HOUR, asOf: NOW + HOUR });
-  assert.deepStrictEqual(limits.check([old], back, NOW + 2 * HOUR).list, []);
+  const first = limits.check([old], back, NOW + 2 * HOUR);
+  assert.deepStrictEqual(first.list, []);
+  // It was warned of as nearly used up, and now has a time to reset at: that
+  // is when it is to be looked at again, from this very look, and not from
+  // whichever comes next.
+  assert.strictEqual(first.next, NOW + 50 * HOUR);
   assert.strictEqual(limits.look(back, 'spend', NOW + 50 * HOUR), true);
   assert.strictEqual(limits.looked(limits.restore(JSON.parse(JSON.stringify(back))), 'spend', NOW + 50 * HOUR), true);
   // what was said of it stands: nothing more to write down, and nothing said twice once it is read afresh
   assert.deepStrictEqual([back.spend.peak, back.spend.told], [100, 95]);
   assert.strictEqual(limits.check([old], back, NOW + 2 * HOUR + MIN).changed, false);
   assert.deepStrictEqual(limits.check([spend({ resetsAt: NOW + 50 * HOUR, asOf: NOW + 3 * HOUR })], back, NOW + 3 * HOUR).list, []);
+  // and at that time it is said to have reset, with nothing read since
+  assert.deepStrictEqual(limits.check([], back, NOW + 50 * HOUR).list.map((n) => n.kind), ['reset']);
+  // (one that was never near being used up is given its window and no look to come)
+  const low = limits.createMemory();
+  limits.check([spend({ percent: 80 })], low, NOW);
+  low.spend.peak = 80;
+  assert.strictEqual(limits.check([old], low, NOW + 2 * HOUR).next, null);
 });
 
 test('an old figure that is full takes nothing from what is known of its window', () => {
