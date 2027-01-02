@@ -1942,7 +1942,7 @@ function readSessionRegistry() {
 function attachProcess(id, s, rec) {
   s.pid = rec.pid;
   s.pstart = rec.pstart;
-  s.pname = names.get(rec.pid) || null;
+  s.pname = nameOf(rec.pid, rec.pstart);
   s.script = registry.isScript(rec);
   if (!s.cwd && rec.cwd) s.cwd = rec.cwd;
   applyRegistryName(s, rec);
@@ -1994,15 +1994,21 @@ function running(pid) {
 let names = new Map(); // pid -> the program's name, when last listed
 let namesAt = 0;
 
+// What the list says a process is: its program's name, or null when it is not
+// on it, or began after the list was made, when its id was another program's
+// or nobody's (lib/registry.js: onList). It is asked again once the list has
+// been made anew, which refreshNames sees to.
+const nameOf = (pid, pstart) => (registry.onList(pstart, namesAt, Date.now()) && names.get(pid)) || null;
+
 // The names are listed when the list has grown old, or a session's process is
-// not on it (see NAMES_AGE_MS).
+// not on it, or began after it was made (see NAMES_AGE_MS).
 function refreshNames() {
   const age = Math.abs(Date.now() - namesAt); // (either way: the clock may have been put back)
   // (only Claude Code's are told by them: a Codex session's program is the
   // holder of its lock, and named when that is found)
-  const pids = [...sessions.values()].filter((s) => s.provider !== 'codex').map((s) => s.pid).filter(Boolean);
-  if (!desk.available || !pids.length || age < NAMES_SPACING_MS) return false;
-  if (age < NAMES_AGE_MS && pids.every((pid) => names.has(pid))) return false;
+  const theirs = [...sessions.values()].filter((s) => s.provider !== 'codex' && s.pid);
+  if (!desk.available || !theirs.length || age < NAMES_SPACING_MS) return false;
+  if (age < NAMES_AGE_MS && theirs.every((s) => names.has(s.pid) && registry.onList(s.pstart, namesAt, Date.now()))) return false;
   namesAt = Date.now();
   names = new Map([...desk.processes()].map(([pid, p]) => [pid, p.name]));
   return true;
@@ -2067,8 +2073,8 @@ function reconcileSessions(reg) {
       changed = true;
     }
     if (s.pid) {
-      if (!s.pname && names.has(s.pid)) {
-        s.pname = names.get(s.pid);
+      if (!s.pname && nameOf(s.pid, s.pstart)) {
+        s.pname = nameOf(s.pid, s.pstart);
         changed = true;
       }
       const other = reg.byPid.get(s.pid);
@@ -2144,7 +2150,7 @@ function reconcileSessions(reg) {
         name: rec.name,
         nameSource: rec.nameSource,
         pid: rec.pid,
-        pname: names.get(rec.pid) || null,
+        pname: nameOf(rec.pid, rec.pstart),
         pstart: rec.pstart,
         script: registry.isScript(rec),
       })
