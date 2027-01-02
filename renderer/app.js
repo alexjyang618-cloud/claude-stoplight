@@ -684,7 +684,7 @@ function nameWidth(name, heavy) {
 }
 
 function renderList(now) {
-  const byId = new Map(Page.rowOrder(data.sessions, seenHere).map((s) => [s.id, s]));
+  const byId = new Map(Page.rowOrder(sessionsShown(), seenHere).map((s) => [s.id, s]));
   for (const [id, label] of gone) {
     if (byId.has(id)) gone.delete(id); // put to use again
     else byId.set(id, { id, label, gone: true });
@@ -860,11 +860,19 @@ function drawThumb() {
   thumbEl.style.height = `${(part / all) * (part - 4)}px`;
 }
 
-// Finished turns are marked until they have been in view for a moment, which is
-// said as soon as it is so (renderer/page.js: look). One scrolled out of sight
-// before then has not been seen, however long the panel was open.
+// A turn that finishes while the panel is open is marked until its row has
+// been in view for a moment, which is said as soon as it is so
+// (renderer/page.js: look). One scrolled out of sight before then has not been
+// seen, however long the panel was open.
+//
+// The turns that had finished before it was opened are seen by its opening,
+// when it was opened on the word that says so (lookAtFinished, below).
 const inView = new Map(); // session id -> since when, and whether it has been said
-const seenHere = new Map(); // said since the panel opened: id -> how it stood (page.js: rowOrder)
+const seenHere = new Map(); // said since the panel opened: id -> how it stood (page.js: rowOrder, asOpened)
+
+// The sessions as the panel shows them: as main has them, but for the turns
+// its opening counted as seen, which stay as they stood until it shuts.
+const sessionsShown = () => Page.asOpened(data.sessions, seenHere);
 
 function watchSeen() {
   const box = listEl.getBoundingClientRect();
@@ -880,10 +888,38 @@ function watchSeen() {
   sayseen(Page.look(inView, shown, ticks()));
 }
 
-function sayseen(ids) {
+// (`opened`: it is the opening of the panel that saw them. One said already is
+// kept as it was first said.)
+function sayseen(ids, opened = false) {
   if (!ids.length) return;
-  for (const s of data.sessions) if (ids.includes(s.id)) seenHere.set(s.id, { rank: s.rank, since: s.since });
+  for (const s of data.sessions) {
+    const said = seenHere.get(s.id);
+    if (ids.includes(s.id) && !(said && said.since === s.since)) seenHere.set(s.id, { rank: s.rank, since: s.since, opened });
+  }
   window.telltale.seen(ids);
+}
+
+// "Finished" beside the resting lamp is said until it has been looked at:
+// until the panel has been opened on it, by the pointer, the tray icon or the
+// shortcut. Every turn it counted is seen then (page.js: seenOnOpening), its
+// row in view or not, and the panel open for however short a time: when the
+// housing is back, the word is not.
+//
+// Main is told as the panel opens and not as it shuts. It has then answered
+// long before the housing is drawn again, so the word cannot show there for
+// a moment and go; and a panel that never shuts in the ordinary way (the page
+// loaded afresh, the widget quit) has still said it. The rows, which main's
+// answer would change under the user's eyes, are held as they stood for as
+// long as the panel is open (sessionsShown), and so is the word, in a housing
+// that is still fading as the panel opens.
+let restSeen = []; // the turns the word beside the resting lamp counts, when that is what it is about
+let wordHeld = null; // that word, while the panel that was opened on it is open
+
+function lookAtFinished() {
+  wordHeld = null;
+  if (!restSeen.length) return;
+  wordHeld = wordEl.textContent;
+  sayseen(restSeen, true);
 }
 listEl.addEventListener('scroll', () => {
   watchSeen();
@@ -895,10 +931,11 @@ listEl.addEventListener('scroll', () => {
 });
 
 // The panel is shutting: nothing is in view any more, and what had been long
-// enough is said.
+// enough is said. Nothing is held as it stood from here on.
 function reportSeen() {
   sayseen(Page.look(inView, new Set(), ticks()));
   seenHere.clear();
+  wordHeld = null;
 }
 
 // ----------------------------------------------------------------- the plate
@@ -1229,7 +1266,8 @@ function todayPlate(now, figures) {
 // Draws the plate and puts it in its place, and tells main where that is.
 // (`figures`: the usage as usageNow has it, when render has worked it out.)
 function renderPlate(now, figures) {
-  const s = shown && shown.id ? data.sessions.find((x) => x.id === shown.id) : null;
+  // (as its row has it: a turn the panel was opened on is still the one that finished)
+  const s = shown && shown.id ? sessionsShown().find((x) => x.id === shown.id) : null;
   // (a session that has gone, or an agent whose figures have, has nothing to show)
   if (!shown || (shown.id && !(s && rows.has(s.id))) || (shown.usage && !provs.has(shown.usage))) {
     if (!shown || !gone.has(shown.id)) shown = null;
@@ -1422,6 +1460,7 @@ function setExpanded(next, pin) {
     expanded = next;
     if (expanded) openAt = ticks() + (stillness.matches ? 0 : G.OPEN_MS);
     if (expanded) lookAtWait();
+    if (expanded) lookAtFinished();
     panel.inert = !expanded; // shut, its rows are out of the keyboard's reach too
     // (opened from the tray, the pointer is somewhere else: off the foot already)
     footArmed = expanded && !hovering;
@@ -1809,8 +1848,12 @@ function render(tick) {
   if (!expanded) {
     restTimed = timed;
     restLine = about === 'wait' && !timed ? red : null;
+    restSeen = Page.seenOnOpening(about, data.sessions);
   }
-  const word = timed && restTimed ? '' : line;
+  // (opened on "Finished", the housing keeps that word while it fades and for
+  // as long as the panel is open, though main has been told already and what
+  // comes next, a limit's line say, is what will stand there when it shuts)
+  const word = expanded && wordHeld !== null ? wordHeld : timed && restTimed ? '' : line;
   setText(wordEl, word);
   restEl.classList.toggle('said', Boolean(word));
   restEl.classList.toggle('timed', timed && restTimed);

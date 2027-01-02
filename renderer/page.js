@@ -84,7 +84,8 @@
   // there is:
   //   'asked'     the user is waited for
   //   'stopped'   a turn stopped on an error
-  //   'finished'  turns have finished and not been looked at (`unread` of them)
+  //   'finished'  turns have finished and not been looked at (`unread` of them):
+  //               said until the panel is opened on it (seenOnOpening)
   //   'wait'      a limit is used up, and it is known when it resets
   //   'limit'     anything else there is to say of a limit at red
   //   ''          nothing
@@ -153,6 +154,34 @@
     return seen;
   }
 
+  // That rule is for a turn that finishes while the panel is open. The word
+  // beside the resting lamp, "Finished" or "2 finished", is another matter: to
+  // open the panel on it is to have seen it, and all it counted, whether or
+  // not each one's row came into view and however soon the panel shut again.
+  // Which turns those are: every one that had finished and not been looked at,
+  // if that is what the word was about (`about`, as restAbout has it) when the
+  // panel opened. A turn that stopped on an error is not one of them: its word
+  // is "Stopped", and it stays until its row has been looked at.
+  function seenOnOpening(about, sessions) {
+    return about === 'finished' ? sessions.filter((s) => s.unread && !s.failure).map((s) => s.id) : [];
+  }
+
+  // The sessions as the open panel shows them: as main has them, except that
+  // a turn the opening counted as seen goes on being shown as it stood then,
+  // marked and in its place, until the panel shuts. Main was told as the panel
+  // opened, so that the word is gone for good by the time the housing is
+  // back; the rows must not change at that, with the user just come to read
+  // which of them had finished. `seen`: id -> { rank, since, opened } as the
+  // session was when it was said to be seen; `opened` is true of one the
+  // opening saw. One put to use since, or finished anew, is as main has it.
+  function asOpened(sessions, seen) {
+    return sessions.map((s) => {
+      const was = seen.get(s.id);
+      // (4 is a ready session with nothing new to see: lib/sessions.js)
+      return was && was.opened && was.since === s.since && s.rank === 4 ? Object.assign({}, s, { unread: true, rank: was.rank }) : s;
+    });
+  }
+
   // The order the rows stand in: main's (the most urgent first, by rank and
   // then by how long), except that a finished turn seen while the panel is open
   // stays where it was till the panel shuts: a row must not move off because it
@@ -193,5 +222,5 @@
     return most > 0 && next.length ? Math.max(0, Math.min(...next) - most) : 0;
   }
 
-  return { SEEN_MS, lightOf, mix, tint, lampNames, restAbout, timed, lookedAt, whereCloud, cloudAbout, whoseSaid, whoseSpoken, cloudSpoken, cloudOpens, tildePath, look, rowOrder, reveal, endSpace };
+  return { SEEN_MS, lightOf, mix, tint, lampNames, restAbout, timed, lookedAt, whereCloud, cloudAbout, whoseSaid, whoseSpoken, cloudSpoken, cloudOpens, tildePath, look, seenOnOpening, asOpened, rowOrder, reveal, endSpace };
 });
