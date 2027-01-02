@@ -66,6 +66,15 @@ test('opened from the tray icon, closed since, or put away: it goes to the first
   assert.equal(W.nextInFront(0, [panel, taskbar], SELF, panel.hwnd, away), 0);
 });
 
+test('opened from an icon among the hidden ones, the flyout they are in is not gone back to, still up or not', () => {
+  const panel = win(SELF, 'Telltale', { topmost: true });
+  const editor = win(30, 'main.js - app');
+  for (const cls of ['TopLevelWindowForOverflowXamlIsland', 'NotifyIconOverflowWindow']) {
+    const flyout = win(4, 'System tray overflow window.', { cls, topmost: true, tool: true });
+    assert.equal(W.nextInFront(flyout.hwnd, [panel, flyout, editor], SELF, panel.hwnd, () => false), editor.hwnd, cls);
+  }
+});
+
 test('the settings window is as tall as its page, or as its display allows, and then wholly on it', () => {
   const tall = { x: 0, y: 0, width: 2560, height: 1400 };
   const short = { x: 2560, y: 100, width: 1366, height: 560 };
