@@ -387,4 +387,12 @@ test('a wrapper tried with a port the widget has since left is built and tried a
   // turned off, or the hooks taken out, meanwhile
   assert.equal(after({ wanted: false }), 'drop');
   assert.equal(after({ wanted: false, port: 5000 }), 'drop');
+  // The port could not be had when it was tried, and has been had since: its
+  // forward had nowhere to land, and that it failed says nothing of it.
+  assert.equal(after({ worked: false, deaf: true, hears: true }), 'again');
+  // (still not had, it is kept as theirs until it is; and tried where it could be heard, it has its answer)
+  assert.equal(after({ worked: false, deaf: true, hears: false }), 'keep');
+  assert.equal(after({ worked: false, deaf: false, hears: true }), 'keep');
+  assert.equal(after({ worked: true, deaf: true, hears: true }), 'install');
+  assert.equal(after({ wanted: false, worked: false, deaf: true, hears: true }), 'drop');
 });

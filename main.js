@@ -3892,12 +3892,14 @@ async function putStatusLine() {
       // ours already, but what it wraps is not on record: nothing to rebuild it from
       if (!plan.original) return;
       const tried = config.port;
+      const listened = () => Boolean(server && server.listening);
+      const deaf = !listened();
       writeWrapperFiles(plan.original);
       if (plan.current) return;
       const worked = await tryWrapper();
-      // the port may have changed, or the status line been turned off or the
-      // hooks taken out, while the wrapper was being tried
-      const next = statusline.afterTrial({ worked, wanted: statusLineWanted(), tried, port: config.port });
+      // the port may have changed, or been had at last, or the status line been
+      // turned off or the hooks taken out, while the wrapper was being tried
+      const next = statusline.afterTrial({ worked, wanted: statusLineWanted(), tried, port: config.port, deaf, hears: listened() });
       if (next === 'again') {
         retry = true;
         return;
