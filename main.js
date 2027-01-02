@@ -662,7 +662,7 @@ function canAsk(payload) {
 }
 
 // Keep a hook's request open until there is an answer to give it. `codex`: the
-// thread it is of, when it is Codex's: { t, hwnd, until }.
+// thread it is of, when it is Codex's, and the request: { t, w, hwnd, until }.
 function holdAsk(res, payload, codex = null) {
   const ask = `q${(askCount += 1)}`;
   const timer = setTimeout(() => letGo(ask), codex ? Math.max(0, codex.until - Date.now()) : payload.agent_id ? ASK_HOLD_AGENT_MS : ASK_HOLD_MS);
@@ -676,6 +676,7 @@ function holdAsk(res, payload, codex = null) {
     // was stopped, or it ran out of time): what comes of the request is in its
     // file, as for one that was never held.
     if (codex) {
+      codexAsksThere(codex);
       livenessLog(`codex: ${ask} was given up on from Codex's end`);
       for (const s of sessions.values()) sessionLib.unask(s, ask);
       pushState();
@@ -690,6 +691,8 @@ function endAsk(ask, decision) {
   if (!held) return false;
   clearTimeout(held.timer);
   asks.delete(ask);
+  // (given no answer, Codex asks in its own window: looked at before it is told)
+  if (held.codex && !decision) codexAsksThere(held.codex);
   held.res.statusCode = decision ? 200 : 204;
   held.res.setHeader('Content-Type', 'application/json');
   held.res.end(decision ? JSON.stringify({ hookSpecificOutput: { hookEventName: 'PermissionRequest', decision } }) : undefined);
@@ -1257,7 +1260,7 @@ async function codexHook(event, payload, res) {
       return;
     }
     const hwnd = res.writableEnded || res.destroyed ? 0 : codexOffer(t, payload);
-    const ask = hwnd ? holdAsk(res, payload, { t, hwnd, until: came + CODEX_HOLD_MS }) : null;
+    const ask = hwnd ? holdAsk(res, payload, { t, w: t.f.awaited, hwnd, until: came + CODEX_HOLD_MS }) : null;
     livenessLog(`codex: ${session.slice(0, 8)} asks leave for ${got.event[1].tool_name}${ask ? `, held for the panel as ${ask}` : ', answered in its own window'}`);
     applyCodex(session, got.event[0], got.event[1], now, ask, false);
     // (let go of at once if nothing came of it, or it is too long to be read on the panel)
@@ -1344,6 +1347,20 @@ function codexPrograms(id) {
 
 function codexWaiting() {
   return codexWatch.threads().filter((t) => t.f.awaited && ![...asks.values()].some((a) => a.codex && a.codex.t === t));
+}
+
+// A request that was held for the panel is held no longer, however that came
+// about (its time is up, its window is in front, its call has come back as
+// still running, its session was taken off the widget, Codex gave the hook
+// up), and is still unanswered. Nobody looked at the process while it was
+// held, and what was seen as its hook came is up to twenty seconds old: a
+// program begun since would pass for the command allowed. So the programs are
+// looked at again now, before Codex is told to ask in its own window
+// (lib/codex-sessions.js: askedThere). `held`: the thread, and the request.
+function codexAsksThere({ t, w }) {
+  if (!w || t.f.awaited !== w) return;
+  const alone = codexLib.worksAlone(t, codexWatch.threads(), (session) => (sessions.get(session) || {}).pid);
+  codexLib.askedThere(w, alone ? codexPrograms(t.session) : null);
 }
 
 let codexWaitDue = 0; // when the next look is

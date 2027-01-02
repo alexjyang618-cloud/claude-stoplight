@@ -665,6 +665,46 @@ test('a command allowed before the first look at the programs is still one that 
   assert.equal(codex.runsSince(late, [7, 12, 15], T + 11200, RUNNING), true);
 });
 
+test('what its process started while a request was held for the panel is no answer to it once it is let go of', () => {
+  const RUNNING = 1500;
+  const ask = () => {
+    const p = player();
+    p.take(meta());
+    p.take(start(T));
+    p.take(call(T + SEC, 'a', 'Shell', 'npm publish'));
+    p.take(call(T + SEC, 'b', 'Shell', 'npm test'));
+    // as the hook came: a server (7) and the hook's own shell (11)
+    codex.asked(p.f, bash('npm publish'), T + 2 * SEC, [7, 11]);
+    return p.f.awaited;
+  };
+  // Held for the panel, nobody looks for twenty seconds, and the call made
+  // alongside, which needs no leave, starts its program (12) meanwhile. Let go
+  // of, Codex asks in its own window, having asked nobody until then: what is
+  // running as it is let go of is what was there.
+  const w = ask();
+  codex.askedThere(w, [7, 12]);
+  assert.equal(codex.runsSince(w, [7, 12], T + 22700, RUNNING), false);
+  assert.equal(codex.runsSince(w, [7, 12], T + 24800, RUNNING), false);
+  assert.equal(codex.runsSince(w, [7, 12], T + 10 * MIN, RUNNING), false);
+  // and what it starts after that is the answer, as for one that was never held
+  assert.equal(codex.runsSince(w, [7, 12, 13], T + 10 * MIN + 700, RUNNING), false);
+  assert.equal(codex.runsSince(w, [7, 12, 13], T + 10 * MIN + 2800, RUNNING), true);
+  // Where there is no telling what is running as it is let go of (another
+  // thread is at work in the process, or it has none on record), what was
+  // seen as the hook came is not gone by either: the first look says.
+  const blind = ask();
+  codex.askedThere(blind, null);
+  assert.equal(blind.before, null);
+  assert.equal(codex.runsSince(blind, [7, 12], T + 22700, RUNNING), false);
+  assert.equal(codex.runsSince(blind, [7, 12], T + 24800, RUNNING), false);
+  // (and a program seen new before it was let go of is forgotten with the rest)
+  const seen = ask();
+  codex.runsSince(seen, [7, 11, 12], T + 2700, RUNNING);
+  codex.askedThere(seen, [7, 12]);
+  assert.equal(seen.since, null);
+  assert.equal(codex.runsSince(seen, [7, 12], T + 30 * SEC, RUNNING), false);
+});
+
 test('a request that has stood a while is looked at less often, until there is something to see', () => {
   const MIN = 60 * SEC;
   const p = player();
